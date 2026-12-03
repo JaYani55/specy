@@ -6,7 +6,7 @@
 --      system-projected rows (source_product_id IS NOT NULL — owned by the
 --      product/event pipeline; a manual patch would be silently overwritten
 --      by the next sync).
---   2. Optimistic lock (version equality; current_version in errdetail).
+--   2. Optimistic lock (version equality; current_version in the error detail).
 --   3. RFC 6902 ops (add/remove/replace/move/copy/test) with pointer security:
 --        - segment-boundary matching: write_path p matches touched target t
 --          only when t = p OR t LIKE p || '/%' ('/item' never matches
@@ -482,13 +482,13 @@ begin
     raise exception
       'Object is system-projected from a product/event and cannot be patched manually'
       using errcode = 'P0003',
-            errdetail = 'source_product_id=' || v_row.source_product_id::text;
+            detail = 'source_product_id=' || v_row.source_product_id::text;
   end if;
 
   -- Optimistic lock.
   if v_row.version <> p_expected_version then
     raise exception 'Version conflict' using errcode = 'P0004',
-      errdetail = 'current_version=' || v_row.version::text;
+      detail = 'current_version=' || v_row.version::text;
   end if;
 
   select c.full_access, c.read_paths, c.write_paths
