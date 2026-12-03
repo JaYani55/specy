@@ -14,6 +14,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync, existsSync } from 'node:fs';
+import { parseJsoncConfig } from '../scripts/lib/wrangler-config.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -256,6 +257,22 @@ describe('worker bundle zod init guard (deploy incident 2026-10-24)', () => {
   it('wrangler.default.jsonc aliases zod/v4 to the root zod entry', () => {
     assert.equal(template.alias?.['zod/v4'], 'zod',
       'missing "zod/v4": "zod" alias — the MCP SDK bundle would crash workerd at startup');
+  });
+
+  it('the GENERATED wrangler.jsonc carries the alias too (regeneration-drift guard)', () => {
+    // wrangler.jsonc is generated (gitignored) from wrangler.default.jsonc.
+    // Workspaces set up BEFORE 2026-10-24 carry stale generated configs that
+    // silently dropped the alias — the template guard above cannot see that.
+    // Deployments fail at workerd validation with "Class2 is not a constructor"
+    // until the alias is re-synced (specs/changes/2026-12-03-*.md).
+    const generatedPath = path.join(ROOT, 'wrangler.jsonc');
+    if (!existsSync(generatedPath)) return; // no local deployment config yet
+    // parseJsoncConfig strips comments ONLY outside string literals (URLs
+    // contain '//') — the naive regex stripper breaks on them.
+    const generated = parseJsoncConfig(readFileSync(generatedPath, 'utf8'));
+    assert.ok(generated, 'wrangler.jsonc failed to parse');
+    assert.equal(generated.alias?.['zod/v4'], 'zod',
+      'wrangler.jsonc is missing the "zod/v4": "zod" alias — re-sync it from wrangler.default.jsonc (npm run setup or manual patch)');
   });
 
   it('root zod entry covers the @modelcontextprotocol/sdk v4 surface', async () => {
