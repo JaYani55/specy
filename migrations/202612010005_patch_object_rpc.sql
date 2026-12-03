@@ -482,13 +482,13 @@ begin
     raise exception
       'Object is system-projected from a product/event and cannot be patched manually'
       using errcode = 'P0003',
-            errdetail = 'source_product_id=%', v_row.source_product_id;
+            errdetail = 'source_product_id=' || v_row.source_product_id::text;
   end if;
 
   -- Optimistic lock.
   if v_row.version <> p_expected_version then
     raise exception 'Version conflict' using errcode = 'P0004',
-      errdetail = 'current_version=%', v_row.version;
+      errdetail = 'current_version=' || v_row.version::text;
   end if;
 
   select c.full_access, c.read_paths, c.write_paths
