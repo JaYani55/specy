@@ -44,9 +44,11 @@ begin
   if p_pointer is null then
     raise exception 'JSON pointer must not be null' using errcode = '22023';
   end if;
-  if position(chr(0) in p_pointer) > 0 then
-    raise exception 'JSON pointer must not contain embedded NUL' using errcode = '22023';
-  end if;
+  -- Embedded-NUL rejection: Postgres text cannot carry NUL bytes — a JSON
+  -- pointer containing \u0000 already fails at jsonb ->> text extraction
+  -- ("unsupported Unicode escape sequence"), so no chr(0) probe is possible
+  -- here (chr(0) itself raises "null character not permitted" and would reject
+  -- every pointer). Fail-closed upstream, no dynamic SQL anywhere.
   if p_pointer = '' then
     return ARRAY[]::text[];
   end if;

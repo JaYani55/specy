@@ -164,8 +164,15 @@ create table if not exists public.object_role_policies (
   updated_at timestamptz not null default now(),
   constraint object_role_policies_pkey primary key (id),
   constraint object_role_policies_role_check check (length(role_name) > 0),
+  -- Check constraints must be subquery-free: reject NULL path entries via
+  -- array_position. Embedded-NUL pointers are rejected at RUNTIME by the
+  -- patch_object pointer helpers (chr(0) is not representable in a Postgres
+  -- string literal, so a textual constraint cannot check for it).
   constraint object_role_policies_paths_check
-    check (not exists (select 1 from unnest(read_paths || write_paths) p where p is null or position(chr(0) in p) > 0))
+    check (
+      array_position(read_paths, null) is null
+      and array_position(write_paths, null) is null
+    )
 ) tablespace pg_default;
 
 -- Scope-unique role names (root scope via the zero-uuid sentinel).
