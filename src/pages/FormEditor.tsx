@@ -87,6 +87,7 @@ const FormEditor = () => {
   const [shareSlug, setShareSlug] = useState('');
   const [requiresAuth, setRequiresAuth] = useState(false);
   const [apiEnabled, setApiEnabled] = useState(true);
+  const [apiTokenRequired, setApiTokenRequired] = useState(false);
   const [formSlug, setFormSlug] = useState('');
   const [endpointCopied, setEndpointCopied] = useState(false);
   const [allowAnonymous, setAllowAnonymous] = useState(false);
@@ -203,6 +204,7 @@ const FormEditor = () => {
         setFormSlug(form.slug ?? '');
         setRequiresAuth(form.requires_auth);
         setApiEnabled(form.api_enabled);
+        setApiTokenRequired(Boolean((form as { api_token_required?: boolean | null }).api_token_required));
         setAllowAnonymous(form.allow_anonymous);
         setVotingMode(form.voting_mode || 'live');
         setDeadlineAt(form.deadline_at ? form.deadline_at.substring(0, 16) : '');
@@ -315,6 +317,7 @@ const FormEditor = () => {
         share_slug: shareEnabled ? shareSlug || name : null,
         requires_auth: requiresAuth,
         api_enabled: apiEnabled,
+        api_token_required: apiTokenRequired,
         allow_anonymous: allowAnonymous,
         voting_mode: votingMode,
         deadline_at: deadlineAt ? new Date(deadlineAt).toISOString() : null,
@@ -594,6 +597,18 @@ const FormEditor = () => {
                     </p>
                   </div>
                   <Switch checked={requiresAuth} onCheckedChange={setRequiresAuth} />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 rounded-md bg-muted/40 p-3">
+                  <div>
+                    <Label>{language === 'en' ? 'Publish token required' : 'Publish-Token erforderlich'}</Label>
+                    <p className="text-xs text-muted-foreground">
+                      {language === 'en'
+                        ? 'Public reads require a publish token from the API administration.'
+                        : 'Öffentliche Abrufe erfordern ein Publish-Token aus der API-Verwaltung.'}
+                    </p>
+                  </div>
+                  <Switch checked={apiTokenRequired} onCheckedChange={setApiTokenRequired} />
                 </div>
 
                 {apiEnabled && (

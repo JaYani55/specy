@@ -35,14 +35,18 @@ export async function listApiTokens(): Promise<ApiTokenRecord[]> {
   return data.tokens ?? [];
 }
 
-export async function createApiToken(input: { name: string; expires_at?: string | null }): Promise<CreatedApiToken> {
+export async function createApiToken(input: { name: string; expires_at?: string | null; allowed_aud?: string[] }): Promise<CreatedApiToken> {
   const res = await fetch(`${API_URL}/api/tokens`, {
     method: 'POST',
     headers: await createAuthenticatedHeaders({
       'Content-Type': 'application/json',
       Accept: 'application/json',
     }),
-    body: JSON.stringify({ name: input.name, ...(input.expires_at ? { expires_at: input.expires_at } : {}) }),
+    body: JSON.stringify({
+      name: input.name,
+      ...(input.expires_at ? { expires_at: input.expires_at } : {}),
+      ...(input.allowed_aud ? { allowed_aud: input.allowed_aud } : {}),
+    }),
   });
   if (!res.ok) throw await parseError(res);
   return await res.json() as CreatedApiToken;

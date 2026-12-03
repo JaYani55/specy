@@ -50,6 +50,7 @@ export interface ObjectRecord {
   status: ObjectStatus;
   requires_auth: boolean;
   api_enabled: boolean;
+  api_token_required?: boolean | null;
   share_enabled: boolean;
   share_slug: string | null;
   tenant_id?: string | null;

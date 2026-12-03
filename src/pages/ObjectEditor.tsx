@@ -1163,6 +1163,7 @@ const ObjectEditor: React.FC = () => {
   const [status, setStatus] = useState<ObjectRecord['status']>('published');
   const [requiresAuth, setRequiresAuth] = useState(false);
   const [apiEnabled, setApiEnabled] = useState(true);
+  const [apiTokenRequired, setApiTokenRequired] = useState(false);
   const [shareEnabled, setShareEnabled] = useState(false);
   const [shareSlug, setShareSlug] = useState('');
   const [tenantId, setTenantId] = useState('');
@@ -1225,6 +1226,7 @@ const ObjectEditor: React.FC = () => {
         setStatus(obj.status);
         setRequiresAuth(obj.requires_auth);
         setApiEnabled(obj.api_enabled);
+        setApiTokenRequired(Boolean((obj as { api_token_required?: boolean | null }).api_token_required));
         setShareEnabled(Boolean(obj.share_enabled));
         setShareSlug(obj.share_slug ?? '');
         setTenantId(obj.tenant_id ?? '');
@@ -1424,6 +1426,7 @@ const ObjectEditor: React.FC = () => {
       status,
       requires_auth: requiresAuth,
       api_enabled: apiEnabled,
+      api_token_required: apiTokenRequired,
       share_enabled: objectType === 'markdown' ? shareEnabled : false,
       share_slug: objectType === 'markdown' && shareEnabled ? (shareSlug.trim() || slug.trim()) : null,
       tenant_id: tenantId || null,
@@ -1659,6 +1662,8 @@ const ObjectEditor: React.FC = () => {
                 requiresAuth={requiresAuth}
                 onApiEnabledChange={setApiEnabled}
                 onRequiresAuthChange={setRequiresAuth}
+                apiTokenRequired={apiTokenRequired}
+                onApiTokenRequiredChange={setApiTokenRequired}
                 idPrefix="object-editor-access"
               />
             </div>

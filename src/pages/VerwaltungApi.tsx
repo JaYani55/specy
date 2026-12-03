@@ -38,6 +38,13 @@ import {
   listApiTokens,
   revokeApiToken,
 } from '@/services/apiTokensService';
+import {
+  type PublishSurface,
+  type PublishTokenRecord,
+  createPublishToken,
+  listPublishTokens,
+  revokePublishToken,
+} from '@/services/publishTokensService';
 import { toast } from 'sonner';
 
 const methodClasses: Record<ApiEndpointDefinition['method'], string> = {
@@ -261,6 +268,19 @@ const VerwaltungApi: React.FC = () => {
   const [revealedToken, setRevealedToken] = useState<{ raw: string; record: ApiTokenRecord } | null>(null);
   const [tokenCopied, setTokenCopied] = useState(false);
   const [tokenPendingRevoke, setTokenPendingRevoke] = useState<ApiTokenRecord | null>(null);
+  // Publish tokens (frontend publish tokens — opt-in bearer gating)
+  const [publishTokenList, setPublishTokenList] = useState<PublishTokenRecord[]>([]);
+  const [publishTokensLoading, setPublishTokensLoading] = useState(true);
+  const [publishTokenSaving, setPublishTokenSaving] = useState(false);
+  const [publishTokenFormOpen, setPublishTokenFormOpen] = useState(false);
+  const [publishTokenLabel, setPublishTokenLabel] = useState('');
+  const [publishTokenSurfaces, setPublishTokenSurfaces] = useState<PublishSurface[]>([]);
+  const [publishTokenExpiry, setPublishTokenExpiry] = useState('');
+  const [revealedPublishToken, setRevealedPublishToken] = useState<{ raw: string; record: PublishTokenRecord } | null>(null);
+  const [publishTokenCopied, setPublishTokenCopied] = useState(false);
+  const [publishTokenPendingRevoke, setPublishTokenPendingRevoke] = useState<PublishTokenRecord | null>(null);
+  // Super-admin PAT guardrails (hard tenancy): mandatory expiry + audience pin
+  const [tokenAudiences, setTokenAudiences] = useState<string[]>([]);
 
   const canManageLogging = permissions.canManageLogging;
   const isSuperAdmin = permissions.userRoles.includes('super-admin');
@@ -292,6 +312,18 @@ const VerwaltungApi: React.FC = () => {
     };
 
     void loadApiTokens();
+
+    const loadPublishTokens = async () => {
+      try {
+        const tokens = await listPublishTokens();
+        if (!cancelled) setPublishTokenList(tokens);
+      } catch {
+        // Publish tokens require a workspace membership — the page stays usable.
+      } finally {
+        if (!cancelled) setPublishTokensLoading(false);
+      }
+    };
+    void loadPublishTokens();
 
     return () => {
       cancelled = true;
@@ -380,11 +412,18 @@ const VerwaltungApi: React.FC = () => {
       toast.error(language === 'de' ? 'Bitte einen Namen angeben.' : 'Please provide a name.');
       return;
     }
+    if (isSuperAdmin && (!tokenExpiry || tokenAudiences.length === 0)) {
+      toast.error(language === 'de'
+        ? 'Super-Admin-Tokens erfordern ein Ablaufdatum und mindestens eine Audience.'
+        : 'Super-admin tokens require an expiry date and at least one audience.');
+      return;
+    }
     setTokenSaving(true);
     try {
       const created = await createApiToken({
         name: tokenName.trim(),
         expires_at: tokenExpiry ? new Date(tokenExpiry).toISOString() : null,
+        allowed_aud: isSuperAdmin ? tokenAudiences : undefined,
       });
       setApiTokens((current) => [created.token_record, ...current]);
       setRevealedToken({ raw: created.token, record: created.token_record });
@@ -396,6 +435,73 @@ const VerwaltungApi: React.FC = () => {
       toast.error(error instanceof Error ? error.message : 'Failed to create API token');
     } finally {
       setTokenSaving(false);
+    }
+  };
+
+  const loadPublishTokens = async () => {
+    setPublishTokensLoading(true);
+    try {
+      const tokens = await listPublishTokens();
+      setPublishTokenList(tokens);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Publish-Tokens konnten nicht geladen werden');
+    } finally {
+      setPublishTokensLoading(false);
+    }
+  };
+
+  const submitNewPublishToken = async () => {
+    if (!publishTokenLabel.trim()) {
+      toast.error(language === 'de' ? 'Bitte einen Bezeichner angeben.' : 'Please provide a label.');
+      return;
+    }
+    if (publishTokenSurfaces.length === 0) {
+      toast.error(language === 'de' ? 'Bitte mindestens eine Oberfläche wählen.' : 'Please select at least one surface.');
+      return;
+    }
+    setPublishTokenSaving(true);
+    try {
+      const created = await createPublishToken({
+        label: publishTokenLabel.trim(),
+        surfaces: publishTokenSurfaces,
+        expires_at: publishTokenExpiry ? new Date(publishTokenExpiry).toISOString() : null,
+      });
+      setPublishTokenList((current) => [created.token_record, ...current]);
+      setRevealedPublishToken({ raw: created.token, record: created.token_record });
+      setPublishTokenCopied(false);
+      setPublishTokenFormOpen(false);
+      setPublishTokenLabel('');
+      setPublishTokenSurfaces([]);
+      setPublishTokenExpiry('');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Publish-Token konnte nicht erstellt werden');
+    } finally {
+      setPublishTokenSaving(false);
+    }
+  };
+
+  const confirmRevokePublishToken = async () => {
+    if (!publishTokenPendingRevoke) return;
+    try {
+      await revokePublishToken(publishTokenPendingRevoke.id);
+      setPublishTokenList((current) => current.map((entry) =>
+        entry.id === publishTokenPendingRevoke.id ? { ...entry, revoked_at: new Date().toISOString() } : entry,
+      ));
+      toast.success(language === 'de' ? 'Publish-Token widerrufen' : 'Publish token revoked');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Publish-Token konnte nicht widerrufen werden');
+    } finally {
+      setPublishTokenPendingRevoke(null);
+    }
+  };
+
+  const copyRevealedPublishToken = async () => {
+    if (!revealedPublishToken) return;
+    try {
+      await navigator.clipboard.writeText(revealedPublishToken.raw);
+      setPublishTokenCopied(true);
+    } catch {
+      toast.error(language === 'de' ? 'Kopieren fehlgeschlagen.' : 'Copy failed.');
     }
   };
 
@@ -554,12 +660,12 @@ const VerwaltungApi: React.FC = () => {
                 <CardTitle className="flex items-center gap-2"><KeyRound className="h-5 w-5" /> {language === 'de' ? 'API-Token (PAT) Verwaltung' : 'API Token (PAT) Management'}</CardTitle>
                 <CardDescription>
                   {language === 'de'
-                    ? 'Selbst erstellte Zugangstokens für externe Automatisierungen (z. B. n8n). Ein Token agiert mit den eigenen Berechtigungen im zugehörigen Arbeitsbereich und kann jederzeit widerrufen werden. Super-Admin-Konten können keine Tokens erstellen.'
-                    : 'Self-created access tokens for external automations (e.g. n8n). A token acts with your own permissions inside your workspace and can be revoked at any time. Super-admin accounts cannot create tokens.'}
+                    ? 'Selbst erstellte Zugangstokens für externe Automatisierungen (z. B. n8n). Ein Token agiert mit den eigenen Berechtigungen im zugehörigen Arbeitsbereich und kann jederzeit widerrufen werden. Super-Admin-Tokens erfordern Ablaufdatum und Audience-Auswahl.'
+                    : 'Self-created access tokens for external automations (e.g. n8n). A token acts with your own permissions inside your workspace and can be revoked at any time. Super-admin tokens require an expiry date and audience selection.'}
                 </CardDescription>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button onClick={() => setTokenFormOpen(true)} disabled={isSuperAdmin}>
+                <Button onClick={() => setTokenFormOpen(true)}>
                   <Plus className="mr-2 h-4 w-4" />
                   {language === 'de' ? 'Token erstellen' : 'Create token'}
                 </Button>
@@ -567,17 +673,6 @@ const VerwaltungApi: React.FC = () => {
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
-            {isSuperAdmin && (
-              <div className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>
-                  {language === 'de'
-                    ? 'Für Super-Admin-Konten sind API-Tokens deaktiviert.'
-                    : 'API tokens are disabled for super-admin accounts.'}
-                </span>
-              </div>
-            )}
-
             {tokensLoading ? (
               <div className="flex items-center gap-2 rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -831,7 +926,9 @@ const VerwaltungApi: React.FC = () => {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="api-token-expiry">{language === 'de' ? 'Ablaufdatum (optional)' : 'Expiry date (optional)'}</Label>
+                <Label htmlFor="api-token-expiry">{isSuperAdmin
+                  ? (language === 'de' ? 'Ablaufdatum (Pflicht)' : 'Expiry date (required)')
+                  : (language === 'de' ? 'Ablaufdatum (optional)' : 'Expiry date (optional)')}</Label>
                 <Input
                   id="api-token-expiry"
                   type="date"
@@ -839,9 +936,28 @@ const VerwaltungApi: React.FC = () => {
                   onChange={(event) => setTokenExpiry(event.target.value)}
                 />
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {language === 'de' ? 'Ohne Datum laeuft das Token nie ab.' : 'Without a date the token never expires.'}
+                  {isSuperAdmin
+                    ? (language === 'de' ? 'Super-Admin-Tokens müssen ein Ablaufdatum haben.' : 'Super-admin tokens must expire.')
+                    : (language === 'de' ? 'Ohne Datum laeuft das Token nie ab.' : 'Without a date the token never expires.')}
                 </p>
               </div>
+              {isSuperAdmin && (
+                <div className="space-y-2">
+                  <Label>{language === 'de' ? 'Audiences (Pflicht)' : 'Audiences (required)'}</Label>
+                  {['specy-console', 'specy-mcp', 'specy-objects-do', 'specy-customer-app'].map((aud) => (
+                    <div key={aud} className="flex items-center gap-2">
+                      <Checkbox
+                        id={`pat-aud-${aud}`}
+                        checked={tokenAudiences.includes(aud)}
+                        onCheckedChange={(checked) => setTokenAudiences((current) =>
+                          checked ? [...current, aud] : current.filter((entry) => entry !== aud),
+                        )}
+                      />
+                      <Label htmlFor={`pat-aud-${aud}`} className="font-mono text-xs">{aud}</Label>
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => setTokenFormOpen(false)} disabled={tokenSaving}>
                   {language === 'de' ? 'Abbrechen' : 'Cancel'}
@@ -854,6 +970,80 @@ const VerwaltungApi: React.FC = () => {
             </div>
           </DialogContent>
         </Dialog>
+
+        {/* Publish tokens (frontend publish tokens) */}
+        <Card className="border-slate-200 dark:border-slate-800">
+          <CardHeader className="pb-4">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+              <div>
+                <CardTitle className="flex items-center gap-2"><KeyRound className="h-5 w-5" /> {language === 'de' ? 'Publish-Tokens Verwaltung' : 'Publish Token Management'}</CardTitle>
+                <CardDescription>
+                  {language === 'de'
+                    ? 'Bearer-Tokens für veröffentlichte Inhalte (Seiten, Objekte, Formulare), wenn deren „Publish-Token erforderlich“-Option aktiviert ist. Das Raw-Token wird nur einmal angezeigt; Widerrufen wirkt sofort.'
+                    : 'Bearer tokens for published content (pages, objects, forms) when their publish-token option is enabled. The raw token is shown once; revocation takes effect immediately.'}
+                </CardDescription>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={() => setPublishTokenFormOpen(true)}>
+                  <Plus className="mr-2 h-4 w-4" />
+                  {language === 'de' ? 'Publish-Token erstellen' : 'Create publish token'}
+                </Button>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {publishTokensLoading ? (
+              <div className="flex items-center gap-2 rounded-2xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                {language === 'de' ? 'Lade Publish-Tokens ...' : 'Loading publish tokens ...'}
+              </div>
+            ) : publishTokenList.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                {language === 'de' ? 'Noch keine Publish-Tokens vorhanden.' : 'No publish tokens yet.'}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {publishTokenList.map((entry) => {
+                  const isRevoked = Boolean(entry.revoked_at);
+                  const isExpired = Boolean(entry.expires_at && new Date(entry.expires_at).getTime() <= Date.now());
+                  const active = !isRevoked && !isExpired;
+                  return (
+                    <div key={entry.id} className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-950/40">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium text-slate-900 dark:text-slate-100">{entry.label}</span>
+                          <Badge variant="outline" className="font-mono text-xs">{entry.prefix}••••••••</Badge>
+                          {entry.surfaces.map((surface) => (
+                            <Badge key={surface} variant="outline">{surface}</Badge>
+                          ))}
+                          {active && <Badge variant="secondary">{language === 'de' ? 'Aktiv' : 'Active'}</Badge>}
+                          {isRevoked && <Badge variant="outline" className="border-rose-300 text-rose-700 dark:border-rose-800 dark:text-rose-300">{language === 'de' ? 'Widerrufen' : 'Revoked'}</Badge>}
+                          {isExpired && <Badge variant="outline" className="border-amber-300 text-amber-700 dark:border-amber-800 dark:text-amber-300">{language === 'de' ? 'Abgelaufen' : 'Expired'}</Badge>}
+                        </div>
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                          <span>{language === 'de' ? 'Erstellt' : 'Created'}: {new Date(entry.created_at).toLocaleString(language === 'de' ? 'de-DE' : 'en-US')}</span>
+                          <span>{language === 'de' ? 'Läuft ab' : 'Expires'}: {entry.expires_at ? new Date(entry.expires_at).toLocaleDateString(language === 'de' ? 'de-DE' : 'en-US') : language === 'de' ? 'nie' : 'never'}</span>
+                        </div>
+                      </div>
+                      <div className="shrink-0">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                          disabled={isRevoked}
+                          onClick={() => setPublishTokenPendingRevoke(entry)}
+                        >
+                          <Trash2 className="mr-2 h-4 w-4" />
+                          {language === 'de' ? 'Widerrufen' : 'Revoke'}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
         {/* Revealed-token dialog — raw value shown exactly once */}
         <Dialog open={Boolean(revealedToken)} onOpenChange={(open) => { if (!open) setRevealedToken(null); }}>
@@ -890,6 +1080,128 @@ const VerwaltungApi: React.FC = () => {
                 </div>
               </div>
             )}
+          </DialogContent>
+        </Dialog>
+
+        {/* Create-publish-token dialog */}
+        <Dialog open={publishTokenFormOpen} onOpenChange={setPublishTokenFormOpen}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>{language === 'de' ? 'Publish-Token erstellen' : 'Create publish token'}</DialogTitle>
+              <DialogDescription>
+                {language === 'de'
+                  ? 'Das Token wird nur einmal angezeigt. Es berechtigt ausschließlich zu öffentlichen Leseabrufen der gewählten Oberflächen.'
+                  : 'The token is shown once. It only grants public read access to the selected surfaces.'}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="publish-token-label">{language === 'de' ? 'Bezeichner' : 'Label'}</Label>
+                <Input
+                  id="publish-token-label"
+                  value={publishTokenLabel}
+                  onChange={(event) => setPublishTokenLabel(event.target.value)}
+                  placeholder={language === 'de' ? 'z. B. Kundenportal Frontend' : 'e.g. customer portal frontend'}
+                  maxLength={100}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>{language === 'de' ? 'Oberflächen' : 'Surfaces'}</Label>
+                {(['pages', 'objects', 'forms'] as PublishSurface[]).map((surface) => (
+                  <div key={surface} className="flex items-center gap-2">
+                    <Checkbox
+                      id={`publish-surface-${surface}`}
+                      checked={publishTokenSurfaces.includes(surface)}
+                      onCheckedChange={(checked) => setPublishTokenSurfaces((current) =>
+                        checked ? [...current, surface] : current.filter((entry) => entry !== surface),
+                      )}
+                    />
+                    <Label htmlFor={`publish-surface-${surface}`} className="font-mono text-xs">{surface}</Label>
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="publish-token-expiry">{language === 'de' ? 'Ablaufdatum (optional)' : 'Expiry date (optional)'}</Label>
+                <Input
+                  id="publish-token-expiry"
+                  type="date"
+                  value={publishTokenExpiry}
+                  onChange={(event) => setPublishTokenExpiry(event.target.value)}
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button variant="outline" onClick={() => setPublishTokenFormOpen(false)} disabled={publishTokenSaving}>
+                  {language === 'de' ? 'Abbrechen' : 'Cancel'}
+                </Button>
+                <Button onClick={submitNewPublishToken} disabled={publishTokenSaving || !publishTokenLabel.trim()}>
+                  {publishTokenSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                  {language === 'de' ? 'Erstellen' : 'Create'}
+                </Button>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        {/* Revealed publish-token dialog — raw value shown exactly once */}
+        <Dialog open={Boolean(revealedPublishToken)} onOpenChange={(open) => { if (!open) setRevealedPublishToken(null); }}>
+          <DialogContent className="sm:max-w-lg">
+            <DialogHeader>
+              <DialogTitle>{language === 'de' ? 'Publish-Token gespeichert' : 'Publish token created'}</DialogTitle>
+              <DialogDescription>
+                {language === 'de'
+                  ? 'Kopieren Sie das Token jetzt. Es wird aus Sicherheitsgruenden nur dieses eine Mal angezeigt.'
+                  : 'Copy the token now. For security reasons it is shown only this once.'}
+              </DialogDescription>
+            </DialogHeader>
+            {revealedPublishToken && (
+              <div className="space-y-4">
+                <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-950 p-3 dark:border-slate-800">
+                  <code className="min-w-0 flex-1 break-all font-mono text-xs text-slate-100">{revealedPublishToken.raw}</code>
+                  <Button variant="outline" size="sm" className="shrink-0" onClick={copyRevealedPublishToken}>
+                    {publishTokenCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                    <span className="ml-2">{publishTokenCopied ? (language === 'de' ? 'Kopiert' : 'Copied') : (language === 'de' ? 'Kopieren' : 'Copy')}</span>
+                  </Button>
+                </div>
+                <div className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    {language === 'de'
+                      ? 'Hinterlegen Sie das Token im Frontend als Umgebungsvariable SPECY_API_TOKEN; Aufrufe senden `Authorization: Bearer ${SPECY_API_TOKEN}`.'
+                      : 'Store the token in the frontend environment as SPECY_API_TOKEN; calls send `Authorization: Bearer ${SPECY_API_TOKEN}`.'}
+                  </span>
+                </div>
+                <div className="flex justify-end">
+                  <Button onClick={() => setRevealedPublishToken(null)}>
+                    {language === 'de' ? 'Fertig' : 'Done'}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+
+        {/* Publish-token revoke-confirmation dialog */}
+        <Dialog open={Boolean(publishTokenPendingRevoke)} onOpenChange={(open) => { if (!open) setPublishTokenPendingRevoke(null); }}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>{language === 'de' ? 'Publish-Token widerrufen?' : 'Revoke publish token?'}</DialogTitle>
+              <DialogDescription>
+                {language === 'de'
+                  ? 'Öffentliche Abrufe der betroffenen Ressourcen werden sofort abgewiesen (401).'
+                  : 'Public reads of the affected resources are rejected immediately (401).'}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setPublishTokenPendingRevoke(null)}>
+                {language === 'de' ? 'Abbrechen' : 'Cancel'}
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={confirmRevokePublishToken}
+              >
+                {language === 'de' ? 'Widerrufen' : 'Revoke'}
+              </Button>
+            </div>
           </DialogContent>
         </Dialog>
 

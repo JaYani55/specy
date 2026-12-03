@@ -100,6 +100,7 @@ export interface FormRecord {
   share_slug: string | null;
   requires_auth: boolean;
   api_enabled: boolean;
+  api_token_required?: boolean | null;
   allow_anonymous: boolean;
   voting_mode: VotingMode;
   deadline_at: string | null;

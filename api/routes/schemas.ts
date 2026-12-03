@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { createSupabaseAdminClient, createSupabaseClient, hasSupabaseAdminCredential, type Env } from '../lib/supabase';
 import { getOptionalAuthSession, parseBearerToken, requireAppRole, requireAuthSession } from '../lib/auth';
+import { enforcePublishTokenGate } from '../lib/publishTokenGate';
 import { validateOutboundHttpUrl } from '../lib/urlSafety';
 import {
   buildRevalidationSecretName,
@@ -1055,7 +1056,7 @@ schemas.get('/:slug/pages', async (c) => {
 
   const { data: schema, error: schemaError } = await supabase
     .from('page_schemas')
-    .select('id, slug, api_slug, tenant_id, name, registration_status, entity_kind, slug_structure, integration_requirements')
+    .select('id, slug, api_slug, tenant_id, name, registration_status, entity_kind, slug_structure, integration_requirements, api_token_required')
     .eq('api_slug', slug)
     .single();
 
@@ -1065,6 +1066,16 @@ schemas.get('/:slug/pages', async (c) => {
 
   if ((schema as { registration_status?: string }).registration_status !== 'registered') {
     return c.json({ error: `Schema "${slug}" is not publicly registered` }, 404);
+  }
+  // Opt-in publish-token gate (read-only; pages surface).
+  if (schema.tenant_id) {
+    const gate = await enforcePublishTokenGate(c.env, c.req.header('Authorization'), {
+      tenantId: schema.tenant_id,
+      surface: 'pages',
+      resourceId: schema.id,
+      apiTokenRequired: (schema as { api_token_required?: boolean | null }).api_token_required,
+    });
+    if (!gate.ok) return c.json({ error: gate.error }, gate.status);
   }
   const entityKind = (schema.entity_kind || 'page') as 'page' | 'service-product' | 'event';
   const includeQuery = c.req.query('include');
@@ -1314,12 +1325,22 @@ schemas.get('/:slug/pages/:pageSlug', async (c) => {
 
   const { data: schema, error: schemaError } = await supabase
     .from('page_schemas')
-    .select('id, slug, api_slug, tenant_id, name, registration_status, entity_kind')
+    .select('id, slug, api_slug, tenant_id, name, registration_status, entity_kind, api_token_required')
     .eq('api_slug', slug)
     .single();
 
   if (schemaError || !schema || schema.registration_status !== 'registered') {
     return c.json({ error: `Schema "${slug}" not found` }, 404);
+  }
+  // Opt-in publish-token gate (read-only; pages surface).
+  if (schema.tenant_id) {
+    const gate = await enforcePublishTokenGate(c.env, c.req.header('Authorization'), {
+      tenantId: schema.tenant_id,
+      surface: 'pages',
+      resourceId: schema.id,
+      apiTokenRequired: (schema as { api_token_required?: boolean | null }).api_token_required,
+    });
+    if (!gate.ok) return c.json({ error: gate.error }, gate.status);
   }
   const entityKind = (schema.entity_kind || 'page') as 'page' | 'service-product' | 'event';
   const includeQuery = c.req.query('include');

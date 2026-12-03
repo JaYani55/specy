@@ -44,6 +44,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const safetyTimeoutRef = useRef<number | null>(null);
   const isInitialAuthRef = useRef(true);
   const hasInitializedRef = useRef(false);
+  // Multi-tab race guard (RBAC Rework Phase A): tabs share one Supabase
+  // session. When another tab switches the active workspace, TOKEN_REFRESHED
+  // delivers a token with a DIFFERENT tenant_id — this tab must reload instead
+  // of silently re-scoping its queries.
+  const tabTenantIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -86,6 +91,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }
             case 'SIGNED_OUT': {
               dispatch({ type: 'LOGOUT_SUCCESS' });
+              break;
+            }
+            case 'TOKEN_REFRESHED': {
+              if (!newSession) break;
+              const claims = (() => {
+                try {
+                  const [, payload] = newSession.access_token.split('.');
+                  const normalized = payload.replace(/-/g, '+').replace(/_/g, '/');
+                  return JSON.parse(atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '='))) as { tenant_id?: unknown };
+                } catch {
+                  return {} as { tenant_id?: unknown };
+                }
+              })();
+              const tokenTenant = typeof claims.tenant_id === 'string' ? claims.tenant_id : null;
+              if (tabTenantIdRef.current === null) {
+                tabTenantIdRef.current = tokenTenant;
+              } else if (tokenTenant && tabTenantIdRef.current !== tokenTenant) {
+                // Another tab switched the active workspace — reload so this
+                // tab re-scopes explicitly instead of serving mixed-tenant data.
+                window.location.reload();
+              }
               break;
             }
             default:

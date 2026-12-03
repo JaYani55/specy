@@ -5,6 +5,7 @@ import { buildMediaMountUrl, ensureSupabaseStorageBucket, resolveAllMediaSourceM
 import { buildS3SecretName, getManagedSecretValue } from '../lib/managedSecrets';
 import { verifyAuthSession, type VerifiedAuthSession } from '../lib/auth';
 import { createSupabaseAdminClient, createSupabaseClient, type Env } from '../lib/supabase';
+import { enforcePublishTokenGate } from '../lib/publishTokenGate';
 import { hasUsableSubject, hasUsableTemplate, renderTemplateMessage, renderTemplateSubject, type TemplateTokenValue } from '../lib/formMessageTemplate';
 
 const forms = new Hono<{ Bindings: Env }>();
@@ -57,6 +58,7 @@ interface FormRow {
   share_slug: string | null;
   requires_auth: boolean;
   api_enabled: boolean;
+  api_token_required?: boolean | null;
   allow_anonymous?: boolean;
   type?: 'form' | 'poll';
   voting_mode?: 'live' | 'deadline';
@@ -1486,6 +1488,16 @@ forms.get('/share/:tenantName/:shareSlug', async (c) => {
   if (!form) return c.json({ error: 'Form not found.' }, 404);
   if (!form.share_enabled) return c.json({ error: 'Share link is disabled for this form.' }, 403);
   if (form.requires_auth && !token) return c.json({ error: 'Authentication required.' }, 401);
+  // Opt-in publish-token gate (read-only; submissions are never gated).
+  if (form.tenant_id) {
+    const gate = await enforcePublishTokenGate(c.env, c.req.header('Authorization'), {
+      tenantId: form.tenant_id,
+      surface: 'forms',
+      resourceId: form.id,
+      apiTokenRequired: form.api_token_required,
+    });
+    if (!gate.ok) return c.json({ error: gate.error }, gate.status);
+  }
 
   const { fields, errors } = normalizeSchema(form.schema || {});
   if (errors.length > 0) return c.json({ error: 'Stored form schema is invalid.', details: errors }, 500);
@@ -1500,6 +1512,16 @@ forms.get('/s/:tenantName/:shareSlug', async (c) => {
   if (!form) return c.json({ error: 'Form not found.' }, 404);
   if (!form.share_enabled) return c.json({ error: 'Share link is disabled for this form.' }, 403);
   if (form.requires_auth && !token) return c.json({ error: 'Authentication required.' }, 401);
+  // Opt-in publish-token gate (read-only).
+  if (form.tenant_id) {
+    const gate = await enforcePublishTokenGate(c.env, c.req.header('Authorization'), {
+      tenantId: form.tenant_id,
+      surface: 'forms',
+      resourceId: form.id,
+      apiTokenRequired: form.api_token_required,
+    });
+    if (!gate.ok) return c.json({ error: gate.error }, gate.status);
+  }
 
   const { fields, errors } = normalizeSchema(form.schema || {});
   if (errors.length > 0) return c.json({ error: 'Stored form schema is invalid.', details: errors }, 500);
@@ -1517,6 +1539,17 @@ forms.get('/share/:tenantName/:shareSlug/results', async (c) => {
   if (!form) return c.json({ error: 'Form not found.' }, 404);
   if (!form.share_enabled) return c.json({ error: 'Results view is disabled for this form.' }, 403);
   if (form.type !== 'poll') return c.json({ error: 'Only polls have a results view.' }, 400);
+
+  // Opt-in publish-token gate (read-only).
+  if (form.tenant_id) {
+    const gate = await enforcePublishTokenGate(c.env, c.req.header('Authorization'), {
+      tenantId: form.tenant_id,
+      surface: 'forms',
+      resourceId: form.id,
+      apiTokenRequired: form.api_token_required,
+    });
+    if (!gate.ok) return c.json({ error: gate.error }, gate.status);
+  }
 
   // Check if results are viewable
   const isExpired = form.deadline_at && new Date(form.deadline_at) < new Date();
@@ -1561,6 +1594,17 @@ forms.get('/s/:tenantName/:shareSlug/results', async (c) => {
   if (!form) return c.json({ error: 'Form not found.' }, 404);
   if (!form.share_enabled) return c.json({ error: 'Results view is disabled for this form.' }, 403);
   if (form.type !== 'poll') return c.json({ error: 'Only polls have a results view.' }, 400);
+
+  // Opt-in publish-token gate (read-only).
+  if (form.tenant_id) {
+    const gate = await enforcePublishTokenGate(c.env, c.req.header('Authorization'), {
+      tenantId: form.tenant_id,
+      surface: 'forms',
+      resourceId: form.id,
+      apiTokenRequired: form.api_token_required,
+    });
+    if (!gate.ok) return c.json({ error: gate.error }, gate.status);
+  }
 
   // Check if results are viewable
   const isExpired = form.deadline_at && new Date(form.deadline_at) < new Date();

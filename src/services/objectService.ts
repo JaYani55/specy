@@ -16,6 +16,7 @@ export interface ObjectDatastreamRecord {
   status: 'published' | 'archived';
   requires_auth: boolean;
   api_enabled: boolean;
+  api_token_required?: boolean | null;
   requested_api_enabled: boolean;
   api_gate_open: boolean;
   api_gate_reason: 'product_retired' | 'projection_stale' | null;
@@ -61,8 +62,8 @@ export { generateSlug as generateObjectSlug };
 
 export const updateObjectApiAccess = async (
   id: string,
-  access: { api_enabled: boolean; requires_auth: boolean },
-): Promise<{ api_enabled: boolean; requires_auth: boolean; requested_api_enabled: boolean }> => {
+  access: { api_enabled: boolean; requires_auth: boolean; api_token_required?: boolean },
+): Promise<{ api_enabled: boolean; requires_auth: boolean; api_token_required?: boolean; requested_api_enabled: boolean }> => {
   if (!API_URL) throw new Error('API URL is not configured.');
   const headers = await buildHeaders();
   const response = await fetch(`${API_URL}/api/objects/${encodeURIComponent(id)}/access`, {
@@ -72,7 +73,7 @@ export const updateObjectApiAccess = async (
   });
   const payload = await response.json().catch(() => ({})) as {
     error?: string;
-    object?: { api_enabled: boolean; requires_auth: boolean; requested_api_enabled: boolean };
+    object?: { api_enabled: boolean; requires_auth: boolean; api_token_required?: boolean; requested_api_enabled: boolean };
   };
   if (!response.ok || !payload.object) throw new Error(payload.error ?? 'API access settings could not be saved.');
   return payload.object;
@@ -136,6 +137,7 @@ export interface CreateObjectInput {
   status?: 'published' | 'archived';
   requires_auth?: boolean;
   api_enabled?: boolean;
+  api_token_required?: boolean;
   share_enabled?: boolean;
   share_slug?: string | null;
   tenant_id?: string | null;

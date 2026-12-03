@@ -130,6 +130,7 @@ interface SaveFormInput {
   share_slug?: string | null;
   requires_auth: boolean;
   api_enabled: boolean;
+  api_token_required?: boolean;
   allow_anonymous: boolean;
   voting_mode?: FormRecord['voting_mode'];
   deadline_at?: string | null;
@@ -170,6 +171,7 @@ const normalizeInput = (input: SaveFormInput, ownerUserId?: string | null) => {
     share_slug: shareSlug,
     requires_auth: input.requires_auth,
     api_enabled: input.api_enabled,
+    api_token_required: input.api_token_required ?? false,
     allow_anonymous: input.allow_anonymous,
     voting_mode: input.voting_mode || 'live',
     deadline_at: input.deadline_at || null,

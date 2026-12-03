@@ -21,7 +21,7 @@ const ObjectDatastreams = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [accessTarget, setAccessTarget] = useState<ObjectDatastreamRecord | null>(null);
-  const [accessDraft, setAccessDraft] = useState({ api_enabled: false, requires_auth: false });
+  const [accessDraft, setAccessDraft] = useState({ api_enabled: false, requires_auth: false, api_token_required: false });
   const [isSavingAccess, setIsSavingAccess] = useState(false);
 
   const loadDatastreams = useCallback(async (refresh = false) => {
@@ -85,7 +85,11 @@ const ObjectDatastreams = () => {
 
   const openAccessSettings = (stream: ObjectDatastreamRecord) => {
     setAccessTarget(stream);
-    setAccessDraft({ api_enabled: stream.requested_api_enabled, requires_auth: stream.requires_auth });
+    setAccessDraft({
+      api_enabled: stream.requested_api_enabled,
+      requires_auth: stream.requires_auth,
+      api_token_required: Boolean((stream as { api_token_required?: boolean | null }).api_token_required),
+    });
   };
 
   const saveAccessSettings = async () => {
@@ -243,6 +247,12 @@ const ObjectDatastreams = () => {
               requiresAuth={accessDraft.requires_auth}
               onApiEnabledChange={(api_enabled) => setAccessDraft((current) => ({ ...current, api_enabled }))}
               onRequiresAuthChange={(requires_auth) => setAccessDraft((current) => ({ ...current, requires_auth }))}
+              apiTokenRequired={accessDraft.api_token_required}
+              onApiTokenRequiredChange={
+                accessTarget?.source.kind === 'product'
+                  ? undefined // generated (product-projected) Objects mirror the flags read-only
+                  : (api_token_required) => setAccessDraft((current) => ({ ...current, api_token_required }))
+              }
               disabled={isSavingAccess || accessTarget?.api_gate_reason === 'product_retired'}
               idPrefix="datastream-access"
             />

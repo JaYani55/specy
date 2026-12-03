@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { createSupabaseClient, type Env } from '../lib/supabase';
-import { requireAuthSession, unauthorizedWithChallenge } from '../lib/auth';
+import { requireAuthSession, unauthorizedWithChallenge, ALL_TOKEN_AUDIENCES } from '../lib/auth';
 import {
   MAX_ACTIVE_TOKENS_PER_USER,
   generateApiToken,
@@ -25,6 +25,55 @@ interface ApiTokenRecord {
 
 const TOKEN_PROJECTION = 'id, user_id, tenant_id, name, prefix, expires_at, last_used_at, revoked_at, created_at';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface PinInput {
+  pinned_tenant_id: string | null;
+  pinned_sub_tenant_id: string | null;
+  allowed_aud: string[] | null;
+}
+
+/**
+ * Validate the optional PAT pins (specs/plans/rbac-rework.md Phase A):
+ * pinned_tenant_id / pinned_sub_tenant_id (UUIDs) and allowed_aud
+ * (subset of the known audiences). Returns an error message or null.
+ */
+function validatePinInput(input: Record<string, unknown>): { error?: string; pins?: PinInput } {
+  const pinnedTenant = input.pinned_tenant_id;
+  const pinnedSubTenant = input.pinned_sub_tenant_id;
+  const allowedAud = input.allowed_aud;
+
+  if (pinnedTenant !== undefined && pinnedTenant !== null && (typeof pinnedTenant !== 'string' || !UUID_RE.test(pinnedTenant))) {
+    return { error: 'pinned_tenant_id must be a UUID or null.' };
+  }
+  if (pinnedSubTenant !== undefined && pinnedSubTenant !== null && (typeof pinnedSubTenant !== 'string' || !UUID_RE.test(pinnedSubTenant))) {
+    return { error: 'pinned_sub_tenant_id must be a UUID or null.' };
+  }
+  if (pinnedSubTenant && !pinnedTenant) {
+    return { error: 'pinned_sub_tenant_id requires pinned_tenant_id.' };
+  }
+
+  let audiences: string[] | null = null;
+  if (allowedAud !== undefined && allowedAud !== null) {
+    if (!Array.isArray(allowedAud) || allowedAud.some((a) => typeof a !== 'string')) {
+      return { error: 'allowed_aud must be an array of audience strings.' };
+    }
+    const unknown = (allowedAud as string[]).filter((a) => !(ALL_TOKEN_AUDIENCES as string[]).includes(a));
+    if (unknown.length > 0) {
+      return { error: `Unknown audiences: ${unknown.join(', ')}.` };
+    }
+    audiences = allowedAud as string[];
+  }
+
+  return {
+    pins: {
+      pinned_tenant_id: (pinnedTenant as string | null | undefined) ?? null,
+      pinned_sub_tenant_id: (pinnedSubTenant as string | null | undefined) ?? null,
+      allowed_aud: audiences,
+    },
+  };
+}
+
 function serializeRecord(row: ApiTokenRecord) {
   return {
     id: row.id,
@@ -38,15 +87,14 @@ function serializeRecord(row: ApiTokenRecord) {
 }
 
 // POST /api/tokens — create a PAT for the caller's own account.
-// Super-admin accounts may not hold PATs; PAT-authenticated sessions may not
-// mint further PATs (no token chaining).
+// Super-admin accounts MAY hold PATs under hard tenancy (a super-admin token
+// no longer confers tenant content access), but only with a MANDATORY
+// expires_at and an explicit allowed_aud pin. PAT-authenticated sessions may
+// not mint further PATs (no token chaining).
 tokens.post('/', async (c) => {
   const auth = await requireAuthSession(c);
   if (auth instanceof Response) return auth;
 
-  if (auth.roles.includes('super-admin')) {
-    return c.json({ error: 'API tokens cannot be created for super-admin accounts.' }, 403);
-  }
   if (auth.viaApiToken) {
     return c.json({ error: 'API tokens cannot be created while authenticated with an API token.' }, 403);
   }
@@ -54,11 +102,28 @@ tokens.post('/', async (c) => {
     return c.json({ error: 'Authenticated session has no user identity.' }, 401);
   }
 
-  const body = await c.req.json<{ name?: unknown; expires_at?: unknown }>().catch(() => null);
+  const body = await c.req.json<Record<string, unknown>>().catch(() => null);
   if (!body) return c.json({ error: 'Invalid JSON body.' }, 400);
 
   const validationError = validateTokenCreateInput(body.name, body.expires_at);
   if (validationError) return c.json({ error: validationError }, 400);
+
+  const isSuperAdmin = auth.roles.includes('super-admin');
+  if (isSuperAdmin) {
+    // Guardrails: a super-admin PAT never exceeds account authority, but it
+    // must be time-boxed and audience-pinned so a leaked token has minimal
+    // blast radius (specs/plans/rbac-rework.md Phase A).
+    if (!body.expires_at) {
+      return c.json({ error: 'Super-admin API tokens require an explicit expires_at (never-expiring tokens are rejected).' }, 400);
+    }
+    if (!body.allowed_aud || !Array.isArray(body.allowed_aud) || (body.allowed_aud as unknown[]).length === 0) {
+      return c.json({ error: 'Super-admin API tokens require an explicit allowed_aud audience pin.' }, 400);
+    }
+  }
+
+  const pinResult = validatePinInput(body);
+  if (pinResult.error) return c.json({ error: pinResult.error }, 400);
+  const pins = pinResult.pins!;
 
   const supabase = await createSupabaseClient(c.env, auth.token);
 
@@ -90,6 +155,9 @@ tokens.post('/', async (c) => {
       token_hash: tokenHash,
       prefix: generated.displayPrefix,
       expires_at: body.expires_at ? new Date(String(body.expires_at)).toISOString() : null,
+      pinned_tenant_id: pins.pinned_tenant_id,
+      pinned_sub_tenant_id: pins.pinned_sub_tenant_id,
+      allowed_aud: pins.allowed_aud,
     })
     .select(TOKEN_PROJECTION)
     .single();

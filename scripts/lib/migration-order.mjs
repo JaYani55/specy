@@ -163,6 +163,41 @@ export const MIGRATION_ORDER_CORE = [
   // Self-service API tokens (PATs). Needs tenants (202605240001) and
   // is_super_admin() (202605240001/202609290001 repair).
   '202610200002_api_tokens.sql',
+  '202611250001_webhook_subscriptions.sql',
+  // ─── RBAC Rework (specs/plans/rbac-rework.md) — Phases A/B/C ───
+  // Phase A item 1: sub_tenants, tenant_users(sub_tenant_id, tenant_roles),
+  // user_profile.active_tenant_id + guard trigger, current_tenant_id() v2.
+  // Must run after the multi-tenant foundation (tenants/tenant_users) and
+  // after 202610200002_api_tokens only transitively (no dependency).
+  '202612010001_tenant_scope_foundation.sql',
+  // Phase A item 2: hook v2 — active-membership tenant claims,
+  // token_audiences, mint-intent consumption, support-grant expiry check.
+  // Must run after 202612010001 (active_tenant_id) and after
+  // Auth/Access_hook_plugin_claims.sql (its body is the v2 baseline).
+  '202612010002_custom_access_token_hook_v2.sql',
+  // Phase A item 3: token_audiences()/has_audience() helpers,
+  // api_token_mint_intents (PAT pinning), api_tokens pin columns. Needs
+  // sub_tenants (202612010001) for the pinned_sub_tenant_id FK.
+  '202612010003_aud_helpers.sql',
+  // Phase B item 4: objects tenancy upgrade — sub_tenant_id, version,
+  // realtime_enabled, scoped slug uniqueness, object_role_policies,
+  // can_access_tenant_scope(), RLS rewrite. Needs sub_tenants (202612010001)
+  // and the product-scoped source columns (202610040004).
+  '202612010004_objects_tenancy_upgrade.sql',
+  // Phase B item 5: patch_object() RFC 6902 RPC + read-projection helpers.
+  // Needs object_role_policies + can_access_tenant_scope (202612010004).
+  '202612010005_patch_object_rpc.sql',
+  // Phase C item 7: tenant_support_grants ledger + membership column +
+  // helper expiry enforcement. Must land BEFORE the RLS strip (202612010007).
+  '202612010006_tenant_support_grants.sql',
+  // Phase C item 8: hard multi-tenancy RLS cutover — removes implicit
+  // super-admin/content-admin tenant reach. Must run after the grants
+  // tooling (202612010006) so super-admins can self-grant first.
+  '202612010007_rls_hard_tenancy_cutover.sql',
+  // Phase C item 9: frontend publish tokens + api_token_required flags
+  // (opt-in, additive; CI-9 legacy non-regression). Needs sub_tenants
+  // (202612010001) and the RLS published-branch narrowing (202612010007).
+  '202612010008_frontend_publish_tokens.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification
@@ -172,7 +207,6 @@ export const MIGRATION_ORDER_CORE = [
   // LAST migration defining these RPCs — and the LAST entry in this array
   // (enforced by tests/catalogueEligibilityConsistency.test.mjs), so new
   // migrations go above it.
-  '202611250001_webhook_subscriptions.sql',
   '202610120001_repair_catalogue_product_aggregate_rpcs.sql',
 ];
 

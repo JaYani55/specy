@@ -15,7 +15,7 @@ const independentObjectApiMigration = readFileSync(new URL('../migrations/202610
 describe('Object datastream inventory', () => {
   it('returns every RLS-visible Object, including generated Product mirrors and archived status', () => {
     assert.match(objectRoute, /objects\.get\('\/datastreams'/);
-    assert.match(objectRoute, /select\('id, name, slug, description, object_type, status, requires_auth, api_enabled, share_enabled, tenant_id, updated_at'\)/);
+    assert.match(objectRoute, /select\('id, name, slug, description, object_type, status, requires_auth, api_enabled, api_token_required, share_enabled, tenant_id, updated_at'\)/);
     assert.match(objectRoute, /source_product_id/);
     assert.match(objectRoute, /kind: 'product'/);
     assert.match(objectRoute, /kind: 'object'/);

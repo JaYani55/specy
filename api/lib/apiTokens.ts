@@ -26,6 +26,11 @@ interface ApiTokenRow {
   user_id: string;
   revoked_at: string | null;
   expires_at: string | null;
+  /** Optional scope pin: the exchange pins tenant claims to this scope. */
+  pinned_tenant_id: string | null;
+  pinned_sub_tenant_id: string | null;
+  /** Optional audience pin (token_audiences narrowing). */
+  allowed_aud: string[] | null;
 }
 
 // Per-isolate cache of minted sessions, keyed by token hash. Access tokens
@@ -59,7 +64,7 @@ async function resolveActiveTokenRow(env: Env, tokenHash: string): Promise<ApiTo
   const admin = await createSupabaseAdminClient(env);
   const { data, error } = await admin
     .from('api_tokens')
-    .select('id, user_id, revoked_at, expires_at')
+    .select('id, user_id, revoked_at, expires_at, pinned_tenant_id, pinned_sub_tenant_id, allowed_aud')
     .eq('token_hash', tokenHash)
     .maybeSingle();
 
@@ -153,6 +158,76 @@ async function mintSupabaseSession(env: Env, userId: string): Promise<MintedSess
   throw new Error(`token-exchange/verify: auth server answered status=${verifyResponse.status} without a usable session (content-type=${contentType || 'none'}).`);
 }
 
+/**
+ * Decode the claims of a minted access token (pin verification). The hook is
+ * the only claim source, so verifying the MINTED claims against the pin is the
+ * race-free way to enforce PAT pinning without mutating the user's interactive
+ * workspace state (specs/plans/rbac-rework.md Phase A).
+ */
+function decodeJwtClaims(token: string): Record<string, unknown> | null {
+  try {
+    const [, payload] = token.split('.');
+    if (!payload) return null;
+    const normalized = payload.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+    return JSON.parse(atob(padded)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Write the short-lived mint intent consumed by hook v2 (DELETE … RETURNING).
+ * The intent is a SCOPE HINT, not authority: the hook re-verifies an ACTIVE
+ * membership on the pinned scope — a suspended/removed member mints no tenant
+ * claims and the exchange is rejected by pin verification below.
+ */
+async function writeMintIntent(
+  env: Env,
+  row: ApiTokenRow,
+): Promise<void> {
+  if (!row.pinned_tenant_id && !row.allowed_aud) return;
+  const admin = await createSupabaseAdminClient(env);
+  const { error } = await admin
+    .from('api_token_mint_intents')
+    .upsert(
+      {
+        user_id: row.user_id,
+        tenant_id: row.pinned_tenant_id,
+        sub_tenant_id: row.pinned_sub_tenant_id,
+        allowed_audiences: row.allowed_aud,
+        expires_at: new Date(Date.now() + 120_000).toISOString(),
+      },
+      { onConflict: 'user_id' },
+    );
+  if (error) {
+    // Fail-closed: a pinned exchange MUST NOT proceed unpinned (the minted
+    // claims could exceed the pin). Unpinned tokens are unaffected.
+    throw new Error(`token-exchange/mint-intent: ${error.message}`);
+  }
+}
+
+/**
+ * Verify the minted session's tenant claims against the PAT's pins.
+ * Mismatch → 401 `token-exchange/pin-mismatch` at the route layer (throwing
+ * here surfaces as a failed exchange).
+ */
+function verifyPin(row: ApiTokenRow, accessToken: string): void {
+  if (!row.pinned_tenant_id && !row.pinned_sub_tenant_id) return;
+  const claims = decodeJwtClaims(accessToken);
+  if (!claims) {
+    throw new Error('token-exchange/pin-mismatch: minted token claims are unreadable.');
+  }
+  const mintedTenant = typeof claims.tenant_id === 'string' ? claims.tenant_id : null;
+  const mintedSubTenant = typeof claims.sub_tenant_id === 'string' ? claims.sub_tenant_id : null;
+  if (row.pinned_tenant_id && mintedTenant !== row.pinned_tenant_id) {
+    throw new Error('token-exchange/pin-mismatch: the pinned workspace is not held by this account (or the membership is not active).');
+  }
+  if ((row.pinned_sub_tenant_id ?? null) !== (mintedSubTenant ?? null)) {
+    throw new Error('token-exchange/pin-mismatch: the pinned sub-tenant scope does not match the minted claims.');
+  }
+}
+
 async function touchLastUsed(env: Env, tokenId: string): Promise<void> {
   try {
     const admin = await createSupabaseAdminClient(env);
@@ -186,7 +261,13 @@ export async function exchangeApiTokenForSession(
   const row = await resolveActiveTokenRow(env, tokenHash);
   if (!row) return null;
 
+  // PAT pinning: write the mint intent BEFORE the GoTrue magic-link exchange —
+  // the hook is the only claim source, so this is the only race-free way to
+  // pin without mutating interactive workspace state.
+  await writeMintIntent(env, row);
+
   const session = await mintSupabaseSession(env, row.user_id);
+  verifyPin(row, session.accessToken);
   void touchLastUsed(env, row.id);
 
   mintedSessionCache.set(tokenHash, {

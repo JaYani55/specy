@@ -5,11 +5,33 @@ import { exchangeApiTokenForSession, isApiTokenValue } from './apiTokens';
 
 export type AppRole = 'user' | 'admin' | 'super-admin';
 
+/**
+ * Entitled-surface audiences (top-level `token_audiences` claim — the standard
+ * `aud` claim stays `authenticated` and is never overridden; K2 in
+ * specs/plans/rbac-rework.md).
+ */
+export type TokenAudience =
+  | 'specy-console'
+  | 'specy-mcp'
+  | 'specy-objects-do'
+  | 'specy-customer-app';
+
+export const ALL_TOKEN_AUDIENCES: TokenAudience[] = [
+  'specy-console',
+  'specy-mcp',
+  'specy-objects-do',
+  'specy-customer-app',
+];
+
 interface JwtPayload {
   sub?: unknown;
   user_roles?: unknown;
   is_agent?: unknown;
   tenant_id?: unknown;
+  sub_tenant_id?: unknown;
+  tenant_roles?: unknown;
+  is_tenant_admin?: unknown;
+  token_audiences?: unknown;
   [key: string]: unknown;
 }
 
@@ -19,6 +41,20 @@ export interface VerifiedAuthSession {
   userId: string | null;
   isAgent: boolean;
   tenantId: string | null;
+  /** Sub-tenant scope from hook v2 (null = staff/root wildcard scope). */
+  subTenantId: string | null;
+  /** Workspace-scoped roles from hook v2. */
+  tenantRoles: string[];
+  /** Derived from the active membership row (hook v2). */
+  isTenantAdmin: boolean;
+  /** Entitled surfaces (token_audiences); empty for legacy tokens. */
+  audiences: TokenAudience[];
+  /**
+   * True when the token was minted before hook v2 and lacks the new claims.
+   * Guards treat legacy tokens tolerantly (staff/root, no tenant roles) until
+   * the documented cutoff date — then strict.
+   */
+  legacyClaims: boolean;
   claims: JwtPayload;
   /**
    * True when the caller authenticated with an API token (PAT) that was
@@ -51,6 +87,13 @@ function decodeJwtPayload(token: string): JwtPayload | null {
 function normalizeRoles(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((entry): entry is string => typeof entry === 'string');
+}
+
+function normalizeAudiences(value: unknown): TokenAudience[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is TokenAudience =>
+    typeof entry === 'string' && (ALL_TOKEN_AUDIENCES as string[]).includes(entry),
+  );
 }
 
 export function getRolesFromToken(token: string): string[] {
@@ -106,6 +149,10 @@ export async function verifyAuthSession(env: Env, token: string): Promise<Verifi
 
   const claims = data.claims as JwtPayload;
   const roles = normalizeRoles(claims.user_roles);
+  const audiences = normalizeAudiences(claims.token_audiences);
+  // Legacy window: tokens minted before hook v2 (202612010002) carry neither
+  // token_audiences nor the tenant-scope claims. Tolerated until cutoff.
+  const legacyClaims = !Array.isArray(claims.token_audiences);
 
   return {
     token: effectiveToken,
@@ -115,6 +162,11 @@ export async function verifyAuthSession(env: Env, token: string): Promise<Verifi
     // list so legacy tokens minted before the OAuth claims migration still work.
     isAgent: claims.is_agent === true || roles.includes('agent'),
     tenantId: normalizeUserId(claims.tenant_id),
+    subTenantId: normalizeUserId(claims.sub_tenant_id),
+    tenantRoles: normalizeRoles(claims.tenant_roles),
+    isTenantAdmin: claims.is_tenant_admin === true,
+    audiences,
+    legacyClaims,
     claims,
     viaApiToken,
   };
@@ -191,6 +243,59 @@ export async function requireAuthSession(
 
   if (!auth) {
     return unauthorizedWithChallenge(c, 'Invalid or expired session.');
+  }
+
+  return auth;
+}
+
+/**
+ * Audience enforcement (Phase A): the route requires the caller's
+ * `token_audiences` claim to contain the given surface. Legacy tokens (no
+ * token_audiences) pass until the cutoff date; strict mode then rejects them.
+ */
+export async function requireAudience(
+  c: Context<{ Bindings: Env }>,
+  requiredAud: TokenAudience,
+): Promise<VerifiedAuthSession | Response> {
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+
+  if (!auth.legacyClaims && !auth.audiences.includes(requiredAud)) {
+    return c.json({ error: 'Insufficient permissions.' }, 403);
+  }
+
+  return auth;
+}
+
+/**
+ * Plugin interop guards (Phase C item 10): plugins use these instead of raw
+ * role literals so the membership model is enforced uniformly.
+ */
+export async function requireTenantMember(
+  c: Context<{ Bindings: Env }>,
+  tenantId: string,
+): Promise<VerifiedAuthSession | Response> {
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+
+  if (auth.tenantId !== tenantId) {
+    return c.json({ error: 'Insufficient permissions.' }, 403);
+  }
+
+  return auth;
+}
+
+export async function requireTenantRole(
+  c: Context<{ Bindings: Env }>,
+  tenantId: string,
+  requiredRoles: string[],
+): Promise<VerifiedAuthSession | Response> {
+  const auth = await requireTenantMember(c, tenantId);
+  if (auth instanceof Response) return auth;
+
+  const effective = auth.isTenantAdmin || requiredRoles.some((role) => auth.tenantRoles.includes(role));
+  if (!effective && !auth.legacyClaims) {
+    return c.json({ error: 'Insufficient permissions.' }, 403);
   }
 
   return auth;

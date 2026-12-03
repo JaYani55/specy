@@ -1,8 +1,9 @@
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { createSupabaseAdminClient, createSupabaseClient, type Env } from '../lib/supabase';
-import { getOptionalAuthSession, parseBearerToken, requireAppRole } from '../lib/auth';
+import { getOptionalAuthSession, parseBearerToken, requireAppRole, requireAuthSession } from '../lib/auth';
 import { isPublicObjectReadable } from '../lib/objectVisibility';
+import { enforcePublishTokenGate, parsePublishToken } from '../lib/publishTokenGate';
 import { emitWebhookEvent } from '../lib/webhookEmission';
 
 const objects = new Hono<{ Bindings: Env }>();
@@ -22,6 +23,7 @@ interface ObjectRow {
   status: 'published' | 'archived';
   requires_auth: boolean;
   api_enabled: boolean;
+  api_token_required?: boolean | null;
   share_enabled: boolean;
   share_slug: string | null;
   tenant_id?: string | null;
@@ -283,6 +285,17 @@ objects.get('/share/:tenantName/:shareSlug', async (c) => {
   if (obj.requires_auth && !token) {
     return c.json({ error: 'Authentication required.' }, 401);
   }
+  // Opt-in publish-token gate (read-only; first-party SPA share pages are
+  // exempt — this is the JSON API surface external consumers call).
+  if (obj.tenant_id) {
+    const gate = await enforcePublishTokenGate(c.env, c.req.header('Authorization'), {
+      tenantId: obj.tenant_id,
+      surface: 'objects',
+      resourceId: obj.id,
+      apiTokenRequired: obj.api_token_required,
+    });
+    if (!gate.ok) return c.json({ error: gate.error }, gate.status);
+  }
 
   return c.json(serializeObject(obj));
 });
@@ -302,6 +315,16 @@ objects.get('/o/:tenantName/:shareSlug', async (c) => {
   }
   if (obj.requires_auth && !token) {
     return c.json({ error: 'Authentication required.' }, 401);
+  }
+  // Opt-in publish-token gate (read-only).
+  if (obj.tenant_id) {
+    const gate = await enforcePublishTokenGate(c.env, c.req.header('Authorization'), {
+      tenantId: obj.tenant_id,
+      surface: 'objects',
+      resourceId: obj.id,
+      apiTokenRequired: obj.api_token_required,
+    });
+    if (!gate.ok) return c.json({ error: gate.error }, gate.status);
   }
 
   return c.json(serializeObject(obj));
@@ -385,7 +408,7 @@ objects.get('/datastreams', async (c) => {
   }
 
   let query = caller.from('objects')
-    .select('id, name, slug, description, object_type, status, requires_auth, api_enabled, share_enabled, tenant_id, updated_at')
+    .select('id, name, slug, description, object_type, status, requires_auth, api_enabled, api_token_required, share_enabled, tenant_id, updated_at')
     .order('updated_at', { ascending: false });
   if (requestedTenantId) query = query.eq('tenant_id', requestedTenantId);
   const { data: visibleObjects, error } = await query;
@@ -429,6 +452,7 @@ objects.get('/datastreams', async (c) => {
       status: row.status,
       requires_auth: row.requires_auth,
       api_enabled: row.api_enabled,
+      api_token_required: row.api_token_required,
       requested_api_enabled: sameTenantProduct ? sameTenantProduct.object_api_enabled : row.api_enabled,
       api_gate_open: apiGateReason === null,
       api_gate_reason: apiGateReason,
@@ -479,6 +503,14 @@ objects.patch('/:id/access', async (c) => {
   if (typeof input.api_enabled !== 'boolean' || typeof input.requires_auth !== 'boolean') {
     return c.json({ error: 'api_enabled and requires_auth must be boolean values.' }, 400);
   }
+  // Opt-in publish-token flag (Phase C item 9) — optional, defaults to unchanged.
+  let apiTokenRequired: boolean | undefined;
+  if (input.api_token_required !== undefined) {
+    if (typeof input.api_token_required !== 'boolean') {
+      return c.json({ error: 'api_token_required must be a boolean value.' }, 400);
+    }
+    apiTokenRequired = input.api_token_required;
+  }
 
   const objectId = c.req.param('id');
   const caller = await createSupabaseClient(c.env, auth.token);
@@ -515,8 +547,10 @@ objects.patch('/:id/access', async (c) => {
       return c.json({ error: error.message || 'Could not update Product Object API access.' }, status as ContentfulStatusCode);
     }
   } else {
+    const update: Record<string, unknown> = { api_enabled: input.api_enabled, requires_auth: input.requires_auth };
+    if (apiTokenRequired !== undefined) update.api_token_required = apiTokenRequired;
     const { error } = await caller.from('objects')
-      .update({ api_enabled: input.api_enabled, requires_auth: input.requires_auth })
+      .update(update)
       .eq('id', objectId);
     if (error) {
       if (error.code === '42501') return c.json({ error: 'You cannot change access settings for this Object.' }, 403);
@@ -589,10 +623,86 @@ objects.get('/:idOrSlug', async (c) => {
   const obj = rows?.[0] as ObjectRow | undefined;
 
   if (!obj) {
+    // Opt-in publish-token path: flagged objects are invisible to the anon RLS
+    // read (NOT api_token_required closure). With a valid fpt_ token the row is
+    // fetched via the admin client strictly for the token's tenant/scope (K7
+    // exception, audit-logged). Unflagged misses stay a plain 404 (CI-9).
+    const publishToken = parsePublishToken(c.req.header('Authorization'));
+    if (publishToken) {
+      const admin = await createSupabaseAdminClient(c.env);
+      const { data: candidate } = await admin
+        .from('objects')
+        .select(`${OBJECT_PUBLIC_COLUMNS}, tenant_id, api_token_required`)
+        .eq('status', 'published')
+        .eq('api_enabled', true)
+        .eq('requires_auth', false)
+        .eq(isUuid ? 'id' : 'slug', idOrSlug)
+        .limit(1);
+      const flagged = candidate?.[0] as (ObjectRow & { tenant_id?: string | null }) | undefined;
+      if (flagged?.tenant_id) {
+        const gate = await enforcePublishTokenGate(c.env, c.req.header('Authorization'), {
+          tenantId: flagged.tenant_id,
+          surface: 'objects',
+          resourceId: flagged.id,
+          apiTokenRequired: true,
+        });
+        if (gate.ok) return c.json(serializeObject(flagged));
+        return c.json({ error: gate.error }, gate.status);
+      }
+    }
     return c.json({ error: 'Object not found.' }, 404);
   }
 
   return c.json(serializeObject(obj));
+});
+
+// POST /api/objects/:id/patch — end-user-tier mutation path (Phase B item 6).
+// Delegates to the SECURITY DEFINER patch_object() RPC: RFC 6902 ops checked
+// against object_role_policies write_paths, optimistic locking via
+// expected_version, read-path projection on the returned data.
+objects.post('/:id/patch', async (c) => {
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+  if (!auth.tenantId) return c.json({ error: 'No active workspace.' }, 400);
+
+  const objectId = c.req.param('id');
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(objectId)) {
+    return c.json({ error: 'Invalid object id.' }, 400);
+  }
+
+  const body = await c.req.json<{ ops?: unknown; expected_version?: unknown }>().catch(() => null);
+  if (!body || !Array.isArray(body.ops)) {
+    return c.json({ error: 'Body must be { ops: RFC6902Patch[], expected_version: number }.' }, 400);
+  }
+  if (typeof body.expected_version !== 'number' || !Number.isInteger(body.expected_version) || body.expected_version < 0) {
+    return c.json({ error: 'expected_version must be a non-negative integer.' }, 400);
+  }
+
+  const supabase = await createSupabaseClient(c.env, auth.token);
+  const { data, error } = await supabase.rpc('patch_object', {
+    p_object_id: objectId,
+    p_patch_ops: body.ops,
+    p_expected_version: body.expected_version,
+  });
+
+  if (error) {
+    const message = error.message || 'Patch failed.';
+    if (message.includes('Version conflict')) {
+      const current = Number(error.details?.match(/current_version=(\d+)/)?.[1] ?? NaN);
+      return c.json(
+        { error: 'Version conflict.', current_version: Number.isNaN(current) ? null : current },
+        409,
+      );
+    }
+    if (message.includes('not permitted') || message.includes('No access')) {
+      return c.json({ error: message }, 403);
+    }
+    if (message.includes('not found')) return c.json({ error: 'Object not found.' }, 404);
+    if (message.includes('system-projected')) return c.json({ error: message }, 409);
+    return c.json({ error: message }, 400);
+  }
+
+  return c.json(data ?? {});
 });
 
 // POST /api/objects — create (user content, enforced by RLS)
@@ -607,7 +717,7 @@ objects.post('/', async (c) => {
     return c.json({ error: 'Invalid JSON body.' }, 400);
   }
 
-  const { name, slug, description, agent_description, object_type, schema, data, status, requires_auth, api_enabled, share_enabled, share_slug, tenant_id } = body;
+  const { name, slug, description, agent_description, object_type, schema, data, status, requires_auth, api_enabled, api_token_required, share_enabled, share_slug, tenant_id } = body;
 
   if (typeof name !== 'string' || !name.trim()) {
     return c.json({ error: 'name is required.' }, 400);
@@ -630,6 +740,7 @@ objects.post('/', async (c) => {
       status: status === 'archived' ? 'archived' : 'published',
       requires_auth: Boolean(requires_auth),
       api_enabled: api_enabled !== false,
+      api_token_required: Boolean(api_token_required),
       share_enabled: Boolean(share_enabled),
       share_slug: share_enabled ? (typeof share_slug === 'string' && share_slug.trim() ? share_slug.trim() : slug.trim()) : null,
       tenant_id: typeof tenant_id === 'string' && tenant_id.trim() ? tenant_id.trim() : null,
@@ -669,7 +780,7 @@ objects.put('/:id', async (c) => {
     return c.json({ error: 'Invalid JSON body.' }, 400);
   }
 
-  const { name, slug, description, agent_description, object_type, schema, data, status, requires_auth, api_enabled, share_enabled, share_slug, tenant_id } = body;
+  const { name, slug, description, agent_description, object_type, schema, data, status, requires_auth, api_enabled, api_token_required, share_enabled, share_slug, tenant_id } = body;
 
   const patch: Record<string, unknown> = {};
   if (typeof name === 'string' && name.trim()) patch.name = name.trim();
@@ -682,6 +793,7 @@ objects.put('/:id', async (c) => {
   if (status === 'published' || status === 'archived') patch.status = status;
   if (typeof requires_auth === 'boolean') patch.requires_auth = requires_auth;
   if (typeof api_enabled === 'boolean') patch.api_enabled = api_enabled;
+  if (typeof api_token_required === 'boolean') patch.api_token_required = api_token_required;
   if (typeof share_enabled === 'boolean') patch.share_enabled = share_enabled;
   if (share_slug === null || share_slug === '') patch.share_slug = null;
   else if (typeof share_slug === 'string' && share_slug.trim()) patch.share_slug = share_slug.trim();

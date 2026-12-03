@@ -2,7 +2,8 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   Plus, Settings, ArrowLeft, Loader2, FileText, Globe,
-  Pencil, Trash2, ExternalLink, Eye, MoreVertical, KeyRound, ShieldCheck, ShieldAlert
+  Pencil, Trash2, ExternalLink, Eye, MoreVertical, KeyRound, ShieldCheck, ShieldAlert,
+  Check, Copy
 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -10,6 +11,7 @@ import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -48,6 +50,7 @@ import { archiveServiceProduct, deleteServiceProduct, setServiceProductPublicati
 import { supabase } from '@/lib/supabase';
 import { setEventPagePublication } from '@/services/events/eventPageService';
 import { getVisibleTenantNameMap } from '@/services/tenantService';
+import { createPublishToken, type PublishTokenRecord } from '@/services/publishTokensService';
 import { SchemaWaitingScreen } from '@/components/pagebuilder/SchemaWaitingScreen';
 import type { PageSchema, PageRecord } from '@/types/pagebuilder';
 import type { SchemaSpecBundle } from '@/types/specs';
@@ -87,6 +90,10 @@ const PagesSchemaDetail: React.FC = () => {
   const [isDeletingRevalidationSecret, setIsDeletingRevalidationSecret] = useState(false);
   const [schemaSpecBundle, setSchemaSpecBundle] = useState<SchemaSpecBundle | null>(null);
   const [tenantNames, setTenantNames] = useState<Record<string, string>>({});
+  // Publish-Token (opt-in bearer gating für veröffentlichte Seiten)
+  const [isCreatingPublishToken, setIsCreatingPublishToken] = useState(false);
+  const [revealedSchemaPublishToken, setRevealedSchemaPublishToken] = useState<{ raw: string; record: PublishTokenRecord } | null>(null);
+  const [publishTokenCopied, setPublishTokenCopied] = useState(false);
 
   const fetchData = useCallback(async () => {
     if (!schemaSlug) return;
@@ -391,6 +398,35 @@ const PagesSchemaDetail: React.FC = () => {
   }
 
   const integrationRequirements = normalizeSchemaIntegrationRequirements(schema.integration_requirements);
+
+  const handleCreateSchemaPublishToken = async () => {
+    if (!schema?.tenant_id) return;
+    setIsCreatingPublishToken(true);
+    try {
+      const created = await createPublishToken({
+        label: `Seiten: ${schema.name}`,
+        surfaces: ['pages'],
+        resource_ids: [schema.id],
+        expires_at: null,
+      });
+      setRevealedSchemaPublishToken({ raw: created.token, record: created.token_record });
+      setPublishTokenCopied(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Publish-Token konnte nicht erstellt werden.');
+    } finally {
+      setIsCreatingPublishToken(false);
+    }
+  };
+
+  const copySchemaPublishToken = async () => {
+    if (!revealedSchemaPublishToken) return;
+    try {
+      await navigator.clipboard.writeText(revealedSchemaPublishToken.raw);
+      setPublishTokenCopied(true);
+    } catch {
+      toast.error('Kopieren fehlgeschlagen.');
+    }
+  };
 
   // Show waiting screen if schema is in waiting status
   if (schema.registration_status === 'waiting') {
@@ -903,6 +939,66 @@ const PagesSchemaDetail: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Publish-Token (opt-in bearer gating) */}
+      {schema.tenant_id && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">
+              {language === 'en' ? 'Publish token' : 'Publish-Token'}
+            </CardTitle>
+            <CardDescription>
+              {language === 'en'
+                ? 'Generate a token when the public pages of this schema are delivered with publish-token gating.'
+                : 'Token generieren, wenn die öffentlichen Seiten dieses Schemas mit Publish-Token-Absicherung ausgeliefert werden.'}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <Button variant="outline" onClick={handleCreateSchemaPublishToken} disabled={isCreatingPublishToken}>
+              {isCreatingPublishToken && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {language === 'en' ? 'Generate publish token' : 'Publish-Token generieren'}
+            </Button>
+            <p className="text-xs text-muted-foreground">
+              {language === 'en'
+                ? 'The token is shown once and is configured in the frontend as the environment variable SPECY_API_TOKEN.'
+                : 'Das Token wird einmal angezeigt und im Frontend als Umgebungsvariable SPECY_API_TOKEN hinterlegt.'}
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Publish-token reveal dialog (shown once) */}
+      <Dialog open={Boolean(revealedSchemaPublishToken)} onOpenChange={(open) => { if (!open) setRevealedSchemaPublishToken(null); }}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{language === 'en' ? 'Publish token created' : 'Publish-Token erstellt'}</DialogTitle>
+            <DialogDescription>
+              {language === 'en'
+                ? 'Copy the token now. It is shown only this once.'
+                : 'Token jetzt kopieren. Es wird nur dieses eine Mal angezeigt.'}
+            </DialogDescription>
+          </DialogHeader>
+          {revealedSchemaPublishToken && (
+            <div className="space-y-4">
+              <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-950 p-3 dark:border-slate-800">
+                <code className="min-w-0 flex-1 break-all font-mono text-xs text-slate-100">{revealedSchemaPublishToken.raw}</code>
+                <Button variant="outline" size="sm" className="shrink-0" onClick={copySchemaPublishToken}>
+                  {publishTokenCopied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                  <span className="ml-2">{publishTokenCopied ? (language === 'en' ? 'Copied' : 'Kopiert') : (language === 'en' ? 'Copy' : 'Kopieren')}</span>
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Frontend: <code className="font-mono">Authorization: Bearer $&#123;SPECY_API_TOKEN&#125;</code>
+              </p>
+              <div className="flex justify-end">
+                <Button onClick={() => setRevealedSchemaPublishToken(null)}>
+                  {language === 'en' ? 'Done' : 'Fertig'}
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Delete confirmation dialog */}
       <AlertDialog open={!!deletePageId} onOpenChange={() => setDeletePageId(null)}>

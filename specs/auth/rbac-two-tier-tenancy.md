@@ -1,0 +1,96 @@
+# RBAC Two-Tier Tenancy — Scoped Roles, Audiences & Hard Cutover
+
+> Status: Implemented (RBAC Rework v2 — see [`../plans/rbac-rework.md`](../plans/rbac-rework.md)
+> and the change record `specs/changes/2026-11-28-rbac-rework.md`)
+
+## Claim contract (hook v2)
+
+`custom_access_token_hook` (migrations/202612010002) mints **top-level** JWT claims:
+
+| Claim | Semantics |
+|---|---|
+| `user_roles` | platform roles (`user`/`admin`/`super-admin`) — unchanged |
+| `is_agent` | unchanged |
+| `tenant_id` | ACTIVE tenant — resolved from an **active** `tenant_users` row (v1 emitted the default tenant without membership validation; v2 does not) |
+| `sub_tenant_id` | sub-tenant scope; **absent/NULL = staff/root wildcard** (full workspace) |
+| `tenant_roles` | workspace-scoped roles of the active membership |
+| `is_tenant_admin` | derived from the active membership row |
+| `token_audiences` | entitled surfaces: `specy-console`, `specy-mcp`, `specy-objects-do`, `specy-customer-app` |
+
+The standard `aud` claim stays `"authenticated"` — GoTrue validates it internally;
+it is **never** overridden. Audience entitlement is checked per surface via
+`token_audiences`.
+
+Users without an active membership emit **no tenant claims at all** (invariant CI-6).
+
+## Two-tier isolation
+
+| Principal | `tenant_id` | `sub_tenant_id` | Boundary |
+|---|---|---|---|
+| Staff/admin | `<tenant>` | NULL | full workspace |
+| End-user | `<tenant>` | `<sub_tenant>` | exact `(tenant_id, sub_tenant_id)` rows |
+| Super-admin | membership only | membership only | platform tables always; tenant data **only** via a self-granted, time-boxed `tenant_users` membership (`scripts/support-access.mjs`, **no API/UI/MCP path**) |
+
+## Active-tenant switching
+
+- `user_profile.active_tenant_id` (per-user, D4) — guarded by a `BEFORE UPDATE`
+  trigger requiring an active backing membership; the only sanctioned write path
+  is `switch_active_tenant()` (console switcher must force `refreshSession()`).
+- `current_tenant_id()` prefers `active_tenant_id` backed by an active membership,
+  else the membership-ordering fallback — insert DEFAULTs behave identically for
+  users who never switch.
+
+## PAT pinning (mint intents)
+
+Pinned PATs carry `pinned_tenant_id` / `pinned_sub_tenant_id` / `allowed_aud`.
+`exchangeApiTokenForSession()` writes a short-lived `api_token_mint_intents` row
+immediately before the GoTrue magic-link exchange; hook v2 consumes it
+(`DELETE … RETURNING`) and mints claims from the pinned scope — the intent is a
+**scope hint, not authority** (membership liveness is re-verified). Pin mismatch
+→ 401 `token-exchange/pin-mismatch`. Concurrent exchanges with different pins:
+loser gets a 401 retry (automation-only path).
+
+**Super-admin PATs** are allowed under hard tenancy (mandatory `expires_at` +
+explicit `allowed_aud` pin); a super-admin token no longer confers tenant content
+access.
+
+## Support grants (self-grant ledger)
+
+`tenant_support_grants` + `tenant_users.support_grant_id`. Revocation (trigger)
+suspends the membership; **wall-clock expiry is enforced inside the access
+helpers** (`is_tenant_member`, `is_tenant_admin`, `can_administer_user_in_tenant`,
+`is_tenant_root_member`, `can_access_tenant_scope`) — zero cron dependency,
+including tenant-admin mutations (escalation path closed). `has_active_support_grant()`
+is a consistency guard, never an access path.
+
+## Hard tenancy cutover
+
+`can_access_owned_row` / `can_insert_owned_row` / `can_access_tenant_scope` grant
+**no implicit platform-role reach**: tenant access flows exclusively through
+ownership + membership. System-owned rows (`owner_user_id IS NULL`) remain a
+platform surface managed via explicit super-admin policy arms (mirrors global
+`llm_specs`). The `support` role keeps ALL privileges (documented global-role
+exception, D10/CI-2). Webhook subscription policies gained the tenant-member path
+(D12/CI-1) while the `is_support()` arm stayed verbatim.
+
+## Field-level RBAC on objects
+
+- `object_role_policies` (`read_paths`/`write_paths` per role, scope-unique).
+- `patch_object(p_object_id, p_patch_ops, p_expected_version)`: RFC 6902 with
+  pointer security (segment-boundary matching — `/item` never matches
+  `/items/0`; move/copy dual validation; no dynamic SQL), optimistic locking
+  (`current_version` in `errdetail`), read-path projection on the response,
+  refusal for system-projected rows (`source_product_id`).
+- End-users read via `get_object` / `list_objects_for_caller` (projected); direct
+  `SELECT`/`UPDATE`/`DELETE` on `objects` is staff-tier only.
+- `objects.version` bumps on every update (trigger) — also on projection syncs.
+
+## Frontend publish tokens (opt-in)
+
+`frontend_publish_tokens` + `api_token_required` on `pages`/`objects`/`forms`.
+Default **false** everywhere — inert until a tenant admin opts in (CI-9). Gate is
+read-only (submissions never gated), centralized in `api/lib/objectVisibility.ts`,
+`fpt_`-prefixed, SHA-256 stored, raw shown once, admin-client queries strictly
+filtered by token scope (K7 exception). Anon + cross-tenant published RLS
+branches carry `AND NOT api_token_required`; own members keep access via the
+unfiltered membership branch.

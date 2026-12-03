@@ -141,6 +141,11 @@ const Forms = () => {
                     )}
                     <Badge variant="outline">API {form.api_enabled ? 'on' : 'off'}</Badge>
                     <Badge variant="outline">{form.requires_auth ? (language === 'en' ? 'Auth required' : 'Mit Anmeldung') : (language === 'en' ? 'Public' : 'Öffentlich')}</Badge>
+                    {form.api_token_required && (
+                      <Badge variant="outline" className="border-amber-500 text-amber-600">
+                        {language === 'en' ? 'Publish token' : 'Publish-Token'}
+                      </Badge>
+                    )}
                     {form.type === 'poll' && (
                       <Badge variant="secondary" className="bg-blue-100 text-blue-700 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-300">
                         {language === 'en' ? 'Poll' : 'Umfrage'}

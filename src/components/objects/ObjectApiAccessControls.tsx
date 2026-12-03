@@ -1,4 +1,4 @@
-import { Lock, Unlock } from 'lucide-react';
+import { KeyRound, Lock, Unlock } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -8,6 +8,9 @@ interface ObjectApiAccessControlsProps {
   requiresAuth: boolean;
   onApiEnabledChange: (enabled: boolean) => void;
   onRequiresAuthChange: (required: boolean) => void;
+  /** Opt-in publish-token gating (frontend publish tokens, Phase C item 9). */
+  apiTokenRequired?: boolean;
+  onApiTokenRequiredChange?: (required: boolean) => void;
   disabled?: boolean;
   idPrefix?: string;
 }
@@ -18,12 +21,15 @@ export function ObjectApiAccessControls({
   requiresAuth,
   onApiEnabledChange,
   onRequiresAuthChange,
+  apiTokenRequired,
+  onApiTokenRequiredChange,
   disabled = false,
   idPrefix = 'object-api-access',
 }: ObjectApiAccessControlsProps) {
   const { language } = useTheme();
   const apiEnabledId = `${idPrefix}-enabled`;
   const requiresAuthId = `${idPrefix}-requires-auth`;
+  const apiTokenRequiredId = `${idPrefix}-api-token-required`;
 
   return (
     <>
@@ -40,6 +46,20 @@ export function ObjectApiAccessControls({
           {language === 'en' ? 'Require Auth JWT' : 'Auth JWT erforderlich'}
         </Label>
       </div>
+      {onApiTokenRequiredChange && (
+        <div className="flex items-center gap-3 pt-6">
+          <Switch
+            id={apiTokenRequiredId}
+            checked={apiTokenRequired ?? false}
+            onCheckedChange={onApiTokenRequiredChange}
+            disabled={disabled}
+          />
+          <Label htmlFor={apiTokenRequiredId} className="flex cursor-pointer items-center gap-1.5">
+            <KeyRound className="h-3.5 w-3.5" />
+            {language === 'en' ? 'Publish token required' : 'Publish-Token erforderlich'}
+          </Label>
+        </div>
+      )}
     </>
   );
 }
