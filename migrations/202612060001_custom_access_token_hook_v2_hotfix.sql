@@ -13,7 +13,7 @@
 -- Effect (availability-first degradation): the hook aborted AFTER writing
 -- `user_roles`, `is_agent`, `token_audiences` and `tenant_id`, so every
 -- affected mint returned a PARTIAL claim set:
---   * staff/root scope (line 286-equivalent): tenant_id + audiences emitted,
+--   * staff/root scope (the strip branch): tenant_id + audiences emitted,
 --     but tenant_roles / is_tenant_admin missing.
 --   * membership-less users (CI-6 branch): the legacy tenant-claim strip never
 --     ran, so a stale tenant_id survived (CI-6 violation).
@@ -25,12 +25,8 @@
 --
 -- Idempotent: CREATE OR REPLACE + re-applied grants. The source migration
 -- 202612010002 stays untouched (shipped migrations are immutable, K3).
-
-  expires_at timestamptz not null default now() + interval '2 minutes',
-  created_at timestamptz not null default now()
-) tablespace pg_default;
-
-alter table public.api_token_mint_intents enable row level security;
+-- The api_token_mint_intents table is NOT re-created here — it already
+-- exists from 202612010002/202612010003.
 
 CREATE OR REPLACE FUNCTION public.custom_access_token_hook(event jsonb)
 RETURNS jsonb
