@@ -198,6 +198,16 @@ export const MIGRATION_ORDER_CORE = [
   // (opt-in, additive; CI-9 legacy non-regression). Needs sub_tenants
   // (202612010001) and the RLS published-branch narrowing (202612010007).
   '202612010008_frontend_publish_tokens.sql',
+  // Hotfix for 202612010002 (hook v2): two statements used the un-parenthesized
+  // form `event -> 'claims' - 'sub_tenant_id'`, which Postgres parses as
+  // `event -> ('claims' - 'sub_tenant_id')` (binary `-` binds tighter than
+  // `->`) → "operator is not unique: unknown - unknown". The availability-first
+  // handler then returned PARTIAL claim sets (tenant_id + audiences without
+  // tenant_roles/is_tenant_admin; CI-6 legacy strip never ran). This migration
+  // re-issues the identical body with the extraction parenthesized. Must run
+  // after 202612010002 (supersedes its function body) and 202612010003 (the
+  // body references api_token_mint_intents).
+  '202612060001_custom_access_token_hook_v2_hotfix.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification

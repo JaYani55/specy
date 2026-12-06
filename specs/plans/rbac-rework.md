@@ -1,6 +1,12 @@
 # RBAC Rework — Two-Tier Tenancy, Scoped Roles & Objects Engine (v2)
 
-> **Status:** Draft (not yet implemented)
+> **Status:** Implemented (dev) — Phases A–C shipped to the dev deployment
+> (`specy-dev`); migrations `202612010001`–`202612010008` applied.
+> Implementation record: [`../changes/2026-11-28-rbac-rework.md`](../changes/2026-11-28-rbac-rework.md)
+> · shipped contract reference: [`../auth/rbac-two-tier-tenancy.md`](../auth/rbac-two-tier-tenancy.md)
+> · §8 runtime test matrix (live-DB claim fixtures, RLS policy matrix,
+> `patch_object` conformance) still to be executed against dev before
+> production rollout.
 > **Date:** 2026-11-28
 > **Companion plan:** [`pluradash-durable-objects-d1-b2b2c-integration.md`](pluradash-durable-objects-d1-b2b2c-integration.md) — builds on this plan; must not start before §6 prerequisites ship.
 > **Related:** [`../auth/authentication-authorization.md`](../auth/authentication-authorization.md) · [`../platform/multi-tenancy.md`](../platform/multi-tenancy.md) · [`../auth/api-tokens.md`](../auth/api-tokens.md)
@@ -204,10 +210,10 @@ Each invariant is a verified current behavior; shipping must not regress it. Vio
 
 | # | Decision | Resolution |
 |---|---|---|
-| D2 | `objects.schema_id` vs inline schema | **Open** — keep inline `schema jsonb`; introduce `schema_id` only when cross-object schema sharing is needed |
+| D2 | `objects.schema_id` vs inline schema | **Resolved (implementation)** — inline `schema jsonb` kept; `schema_id` deferred until cross-object schema sharing is actually needed |
 | D4 | Active-tenant mechanism | **Resolved (corrected)** — `user_profile.active_tenant_id` + `current_tenant_id()` fallback to the existing membership ordering. `tenants.default_for_user_id` is unusable for switching: one column per workspace collides across members, and it is not read by `default_tenant_for_user()` anyway |
 | D5 | Audience strategy | **Resolved** — standard `aud` stays `"authenticated"` (GoTrue validates it internally); entitlement is a separate top-level `token_audiences: string[]` claim checked per surface. No `aud` override, no spike needed |
-| D6 | Sub-tenant visibility of root objects | **Open** — (a) exact-pair only (v2 default) vs (b) shared `root` read tier; recommendation: (a) with explicit `shared` sub-tenant rows for curated content |
+| D6 | Sub-tenant visibility of root objects | **Resolved (implementation)** — exact-pair only (option a): end-users see rows whose `sub_tenant_id` matches their claim exactly; staff/root members see the full workspace. Shared curated content can later be modeled with explicit `shared` sub-tenant rows — no RLS change needed |
 | D10 | `support` role under hard tenancy | **Resolved** — `support` retains all privileges; it is the central paid-service entitlement claim and a documented global-role exception. `is_support()` policies and route gates are excluded from the cutover; only the super-admin/admin arms of shared policies are stripped |
 | D11 | Published content gating | **Resolved** — publish stays openly retrievable; optional per-resource `api_token_required` bearer gating via frontend publish tokens; console never renders cross-tenant published content; RLS published clauses unchanged |
 | D12 | Webhook subscription provisioning after cutover | **Resolved** — tenant-member path for automation + self-grant for operators (CI-1) |

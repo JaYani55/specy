@@ -198,3 +198,42 @@ test('publish-token gate is centralized and inert when the flag is off (CI-9)', 
   const visibility = await readFile(join(ROOT, 'api', 'lib', 'objectVisibility.ts'), 'utf8');
   assert.ok(!/^import /m.test(visibility), 'objectVisibility must stay import-free (tested directly)');
 });
+
+test('hook v2 hotfix re-issues the body with parenthesized claims extraction', async () => {
+  const name = '202612060001_custom_access_token_hook_v2_hotfix.sql';
+  const hotfixIndex = MIGRATION_ORDER_CORE.indexOf(name);
+  assert.ok(hotfixIndex !== -1, `${name} missing from MIGRATION_ORDER_CORE`);
+  // Must run after the broken v2 hook (supersedes its body) and after the
+  // aud-helpers migration (the body references api_token_mint_intents), and
+  // above the repair-RPC tail (K6).
+  const v2Index = MIGRATION_ORDER_CORE.indexOf('202612010002_custom_access_token_hook_v2.sql');
+  const audIndex = MIGRATION_ORDER_CORE.indexOf('202612010003_aud_helpers.sql');
+  const tailIndex = MIGRATION_ORDER_CORE.indexOf('202610120001_repair_catalogue_product_aggregate_rpcs.sql');
+  assert.ok(hotfixIndex > v2Index && hotfixIndex > audIndex, 'hotfix must follow the v2 hook and aud helpers');
+  assert.ok(hotfixIndex < tailIndex, 'hotfix must stay above the repair-RPC tail');
+
+  const sql = await readMigration(name);
+  // The corrected forms: the `->` extraction is parenthesized so the `-`
+  // deletions apply to the claims jsonb (binary `-` binds tighter than `->`).
+  assert.ok(
+    sql.includes("jsonb_set(event, '{claims}', (event -> 'claims') - 'sub_tenant_id', true)"),
+    'staff/root strip must be parenthesized',
+  );
+  assert.ok(
+    sql.includes("jsonb_set(event, '{claims}', (event -> 'claims') - 'tenant_id' - 'sub_tenant_id' - 'tenant_roles' - 'is_tenant_admin', true)"),
+    'CI-6 legacy-claim strip must be parenthesized',
+  );
+  // No executable statement may retain the broken pattern (comments excluded).
+  const code = sql
+    .split('\n')
+    .map((line) => line.replace(/--.*$/, '').trim())
+    .filter(Boolean)
+    .join('\n');
+  assert.ok(!/->\s*'claims'\s*-/.test(code), 'un-parenthesized `event -> claims - key` must not appear in executable code');
+  // The hook emission contract is preserved: whenever tenant claims are
+  // emitted, tenant_roles and is_tenant_admin are always written (even as
+  // [] / false) — the degradation symptom this hotfix fixes.
+  assert.ok(sql.includes("'{claims,tenant_roles}'"), 'tenant_roles emission must be present');
+  assert.ok(sql.includes("'{claims,is_tenant_admin}'"), 'is_tenant_admin emission must be present');
+  assert.ok(sql.includes('grant execute on function public.custom_access_token_hook to supabase_auth_admin'), 'grants re-applied');
+});
