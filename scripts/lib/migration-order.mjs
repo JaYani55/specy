@@ -208,6 +208,15 @@ export const MIGRATION_ORDER_CORE = [
   // after 202612010002 (supersedes its function body) and 202612010003 (the
   // body references api_token_mint_intents).
   '202612060001_custom_access_token_hook_v2_hotfix.sql',
+  // Console published-scope fix (owner decision 2026-12-07): the hard-tenancy
+  // cutover's blanket cross-tenant "published" arm on the AUTHENTICATED select
+  // policies of pages/forms/llm_specs let any logged-in user read other
+  // workspaces' published content through the console. Narrowed to membership
+  // + system-owned rows; anon-key public delivery (frontends, share pages,
+  // admin-client REST delivery) unchanged. Must run after the cutover
+  // (202612010007, whose policies it redefines) and the publish-token
+  // migration (202612010008, whose api_token_required closure it preserves).
+  '202612070001_console_published_scope_fix.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification

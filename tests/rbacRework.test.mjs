@@ -29,6 +29,55 @@ const RBAC_MIGRATIONS = [
 
 const readMigration = (name) => readFile(join(MIGRATIONS, name), 'utf8');
 
+const CONSOLE_PUBLISHED_SCOPE_FIX = '202612070001_console_published_scope_fix.sql';
+
+test('console published-scope fix: authenticated selects are membership-scoped (owner decision 2026-12-07)', async () => {
+  // The fix must be registered after the cutover + publish-token migrations
+  // and before the enforced-last RPC repair entry.
+  const fixIndex = MIGRATION_ORDER_CORE.indexOf(CONSOLE_PUBLISHED_SCOPE_FIX);
+  assert.ok(fixIndex > MIGRATION_ORDER_CORE.indexOf('202612010008_frontend_publish_tokens.sql'),
+    'fix must run after the publish-token migration');
+  assert.ok(fixIndex < MIGRATION_ORDER_CORE.length - 1,
+    'the RPC repair migration stays last');
+
+  const sql = await readMigration(CONSOLE_PUBLISHED_SCOPE_FIX);
+
+  // Isolate each policy block (bounded by the next policy/comment statement)
+  // so the assertions cannot leak across policies.
+  const policySection = (policy) => {
+    const start = sql.indexOf(`create policy "${policy}"`);
+    const rest = sql.slice(start);
+    const end = rest.search(/\n(drop policy|create policy|comment on policy)/);
+    return rest.slice(0, end);
+  };
+
+  // pages/forms: tenant-owned rows are membership-only — no blanket published
+  // arm for authenticated callers. The only non-membership arm left is the
+  // system-owned platform surface, still carrying the token closure.
+  for (const policy of ['authenticated_select_pages', 'authenticated_select_forms']) {
+    const section = policySection(policy);
+    assert.ok(/can_access_owned_row\(tenant_id, owner_user_id\)/.test(section),
+      `${policy}: membership arm required`);
+    assert.ok(/or \([\s\S]*?owner_user_id is null[\s\S]*?status = 'published'[\s\S]*?not api_token_required[\s\S]*?\)/.test(section),
+      `${policy}: published arm must be restricted to system-owned rows with the token closure`);
+    // The published arm must NOT apply to tenant-owned rows.
+    const orArm = section.match(/or \([\s\S]*?\)\n  \);/)[0];
+    assert.ok(!orArm.includes('owner_user_id is not null'),
+      `${policy}: system-owned restriction must not be negated`);
+  }
+
+  // llm_specs: the published+public arm survives ONLY for global
+  // (tenant-unassigned) specs — CI-7 — tenant-owned specs are members-only.
+  const specSection = policySection('authenticated_select_llm_specs');
+  assert.ok(/can_access_owned_row\(tenant_id, created_by\)/.test(specSection),
+    'llm_specs: membership arm required');
+  assert.ok(/tenant_id is null[\s\S]*?status = 'published'[\s\S]*?is_public = true/.test(specSection),
+    'llm_specs: global-spec read arm restricted to tenant-unassigned rows (CI-7)');
+
+  // The anon-key public delivery contract must not be touched by this fix.
+  assert.ok(!sql.includes('anon_select_'), 'anon published policies must stay byte-identical');
+});
+
 test('rbac rework migrations are registered in MIGRATION_ORDER_CORE', () => {
   for (const name of RBAC_MIGRATIONS) {
     assert.ok(MIGRATION_ORDER_CORE.includes(name), `${name} missing from MIGRATION_ORDER_CORE`);

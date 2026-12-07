@@ -91,6 +91,24 @@ exception, D10/CI-2). Webhook subscription policies gained the tenant-member pat
 Default **false** everywhere — inert until a tenant admin opts in (CI-9). Gate is
 read-only (submissions never gated), centralized in `api/lib/objectVisibility.ts`,
 `fpt_`-prefixed, SHA-256 stored, raw shown once, admin-client queries strictly
-filtered by token scope (K7 exception). Anon + cross-tenant published RLS
-branches carry `AND NOT api_token_required`; own members keep access via the
-unfiltered membership branch.
+filtered by token scope (K7 exception). Anon published RLS branches carry
+`AND NOT api_token_required`; own members keep access via the unfiltered
+membership branch.
+
+### Console scope of published content (owner decision 2026-12-07)
+
+Published tenant content is a **public delivery surface, not a console surface**.
+The hard-tenancy cutover initially carried a blanket cross-tenant "published" arm
+into the authenticated select policies of `pages`/`forms`/`llm_specs`, letting any
+logged-in user read other workspaces' published content through PostgREST —
+reverted by [`../../migrations/202612070001_console_published_scope_fix.sql`](../../migrations/202612070001_console_published_scope_fix.sql):
+
+- **Authenticated users** see only their own rows, rows of workspaces they are a
+  member of (`can_access_owned_row`), and published **system-owned** rows
+  (`owner_user_id IS NULL`; for `llm_specs`: `tenant_id IS NULL` + published +
+  `is_public` — CI-7, agent/MCP spec discovery depends on it).
+- **Anon-key consumers** (deployed frontends, share pages, public REST delivery)
+  keep the published branches byte-identical — those APIs read via the admin
+  client with explicit status filters (`GET /api/schemas/:slug/pages`, share
+  endpoints, revalidation) or via the anon role, so the narrowing cannot change
+  their behavior.
