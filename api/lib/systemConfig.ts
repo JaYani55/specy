@@ -1,4 +1,11 @@
 import { createSupabaseAdminClient, type Env } from './supabase';
+import {
+  buildRegistrationLink,
+  normalizeRegistrationConfig,
+  resolveRegistrationOrigin,
+  validateRegistrationOriginOverride,
+  type RegistrationConfigValues,
+} from './registration';
 
 const CORE_NAMESPACE = 'core';
 const MAIL_NAMESPACE = 'mail';
@@ -539,4 +546,67 @@ export async function upsertPublicUrlConfig(env: Env, publicUrl: string): Promis
 export async function getPublicWorkerUrl(env: Env, requestOrigin?: string): Promise<string> {
   const { publicUrl } = await getPublicUrlConfig(env, requestOrigin);
   return publicUrl.replace(/\/+$/, '');
+}
+
+// ── Platform self-service registration (Phase A, tenant-roles plan §2.1) ────
+// Pure helpers (normalizeRegistrationConfig, resolveRegistrationOrigin,
+// buildRegistrationLink, validateRegistrationOriginOverride) live in
+// api/lib/registration.ts.
+
+export type { RegistrationConfigValues } from './registration';
+
+export async function getRegistrationConfig(env: Env): Promise<RegistrationConfigValues> {
+  const [enabled, requireEmailConfirmation, originOverride] = await Promise.all([
+    getConfigValue(env, CORE_NAMESPACE, 'registration.enabled'),
+    getConfigValue(env, CORE_NAMESPACE, 'registration.require_email_confirmation'),
+    getConfigValue(env, CORE_NAMESPACE, 'registration.origin_override'),
+  ]);
+
+  return normalizeRegistrationConfig({ enabled, requireEmailConfirmation, originOverride });
+}
+
+/**
+ * Resolves the public registration link `{origin}/register`. The origin is
+ * taken strictly from system_config (origin override → configured public
+ * Worker URL); the requestUrlOrigin fallback is the Worker's own host from
+ * the request URL, never a client header.
+ */
+export async function getRegistrationLink(env: Env, requestUrlOrigin: string): Promise<string> {
+  const [config, { publicUrl }] = await Promise.all([
+    getRegistrationConfig(env),
+    getPublicUrlConfig(env, requestUrlOrigin),
+  ]);
+  return buildRegistrationLink(resolveRegistrationOrigin(config, publicUrl, requestUrlOrigin));
+}
+
+export async function upsertRegistrationConfig(
+  env: Env,
+  input: Partial<RegistrationConfigValues>,
+): Promise<RegistrationConfigValues> {
+  const originOverride = (input.originOverride ?? '').trim().replace(/\/+$/, '');
+  const overrideError = validateRegistrationOriginOverride(originOverride);
+  if (overrideError) {
+    throw new Error(overrideError);
+  }
+
+  const current = await getRegistrationConfig(env);
+  const normalized: RegistrationConfigValues = {
+    enabled: input.enabled ?? current.enabled,
+    requireEmailConfirmation: input.requireEmailConfirmation ?? current.requireEmailConfirmation,
+    originOverride,
+  };
+
+  const admin = await createSupabaseAdminClient(env);
+  const rows = [
+    { namespace: CORE_NAMESPACE, key: 'registration.enabled', value: String(normalized.enabled) },
+    { namespace: CORE_NAMESPACE, key: 'registration.require_email_confirmation', value: String(normalized.requireEmailConfirmation) },
+    { namespace: CORE_NAMESPACE, key: 'registration.origin_override', value: normalized.originOverride },
+  ];
+
+  const { error } = await admin.from('system_config').upsert(rows, { onConflict: 'namespace,key' });
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return normalized;
 }

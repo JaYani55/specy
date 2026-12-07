@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { Link, useNavigate, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import Logo from "@/components/shared/Logo";
@@ -7,8 +7,14 @@ import { useAuth } from "../contexts/AuthContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { Loader2, AlertCircle } from "lucide-react";
 import { AuthApiError } from '@supabase/supabase-js';
+import { fetchRegisterStatus } from "@/services/registrationService";
 
-const Login = () => {
+interface LoginProps {
+  /** Optional notice banner (e.g. the /register fallback when the flag is off). */
+  notice?: string;
+}
+
+const Login = ({ notice }: LoginProps) => {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -18,6 +24,21 @@ const Login = () => {
   const location = useLocation();
   const { login } = useAuth();
   const { language } = useTheme();
+  const [registrationEnabled, setRegistrationEnabled] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchRegisterStatus()
+      .then((status) => {
+        if (!cancelled) setRegistrationEnabled(status.enabled);
+      })
+      .catch(() => {
+        if (!cancelled) setRegistrationEnabled(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // OAuth consent flow passes the target URL via location.state.returnTo
   // (React Router strips unknown query params on navigate()).
@@ -126,6 +147,22 @@ const Login = () => {
             )}
           </Button>
         </form>
+
+        {notice && (
+          <div className="flex items-center gap-2 p-3 text-sm bg-amber-500/10 text-amber-600 dark:text-amber-400 rounded-md">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <p>{notice}</p>
+          </div>
+        )}
+
+        {registrationEnabled && (
+          <p className="text-center text-sm text-muted-foreground">
+            {language === "en" ? "No account yet? " : "Noch kein Konto? "}
+            <Link to="/register" className="underline hover:text-foreground">
+              {language === "en" ? "Sign up" : "Registrieren"}
+            </Link>
+          </p>
+        )}
       </div>
     </div>
   );

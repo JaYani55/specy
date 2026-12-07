@@ -73,7 +73,14 @@ import {
   UserCog,
   UserMinus,
   Puzzle,
+  Globe,
+  Copy,
 } from 'lucide-react';
+import {
+  fetchRegistrationConfig,
+  updateRegistrationConfig,
+  type RegistrationAdminConfig,
+} from '@/services/registrationService';
 import { getPluginAdminSections } from '@/plugins/loader';
 import type { PluginAdminSection } from '@/types/plugin';
 
@@ -149,6 +156,12 @@ const VerwaltungAccounts: React.FC = () => {
   // Search
   const [searchQuery, setSearchQuery] = useState('');
 
+  // Self-service registration settings (super-admin only)
+  const [registrationConfig, setRegistrationConfig] = useState<RegistrationAdminConfig | null>(null);
+  const [registrationLoading, setRegistrationLoading] = useState(false);
+  const [registrationSaving, setRegistrationSaving] = useState(false);
+  const [originOverrideDraft, setOriginOverrideDraft] = useState('');
+
   const de = language === 'de';
   const isSuperAdmin = permissions.userRoles.includes('super-admin');
   const pluginAccountSections = useMemo<PluginAdminSection[]>(
@@ -185,6 +198,53 @@ const VerwaltungAccounts: React.FC = () => {
     }
     loadData();
   }, [permissions.canManageAccounts, navigate, loadData]);
+
+  // ─── Registration Settings ────────────────────────────────────
+  const loadRegistrationConfig = useCallback(async () => {
+    setRegistrationLoading(true);
+    try {
+      const config = await fetchRegistrationConfig();
+      setRegistrationConfig(config);
+      setOriginOverrideDraft(config.originOverride);
+    } catch (err: unknown) {
+      console.error('Failed to load registration config:', err);
+    } finally {
+      setRegistrationLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isSuperAdmin) {
+      loadRegistrationConfig();
+    }
+  }, [isSuperAdmin, loadRegistrationConfig]);
+
+  const patchRegistrationConfig = async (
+    payload: Partial<Pick<RegistrationAdminConfig, 'enabled' | 'requireEmailConfirmation' | 'originOverride'>>,
+    successMessage: string,
+  ) => {
+    setRegistrationSaving(true);
+    try {
+      const updated = await updateRegistrationConfig(payload);
+      setRegistrationConfig(updated);
+      setOriginOverrideDraft(updated.originOverride);
+      toast.success(successMessage);
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, 'Fehler beim Speichern der Registrierungseinstellungen'));
+    } finally {
+      setRegistrationSaving(false);
+    }
+  };
+
+  const handleCopyRegistrationLink = async () => {
+    if (!registrationConfig?.registrationUrl) return;
+    try {
+      await navigator.clipboard.writeText(registrationConfig.registrationUrl);
+      toast.success('Link kopiert');
+    } catch {
+      toast.error('Link konnte nicht kopiert werden');
+    }
+  };
 
   // ─── Account Creation Handler ───────────────────────────────────
 
@@ -508,6 +568,105 @@ const VerwaltungAccounts: React.FC = () => {
         {/* ═══ ACCOUNTS TAB ═══ */}
         {activeTab === 'accounts' && (
           <div className="space-y-6">
+            {/* Self-service registration (super-admin only) */}
+            {isSuperAdmin && (
+              <Card className="border-0 shadow-sm">
+                <CardHeader>
+                  <div className="flex items-center gap-2">
+                    <Globe className="h-5 w-5 text-indigo-500" />
+                    <CardTitle className="text-lg">Registrierung</CardTitle>
+                  </div>
+                  <CardDescription>
+                    Öffentliche Selbst-Registrierung für neue Konten.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-6">
+                  {registrationLoading || !registrationConfig ? (
+                    <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Lade Einstellungen...
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="space-y-0.5">
+                          <Label className="font-medium">Registrierung aktivieren</Label>
+                          <p className="text-sm text-gray-500 dark:text-gray-400">
+                            Neue Besucher können sich über den Registrierungs-Link ein Konto erstellen.
+                          </p>
+                        </div>
+                        <Switch
+                          checked={registrationConfig.enabled}
+                          disabled={registrationSaving}
+                          onCheckedChange={(checked) => patchRegistrationConfig({ enabled: checked }, checked ? 'Registrierung aktiviert' : 'Registrierung deaktiviert')}
+                        />
+                      </div>
+
+                      <Separator />
+
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="space-y-0.5">
+                          <Label className="font-medium">E-Mail-Bestätigung erforderlich</Label>
+                          <p className="text-sm text-gray-500 dark:text-gray-400">
+                            Neue Konten müssen ihre E-Mail-Adresse bestätigen, bevor sie sich anmelden können.
+                          </p>
+                        </div>
+                        <Switch
+                          checked={registrationConfig.requireEmailConfirmation}
+                          disabled={registrationSaving}
+                          onCheckedChange={(checked) => patchRegistrationConfig({ requireEmailConfirmation: checked }, checked ? 'E-Mail-Bestätigung aktiviert' : 'E-Mail-Bestätigung deaktiviert')}
+                        />
+                      </div>
+
+                      <Separator />
+
+                      <div className="space-y-2">
+                        <Label className="font-medium">Registrierungs-Link</Label>
+                        <div className="flex gap-2">
+                          <Input
+                            readOnly
+                            value={registrationConfig.registrationUrl || '-'}
+                            className="font-mono text-xs"
+                          />
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            onClick={handleCopyRegistrationLink}
+                            disabled={!registrationConfig.registrationUrl}
+                            title="Link kopieren"
+                          >
+                            <Copy className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label className="font-medium">Ursprung überschreiben (optional)</Label>
+                        <div className="flex gap-2">
+                          <Input
+                            placeholder="https://cms.example.com"
+                            value={originOverrideDraft}
+                            onChange={(e) => setOriginOverrideDraft(e.target.value)}
+                            disabled={registrationSaving}
+                          />
+                          <Button
+                            variant="outline"
+                            disabled={registrationSaving || originOverrideDraft.trim() === registrationConfig.originOverride}
+                            onClick={() => patchRegistrationConfig({ originOverride: originOverrideDraft.trim() }, 'Registrierungseinstellungen gespeichert')}
+                          >
+                            Speichern
+                          </Button>
+                        </div>
+                        <p className="text-sm text-gray-500 dark:text-gray-400">
+                          Überschreibt den Ursprung des Registrierungs-Links. Leer = konfigurierte Worker-URL.
+                        </p>
+                      </div>
+                    </>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
             {/* Actions Bar */}
             <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
               <Input

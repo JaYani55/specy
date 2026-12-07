@@ -4,6 +4,7 @@ Feature-level subsystem documentation.
 
 | Document | Purpose |
 |---|---|
+| [`auth-v3-changelog.md`](auth-v3-changelog.md) | Auth system changelog: how the auth stack works today (v3) and the history v1 (foundations) → v2 (OAuth, plugin claims, PATs) → v3 (two-tier RBAC rework) |
 | [`forms.md`](forms.md) | Forms subsystem |
 | [`user-profile.md`](user-profile.md) | User profile, username rules & profile picture |
 | [`tiptap-rich-text.md`](tiptap-rich-text.md) | Tiptap rich text editor integration |

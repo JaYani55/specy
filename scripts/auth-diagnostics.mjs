@@ -23,6 +23,7 @@ import { pathToFileURL } from 'url';
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { extractProjectRef, getSupabaseUrl, resolvePat, runSqlQuery } from './lib/remote-sql.mjs';
+import { MIGRATION_ORDER_CORE } from './lib/migration-order.mjs';
 
 const c = { reset:'\x1b[0m', bold:'\x1b[1m', red:'\x1b[31m', green:'\x1b[32m', yellow:'\x1b[33m', cyan:'\x1b[36m', dim:'\x1b[2m' };
 const log  = (...a) => console.log(...a);
@@ -65,9 +66,11 @@ async function main() {
     const res = await q(`SELECT pg_get_functiondef('public.custom_access_token_hook(jsonb)'::regprocedure) AS def`);
     const def = res?.[0]?.def ?? '';
     hookDef = def;
-    const version = def.includes('plugin_claims')
-      ? 'plugin-claims version (Access_hook_plugin_claims.sql)'
-      : 'pre-plugin version (Auth/Access_hook.sql or _oauth_claims.sql)';
+    const version = def.includes('token_audiences')
+      ? 'hook v2 — two-tier tenancy + audiences (202612010002 + hotfix)'
+      : def.includes('plugin_claims')
+        ? 'plugin-claims version (Access_hook_plugin_claims.sql)'
+        : 'pre-plugin version (Auth/Access_hook.sql or _oauth_claims.sql)';
     info(`  ${c.bold}${version}${c.reset}`);
     info(`  Hardened (pass-through): ${def.includes('degraded to pass-through') ? 'yes' : 'NO — this is the hard-fail version'}`);
     info(`  Injects user_roles claim: ${def.includes("'{claims,user_roles}'") || def.includes("user_roles") ? 'yes' : 'NO — claim injection missing from the deployed body!'}`);
@@ -118,11 +121,32 @@ async function main() {
     issues++;
   }
 
-  // ── 1b. Diff the deployed body against the migration file ──
+  // ── 1b. Diff the deployed body against the latest hook-defining migration ──
+  // The comparison baseline is NOT a hardcoded file: the hook body has been
+  // extended across migrations (plugin-claims → hook v2 → hotfix). Diffing
+  // against an older baseline always "diverges" once a newer version is
+  // deployed. Instead, scan MIGRATION_ORDER_CORE for the LAST migration that
+  // re-issues the hook body — that is the expected deployed state.
   if (hookDef) {
-    info('Diffing deployed body against migrations/Auth/Access_hook_plugin_claims.sql…');
+    let baselineFile = null;
     try {
-      const fileRaw = readFileSync(join(import.meta.dirname, '..', 'migrations', 'Auth', 'Access_hook_plugin_claims.sql'), 'utf8');
+      for (const name of [...MIGRATION_ORDER_CORE].reverse()) {
+        const candidate = readFileSync(join(import.meta.dirname, '..', 'migrations', name), 'utf8');
+        if (/create or replace function\s+public\.custom_access_token_hook/i.test(candidate)) {
+          baselineFile = name;
+          break;
+        }
+      }
+    } catch {
+      // fall through to the legacy baseline below
+    }
+    if (!baselineFile) {
+      baselineFile = join('Auth', 'Access_hook_plugin_claims.sql');
+      warn('  No hook-defining migration found in MIGRATION_ORDER_CORE — falling back to the legacy Auth/ baseline.');
+    }
+    info(`Diffing deployed body against migrations/${baselineFile}…`);
+    try {
+      const fileRaw = readFileSync(join(import.meta.dirname, '..', 'migrations', baselineFile), 'utf8');
       const normalize = (s) => s.replace(/\r\n/g, '\n').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('--'));
       const fileMatch = /AS \$\$([\s\S]*?)\$\$;/s.exec(fileRaw);
       const fileLines = fileMatch ? normalize(fileMatch[1]) : [];

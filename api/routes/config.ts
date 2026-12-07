@@ -4,7 +4,7 @@ import type { Env } from '../lib/supabase';
 import { buildMailSecretName, buildS3SecretName, getMailSecretNamespace, getManagedSecretMetadata, getS3SourceSecretNamespace, upsertManagedSecret } from '../lib/managedSecrets';
 import { invalidateLoggingConfigCache } from '../middleware/agentLogger';
 import { createSupabaseAdminClient } from '../lib/supabase';
-import { getBrandingConfig, getExtraMediaSources, getLoggingConfig, getMailConfig, getMediaSourceMounts, getPublicUrlConfig, getStorageConfig, upsertBrandingConfig, upsertExtraMediaSources, upsertLoggingConfig, upsertMailConfig, upsertMediaSourceMounts, upsertPublicUrlConfig, upsertStorageConfig, type ExtraMediaSource, type MediaSourceMount } from '../lib/systemConfig';
+import { getBrandingConfig, getExtraMediaSources, getLoggingConfig, getMailConfig, getMediaSourceMounts, getPublicUrlConfig, getRegistrationConfig, getRegistrationLink, getStorageConfig, upsertBrandingConfig, upsertExtraMediaSources, upsertLoggingConfig, upsertMailConfig, upsertMediaSourceMounts, upsertPublicUrlConfig, upsertRegistrationConfig, upsertStorageConfig, type ExtraMediaSource, type MediaSourceMount } from '../lib/systemConfig';
 
 const config = new Hono<{ Bindings: Env }>();
 
@@ -54,6 +54,56 @@ config.put('/public-url', async (c) => {
     return c.json({ success: true, publicUrl: (await getPublicUrlConfig(c.env, new URL(c.req.url).origin)).publicUrl });
   } catch (error) {
     return c.json({ error: error instanceof Error ? error.message : 'Invalid public URL' }, 400);
+  }
+});
+
+// ── Platform self-service registration (Phase A) ────────────────────────────
+
+interface RegistrationConfigPayload {
+  enabled?: boolean;
+  requireEmailConfirmation?: boolean;
+  originOverride?: string;
+}
+
+// GET /registration — super-admin settings for the public sign-up flag.
+// The registration link is resolved server-side; the SPA never stores it.
+config.get('/registration', async (c) => {
+  const auth = await requireAppRole(c, 'super-admin');
+  if (auth instanceof Response) return auth;
+
+  const [registration, registrationUrl] = await Promise.all([
+    getRegistrationConfig(c.env),
+    getRegistrationLink(c.env, new URL(c.req.url).origin),
+  ]);
+
+  return c.json({ registration: { ...registration, registrationUrl } });
+});
+
+// PUT /registration — toggle the flag / confirmation requirement / origin
+// override. The origin override is validated server-side (absolute HTTPS
+// URL); the resolved link is always derived from system_config, never from
+// request headers.
+config.put('/registration', async (c) => {
+  const auth = await requireAppRole(c, 'super-admin');
+  if (auth instanceof Response) return auth;
+
+  let body: RegistrationConfigPayload;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400);
+  }
+
+  try {
+    const registration = await upsertRegistrationConfig(c.env, {
+      enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+      requireEmailConfirmation: typeof body.requireEmailConfirmation === 'boolean' ? body.requireEmailConfirmation : undefined,
+      originOverride: typeof body.originOverride === 'string' ? body.originOverride : undefined,
+    });
+    const registrationUrl = await getRegistrationLink(c.env, new URL(c.req.url).origin);
+    return c.json({ success: true, registration: { ...registration, registrationUrl } });
+  } catch (error) {
+    return c.json({ error: error instanceof Error ? error.message : 'Invalid registration config' }, 400);
   }
 });
 

@@ -51,6 +51,15 @@ the new guard test below closes that gap for the pattern.
   hotfix retains the un-parenthesized `event -> 'claims' - …` pattern, and the
   emission contract (`tenant_roles`/`is_tenant_admin` always written alongside
   `tenant_id`) is asserted
+- `scripts/auth-diagnostics.mjs` — the body-diff baseline (§1b) is no longer
+  hardcoded to the legacy `Auth/Access_hook_plugin_claims.sql`; it now diffs
+  against the **last hook-defining migration in `MIGRATION_ORDER_CORE`**
+  (resolves to `202612060001_…_hotfix.sql`), so the check stays meaningful as
+  the hook evolves instead of permanently reporting a false divergence. The
+  version label (§1) additionally recognizes hook v2 via the
+  `token_audiences` marker (first run after the hotfix confirmed
+  `tenant_roles: []` / `is_tenant_admin: true` minted correctly; the remaining
+  ✗ was this stale baseline, now fixed)
 
 ## Impact analysis
 

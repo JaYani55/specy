@@ -12,6 +12,7 @@ import { LoadingState } from "./components/ui/LoadingState";
 
 // Import your pages
 import Login from "./pages/Login";
+import Register from "./pages/Register";
 import OAuthConsent from "./pages/OAuthConsent";
 import OAuthCallback from "./pages/OAuthCallback";
 import Events from "./pages/Events";
@@ -150,6 +151,7 @@ const AppContent = () => {
       <DocumentLanguageUpdater />
       <Routes>
         <Route path="/login" element={<Login />} />
+        <Route path="/register" element={<Register />} />
         <Route path="/oauth/consent" element={<OAuthConsent />} />
         <Route path="/oauth/callback" element={<OAuthCallback />} />
         <Route path="/" element={<RootRoute />} />
