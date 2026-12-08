@@ -41,6 +41,7 @@ import { toast } from 'sonner';
 import { SCHEMA_TEMPLATES, type SchemaTemplate } from '@/config/schemaTemplates';
 import { normalizeSchemaIntegrationRequirements } from '@/utils/schemaRouting';
 import { getSchemaConsolePath } from '@/utils/schemaPaths';
+import WhoCanViewPanel from '@/components/visibility/WhoCanViewPanel';
 
 const FIELD_TYPES = ['string', 'number', 'boolean', 'array', 'object', 'ContentBlock[]', 'CodeBlock[]', 'media'] as const;
 
@@ -1007,6 +1008,11 @@ const SchemaEditor: React.FC = () => {
 
   return (
     <div className="container mx-auto py-8 space-y-6 max-w-5xl">
+      <WhoCanViewPanel
+        entityType="page_schema"
+        entityId={existingSchema?.id ?? null}
+        entityName={existingSchema?.name ?? null}
+      />
       {/* Header */}
       <div className="flex items-center gap-4">
         <Button variant="ghost" size="icon" onClick={() => navigate('/pages')}>

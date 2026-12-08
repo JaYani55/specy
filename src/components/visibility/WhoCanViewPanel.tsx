@@ -4,6 +4,7 @@ import { ChevronDown, ChevronUp, Eye, Globe, Lock, Shield, User, Users, Loader2 
 import { Card, CardContent } from '@/components/ui/card';
 import {
   fetchEntityVisibility,
+  type VisibilityLookup,
   type VisibilityAudience,
   type VisibilityEntityType,
 } from '@/services/visibilityService';
@@ -37,21 +38,21 @@ const WhoCanViewPanel: React.FC<WhoCanViewPanelProps> = ({ entityType, entityId,
 
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<Awaited<ReturnType<typeof fetchEntityVisibility>>>(null);
+  const [lookup, setLookup] = useState<VisibilityLookup | null>(null);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    setResult(null);
+    setLookup(null);
     setLoaded(false);
     if (!entityId) return;
     let cancelled = false;
     setLoading(true);
     fetchEntityVisibility(entityType, entityId)
       .then((data) => {
-        if (!cancelled) setResult(data);
+        if (!cancelled) setLookup(data);
       })
       .catch(() => {
-        if (!cancelled) setResult(null);
+        if (!cancelled) setLookup({ status: 'unavailable', data: null });
       })
       .finally(() => {
         if (!cancelled) {
@@ -70,13 +71,17 @@ const WhoCanViewPanel: React.FC<WhoCanViewPanelProps> = ({ entityType, entityId,
   }
 
   // No access / not found: render nothing (no leak, no clutter).
-  if (loaded && !result) {
+  if (loaded && lookup && lookup.status === 'forbidden') {
     return null;
   }
 
+  const unavailable = loaded && (!lookup || lookup.status === 'unavailable');
+  const audiences = lookup?.status === 'ok' ? lookup.data.audiences : [];
+  const resolvedName = lookup?.data?.entity.name ?? entityName;
+
   const title = de
-    ? `Wer kann „${entityName || 'diesen Eintrag'}“ sehen?`
-    : `Who can view "${entityName || 'this entry'}"?`;
+    ? `Wer kann „${resolvedName || 'diesen Eintrag'}“ sehen?`
+    : `Who can view "${resolvedName || 'this entry'}"?`;
 
   return (
     <Card className="border-0 shadow-sm">
@@ -102,13 +107,19 @@ const WhoCanViewPanel: React.FC<WhoCanViewPanelProps> = ({ entityType, entityId,
 
         {open && (
           <div className="space-y-2 border-t px-4 py-3">
-            {loading && !result ? (
+            {loading && !lookup ? (
               <div className="flex items-center gap-2 py-1 text-sm text-muted-foreground">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 {de ? 'Wird geladen…' : 'Loading…'}
               </div>
+            ) : unavailable ? (
+              <p className="text-sm text-muted-foreground">
+                {de
+                  ? 'Die Sichtbarkeitsinformationen sind derzeit nicht verfügbar.'
+                  : 'Visibility information is currently unavailable.'}
+              </p>
             ) : (
-              (result?.audiences ?? []).map((audience) => {
+              (lookup?.status === 'ok' ? lookup.data.audiences : []).map((audience) => {
                 const Icon = AUDIENCE_ICONS[audience.key] ?? Users;
                 return (
                   <div key={audience.key} className="flex items-start gap-2">
