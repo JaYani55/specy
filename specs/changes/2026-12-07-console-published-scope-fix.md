@@ -16,6 +16,10 @@ APIs. Those do not go through the authenticated RLS role at all.
 
 ## Files Added
 
+- `api/lib/entityVisibility.ts` — pure visibility-explainer computation
+- `api/routes/visibility.ts` — `GET /api/visibility/:type/:id` ("Wer kann das sehen?")
+- `src/services/visibilityService.ts`, `src/components/visibility/WhoCanViewPanel.tsx`
+- `tests/entityVisibility.test.mjs` — 14 unit tests
 - `migrations/202612070001_console_published_scope_fix.sql` — redefines the three
   authenticated select policies:
   - `authenticated_select_pages` — membership/ownership only
@@ -38,7 +42,12 @@ APIs. Those do not go through the authenticated RLS role at all.
   restriction), ordering contract, and an assertion that the anon policies are
   not touched by the fix.
 - `specs/auth/rbac-two-tier-tenancy.md` — "Console scope of published content"
-  section documenting the corrected contract.
+  section documenting the corrected contract; "Entity visibility explainer"
+  section documenting the API/component contract.
+- `src/pages/ObjectEditor.tsx`, `src/pages/FormEditor.tsx`, `src/pages/SpecEditor.tsx`,
+  `src/pages/PagesSchemaDetail.tsx`, `src/pages/ProductDetail.tsx`,
+  `src/pages/EventDetail.tsx`, `src/features/page-builder/PageBuilderPage.tsx` —
+  collapsible "Wer kann … sehen?" panel integrated into each editor
 
 ## Impact Analysis
 
@@ -78,3 +87,6 @@ APIs. Those do not go through the authenticated RLS role at all.
 - `node --test tests/rbacRework.test.mjs` — 16/16 green (incl. new regression test).
 - `tests/coreMigrations.test.mjs` — migration-order contract green (file exists,
   dependency order valid, no dangling references).
+- `npm test` — 676/676 green (incl. 14 new visibility-explainer tests and the
+  RBAC regression test).
+- `npm run build` — succeeds end to end.

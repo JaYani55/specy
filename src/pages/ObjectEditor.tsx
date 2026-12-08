@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { AdminCard, AdminPageLayout } from '@/components/admin/ui';
+import WhoCanViewPanel from '@/components/visibility/WhoCanViewPanel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -1514,6 +1515,9 @@ const ObjectEditor: React.FC = () => {
       )}
     >
       <div className="space-y-6">
+        {isEditing && objectId && (
+          <WhoCanViewPanel entityType="object" entityId={objectId} entityName={name} />
+        )}
         {/* ── Metadata ── */}
         <Card>
           <CardHeader>

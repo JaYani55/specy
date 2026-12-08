@@ -6,6 +6,7 @@ import {
   Check, Copy
 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import WhoCanViewPanel from '@/components/visibility/WhoCanViewPanel';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
@@ -443,6 +444,7 @@ const PagesSchemaDetail: React.FC = () => {
 
   return (
     <div className="container mx-auto py-8 space-y-6">
+      <WhoCanViewPanel entityType="page_schema" entityId={schema.id} entityName={schema.name} />
       {/* Header */}
       <div className="flex items-center gap-4">
         <Button variant="ghost" size="icon" onClick={() => navigate('/pages')}>

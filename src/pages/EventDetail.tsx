@@ -27,6 +27,7 @@ import { DeleteEventDialog } from '@/components/events/DeleteEventDialog';
 import { EventStaffAssignment } from '@/components/events/EventStaffAssignment';
 import { CustomFieldsDisplay } from '@/components/products/CustomFieldsDisplay';
 import { getTenantCustomFieldDefinitions, type TenantCustomFieldDefinitions } from '@/services/tenantCustomFieldsService';
+import WhoCanViewPanel from '@/components/visibility/WhoCanViewPanel';
 
 type DisplayProduct = {
   id: number;
@@ -295,6 +296,7 @@ const EventDetail = () => {
 
   return (
     <div className="container mx-auto p-4 pb-20">
+      <WhoCanViewPanel entityType="event" entityId={id != null ? String(id) : null} entityName={event?.company ?? null} />
       <EventDetailHeader
         event={event}
         isEventOwner={isEventOwner}

@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, Bot, CheckCircle2, FileCode2, Lightbulb, Loader2, Save, Sparkles, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { AdminCard, AdminPageLayout } from '@/components/admin/ui';
+import WhoCanViewPanel from '@/components/visibility/WhoCanViewPanel';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -363,6 +364,7 @@ const SpecEditor = () => {
       )}
     >
       <div className="w-full">
+        <WhoCanViewPanel entityType="llm_spec" entityId={existingSpec?.id ?? null} entityName={name} />
         <div className="grid items-start gap-6 2xl:grid-cols-[minmax(0,1fr)_420px]">
         <AdminCard title={language === 'en' ? 'Definition' : 'Definition'} icon={FileCode2} iconColor="from-indigo-500 to-cyan-600">
           <div className="space-y-6">

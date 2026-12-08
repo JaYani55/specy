@@ -4,6 +4,7 @@ import { AlertCircle, ArrowLeft, Bell, CheckCircle2, ClipboardList, Copy, Check,
 import { toast } from 'sonner';
 import { FormSchemaBuilder } from '@/components/forms/FormSchemaBuilder';
 import { AdminCard, AdminPageLayout } from '@/components/admin/ui';
+import WhoCanViewPanel from '@/components/visibility/WhoCanViewPanel';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -417,6 +418,13 @@ const FormEditor = () => {
         </div>
       )}
     >
+      <div className="space-y-4">
+        <WhoCanViewPanel
+          entityType="form"
+          entityId={formId && formId !== 'new' ? formId : null}
+          entityName={name}
+        />
+      </div>
       <div className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
         <AdminCard title={language === 'en' ? 'Definition' : 'Definition'} icon={ClipboardList} iconColor="from-emerald-500 to-teal-600">
           <div className="space-y-6">

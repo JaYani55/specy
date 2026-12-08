@@ -112,3 +112,23 @@ reverted by [`../../migrations/202612070001_console_published_scope_fix.sql`](..
   client with explicit status filters (`GET /api/schemas/:slug/pages`, share
   endpoints, revalidation) or via the anon role, so the narrowing cannot change
   their behavior.
+
+## Entity visibility explainer ("Wer kann das sehen?")
+
+Every entity editor renders a collapsible panel answering who can currently view
+the entry — derived from DB truth, not from the asking user's own permissions:
+
+- **API:** `GET /api/visibility/:type/:id` (`api/routes/visibility.ts`) —
+  authenticated; callers may only inspect entities they can already see (owner,
+  workspace member via the caller-scoped `is_tenant_member` RPC, support /
+  super-admin, or system-owned rows). Returns only metadata (name, audience
+  list, flags) — never content.
+- **Computation:** `api/lib/entityVisibility.ts` (pure, unit-tested) — mirrors
+  the RLS contract: membership/ownership console scope, system-owned platform
+  surface, per-type public arms (published pages, share/API-enabled forms,
+  `requires_auth`/`api_enabled` objects, global `is_public` specs, registered
+  schema REST delivery, product/event delivery-page status).
+- **Component:** `src/components/visibility/WhoCanViewPanel.tsx` — collapsible
+  card; renders nothing when the entity is unsaved or the lookup is
+  unavailable. Integrated into the object, form, MCP (spec), page-schema, page
+  builder, product and event editors.

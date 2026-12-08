@@ -20,6 +20,7 @@ import { RevalidationFeedback } from '@/components/revalidation/RevalidationFeed
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { getSchemaConsolePath } from '@/utils/schemaPaths';
 import { isCatalogueSchema } from '@/utils/schemaKinds';
+import WhoCanViewPanel from '@/components/visibility/WhoCanViewPanel';
 import { supabase } from '@/lib/supabase';
 import { toast } from 'sonner';
 
@@ -210,6 +211,7 @@ const ProductDetail = () => {
 
   return (
     <div className="max-w-6xl mx-auto p-8 pb-24">
+      <WhoCanViewPanel entityType="product" entityId={productId} entityName={product?.name ?? null} />
       {/* Navigation and edit controls */}
       <div className="flex items-center justify-between mb-8">
         <div className="flex items-center gap-4">

@@ -13,6 +13,7 @@ import { isCatalogueSchema } from '@/utils/schemaKinds';
 import type { PageBuilderData, PageRecord, PageSchema } from '@/types/pagebuilder';
 import { LegacyProductContentEditor } from './LegacyProductContentEditor';
 import { SchemaContentEditor } from './SchemaContentEditor';
+import WhoCanViewPanel from '@/components/visibility/WhoCanViewPanel';
 
 const PageBuilderPage: React.FC = () => {
   const { id, schemaSlug, tenantSlug, pageId } = useParams<{
@@ -180,6 +181,11 @@ const PageBuilderPage: React.FC = () => {
           <ArrowLeft className="mr-2 h-4 w-4" />
           {language === 'en' ? 'Back to entries' : 'Zurück zu den Einträgen'}
         </Button>
+        {page?.id && (
+          <div className="mb-4">
+            <WhoCanViewPanel entityType="page" entityId={page.id} entityName={productName} />
+          </div>
+        )}
         <SchemaContentEditor
           schema={schema}
           schemaSlug={schema.api_slug || schemaSlug}
