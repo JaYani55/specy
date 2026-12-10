@@ -1,6 +1,10 @@
 # Tenant Roles, Per-Entry Access Control & Self-Service Registration
 
-> **Status:** Draft (not yet implemented)
+> **Status:** Implemented (dev) 2026-12-08 — Phases A, B0, C, B and D complete, including the organization-panel UI (D18 split: core API + PluraDash plugin panels; plugin record: `plugins/pluradash/specs/changes/2026-12-08-organization-onboarding-panels.md`).
+> Core records: [`../changes/2026-12-08-tenant-roles-and-registration-links.md`](../changes/2026-12-08-tenant-roles-and-registration-links.md) (A/B0/C/B)
+> · [`../changes/2026-12-08-entry-access-grants-objects-slice.md`](../changes/2026-12-08-entry-access-grants-objects-slice.md) + [`../changes/2026-12-08-entry-access-grants-rls-products-slice.md`](../changes/2026-12-08-entry-access-grants-rls-products-slice.md) (D, slices 1–4).
+> Shipped contract: [`../auth/entry-access-grants.md`](../auth/entry-access-grants.md).
+> Remaining: live-DB migration verification (`npm run migrations`) + end-to-end smoke test at deploy time.
 > **Date:** 2026-12-07
 > **Position:** Chunk 1.5 — builds directly on [`rbac-rework.md`](rbac-rework.md) (shipped, Phases A–C);
 > feeds [`pluradash-durable-objects-d1-b2b2c-integration.md`](pluradash-durable-objects-d1-b2b2c-integration.md)
@@ -21,6 +25,10 @@
    access this specific entry*.
 4. **Tenant-role system** — per-tenant named roles defined and assigned by tenant admins,
    usable for RBAC gating and as referencable access-control subjects inside apps.
+5. **Sub-tenant management** — tenant-admin CRUD for sub-tenants (Phase B0): the
+   organization panel gets a management surface for the sub-tenants that tenant
+   registration links create and attach to; core ships the API, the plugin ships the UI
+   (D18 split, same as the link generator).
 
 **Explicit non-goals:** changing platform roles (`user_roles`), paid-tier entitlements
 (`support`, PluraDash wallets/seats), or the Durable Objects realtime tier (Chunk 2 Phase E).
@@ -185,6 +193,61 @@ mechanism for content actually stored in Specy.
   no tenant-level "on/off" state beyond link existence.
 
 ---
+
+## 3A. Sub-Tenant Management (Phase B0 — lands with Phase B; independent of Phases A/C)
+
+Chunk 1 shipped the `sub_tenants` substrate (RLS: tenant members read, **tenant admin
+write** — `202612010001`) but nothing exercises the write path: sub-tenants can today
+only be created in the DB. This phase adds the management surface the organization
+panel needs — both to give tenant admins direct control and to supply the sub-tenant
+picker for Phase B's fixed-sub-tenant link mode (per-registration mode creates
+sub-tenants server-side and does not require it).
+
+**Split per D18:** core ships API + data model (no UI); the PluraDash plugin ships the
+organization-panel UI (`OrganizationPage.tsx`, plugin repo). The plugin calls the core
+routes with the admin's session bearer — data is core-owned, so no plugin schema.
+
+### 3A.1 Core API — `api/routes/subTenants.ts`
+
+- `GET /api/tenants/:tenantId/sub-tenants` — list for the active workspace: `id`, `slug`,
+  `name`, `status`, member count (`tenant_users` rows with that `sub_tenant_id`),
+  `created_at`. Guard: `requireTenantMember(c, tenantId)` (first call site for the
+  shipped-but-unwired v3 guard).
+- `POST /api/tenants/:tenantId/sub-tenants` — create (`name`; `slug` derived +
+  collision-suffixed, per-tenant unique via the existing
+  `sub_tenants_tenant_slug_key`). Guard: tenant-admin (`isTenantAdmin`).
+- `PATCH /api/sub-tenants/:id` — rename, or `status` → `archived` (existing values
+  `active`/`archived`; **deactivate, never delete**: `tenant_users`, `objects` and link
+  references make hard deletes unsafe — an archived sub-tenant keeps its rows, stops
+  link attachment and new memberships).
+- `GET /api/sub-tenants/:id/members` — members of one sub-tenant (from `tenant_users`,
+  RLS-visible only for own tenant).
+- All writes go through the **user client** so `sub_tenants` RLS remains the enforcement
+  layer; guards are a fast-path 403, not the authority.
+
+**Member lifecycle stays out of B0:** memberships are created/removed by the link
+acceptance flow (Phase B), the invitation flow (Chunk 2 Phase D), and the existing
+user-scoped membership PATCH/DELETE routes. B0 is read-only on members (list + count) —
+a later slice can add admin-initiated member moves if needed.
+
+### 3A.2 Organization panel UI (plugin repo)
+
+- New "Sub-Arbeitsbereiche" section in `OrganizationPage.tsx`: list with member counts
+  and status badges, create dialog, rename, archive (with confirm — archived sub-tenants
+  keep their members and objects), member drill-in (read-only). German per K16/K8.
+- The Phase B link generator consumes this list for fixed-sub-tenant mode.
+- Plugin-side changes documented in the plugin repo; no new hook target needed (plain
+  core-API consumption).
+
+### 3A.3 Boundary rules
+
+- **NULL stays server-reserved (CI-19):** the management surface can never create a
+  "root/staff" scope — every sub-tenant row is a concrete scope; `sub_tenant_id IS NULL`
+  remains the wildcard only membership rows never get from this surface.
+- Archiving a sub-tenant changes nothing retroactively: existing memberships and
+  exact-pair object rows stay valid (end-user isolation is claim-pair based, not
+  status-based); a suspended/archived scope only stops *new* bindings.
+- No platform gates touched (K10); no `user_roles` interaction (K9).
 
 ## 4. Tenant-Role System (Phase C — ships BEFORE Phase B and Phase D)
 
@@ -361,6 +424,7 @@ grant:    entry_access_grants row (live, unrevoked, unexpired) matching
 | D18 | Tenant-link generator UI ownership | (a) core page; (b) PluraDash org-settings page slot, core API | (b) — `/admin/organization` is plugin-owned; core stays UI-neutral; consistent with D3(a) promotion path later |
 | D19 | Field projection binding for object grants | (a) resolve `read_paths` by grantee role *name*; (b) explicit `object_policy_id` on the grant (owning-tenant policy) | (b) — role names collide across tenants; name-based lookup would project Tenant B's `editor` through Tenant A's policy |
 | D20 | Headless S2S acceptance auth | (a) PAT acts as the linked account; (b) PAT = tenant-scoped machine authority for the link, new user gets their own minted session | (b) — the PAT never lends its account's authority to the registrant; session minting reuses the proven PAT-exchange mechanism |
+| D21 | Sub-tenant lifecycle | (a) hard delete when empty; (b) archive status transition | (b) — memberships/objects/link references make deletes unsafe; archived sub-tenants keep rows, stop new bindings (same deactivate philosophy as other entities) |
 
 ## 7. Compatibility Invariants
 
@@ -374,6 +438,7 @@ grant:    entry_access_grants row (live, unrevoked, unexpired) matching
 | CI-16 | New-user bootstrap invariants hold: base `user` role, personal default workspace, profile trigger; tenant-link acceptance additionally sets the active-tenant pointer (fixes the invite-flow landing gap for the invitation path too — backport) |
 | CI-17 | Direct PostgREST `SELECT` on `objects` stays staff-tier-only even for grantees — object grants are enforced inside `get_object`/`list_objects_for_caller`/`patch_object` only, so `read_paths` projection can never be bypassed via raw table reads |
 | CI-18 | Grants on system-projected objects (`source_product_id` set) cannot be edited manually — the projection trigger owns them (copy-on-sync, replace-stale), mirroring the `patch_object` projected-row refusal |
+| CI-19 | The sub-tenant management surface can never mint staff/root scope: memberships created via links/invitations always carry a concrete `sub_tenant_id`; `sub_tenant_id IS NULL` remains the server-reserved staff wildcard, unassignable from any UI or route |
 
 ## 8. Test & Quality Plan
 
@@ -381,16 +446,21 @@ grant:    entry_access_grants row (live, unrevoked, unexpired) matching
 - **Phase B:** token lifecycle (generate → lookup → accept → expiry → revoke → max-uses), atomic over-acceptance race (concurrent accepts ≤ max_registrations), per-registration sub-tenant creation + slug collisions (new users **and** existing bearer personas), fixed sub-tenant mode, **persona 1: existing authenticated user attaches membership without duplicate-e-mail failure; already-member path idempotent (active-tenant switched, existing membership returned, `max_registrations` untouched)**, membership carries link `tenant_roles` (validated against Phase C definitions), **active-tenant pointer set**, insert-only semantics (suspended/removed membership rejected, not revived), kill-switch; **headless S2S (D20):** wrong-tenant PAT rejected, PAT without `specy-customer-app` audience rejected, minted session returned and RLS-valid for the new user, PAT-linked account gains no authority over the registrant, `account_exists` structured code triggers the persona-1 handoff.
 - **Phase C:** definition CRUD (tenant-admin only), builtin immutability, `tenant-admin` name reserved, `tenant_users.tenant_roles` validation trigger rejects unknown roles, `has_tenant_role` cross-tenant safety + support-grant liveness, guard matrix: tenant role satisfies tenant surface, **fails** platform gate, fails paid-seat gate; `list_my_tenant_permissions` contract.
 - **Phase D:** grant CRUD scoping (only owning-tenant admin), grant matrix per entity (grantee tenant/role/user/sub-tenant × read/write; cross-tenant read of exactly one entry; no membership side effects), revocation/expiry instant (helper-enforced), **PostgREST bypass closure: a grantee with `read` gets rows via RPC projection but zero rows from direct table SELECT** (CI-17), `object_policy_id` binding projects via the owning tenant's policy (D19; name-collision test with two tenants' identical role names), projection grant-copy for product objects + manual-grant-edit refusal on projected rows (CI-18), publish-token + anon behavior unchanged with zero grants (CI-14), form submissions ungated (CI-15), `patch_object` still enforces field-level policies on top of grants.
+- **Phase B0:** sub-tenant CRUD scoping (non-admin member → 403 via RLS and guard), per-tenant slug uniqueness with collision suffixing, rename/archive transitions, archived semantics (no new link attachment, existing memberships and exact-pair object rows unaffected), member listing cross-tenant denial, member counts consistent with `tenant_users`, guard call-site matrix (`requireTenantMember`/admin check) — and CI-19: no route or UI path can produce a NULL-wildcard membership.
 - **Migrations:** idempotency double-runs, `MIGRATION_ORDER_CORE` registration + dependency order (`tests/coreMigrations.test.mjs`), snapshot before each cutover-style migration.
 - Run `npm run build` (prebuild runs `ensure-registry.mjs`) and the `tests` skill gates; plugin-side changes (org-settings UI slot) documented in the plugin repo.
 
 ## 9. Sequencing
 
 1. **Phase A** (platform registration) — small, independent, ships first.
-2. **Phase C** (tenant roles) — **must land before B and D**: B's links validate
+2. **Phase B0** (sub-tenant management) — independent of A/C; ships any time after
+   Chunk 1. **Required before Phase B's fixed-sub-tenant link mode** (the admin must be
+   able to create the sub-tenant to attach); per-registration mode does not need it.
+3. **Phase C** (tenant roles) — **must land before B and D**: B's links validate
    `tenant_roles` against the definitions (no free-form roles from day one), and D's grants
    reference them.
-3. **Phase B** (tenant links) — reuses A's registration primitives; includes the
-   invitation-flow backports (active-tenant pointer, suspension rule, existing-user persona).
-4. **Phase D** (entry grants) — largest surface; entity-by-entity rollout
+4. **Phase B** (tenant links) — reuses A's registration primitives and B0's sub-tenant
+   list; includes the invitation-flow backports (active-tenant pointer, suspension rule,
+   existing-user persona).
+5. **Phase D** (entry grants) — largest surface; entity-by-entity rollout
    (objects → forms → pages/schemas → products/events), each with its own change record.

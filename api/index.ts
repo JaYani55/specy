@@ -22,6 +22,10 @@ import publishTokensRoute from './routes/publishTokens';
 import webhooksRoute from './routes/webhooks';
 import knowledgeBase from './routes/knowledgeBase';
 import products from './routes/products';
+import subTenantsRoute from './routes/subTenants';
+import tenantRolesRoute from './routes/tenantRoles';
+import tenantRegistrationRoute from './routes/tenantRegistration';
+import entryGrantsRoute from './routes/entryGrants';
 import { mountPluginRoutes } from './plugin-routes';
 import { getRegisteredApiPluginHooks } from './plugin-hooks';
 import { agentLogger } from './middleware/agentLogger';
@@ -254,6 +258,10 @@ app.route('/api/tokens', tokensRoute);
 app.route('/api/publish-tokens', publishTokensRoute);
 app.route('/api/webhooks', webhooksRoute);
 app.route('/api/knowledge-base', knowledgeBase);
+app.route('/api', subTenantsRoute);
+app.route('/api', tenantRolesRoute);
+app.route('/api', tenantRegistrationRoute);
+app.route('/api', entryGrantsRoute);
 app.route('/mcp', mcpRoute);
 
 // Plugin API routes (auto-wired from api/plugin-routes.ts)

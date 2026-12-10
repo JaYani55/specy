@@ -4,12 +4,14 @@
 > **Date:** 2026-11-28
 > **Prerequisite:** [`rbac-rework.md`](rbac-rework.md) (Chunk 1) — this plan **must not start** before the prerequisites in §2 are shipped.
 > **Depends on:** [`../auth/authentication-authorization.md`](../auth/authentication-authorization.md) · [`../auth/oauth-mcp-authentication.md`](../auth/oauth-mcp-authentication.md) · [`../auth/api-tokens.md`](../auth/api-tokens.md) · [`../agents/plugin-hooks.md`](../agents/plugin-hooks.md) · [`../platform/binding-management.md`](../platform/binding-management.md) · [`specs/changes/2026-07-04-pluradash-worker-connectors.md`](../changes/2026-07-04-pluradash-worker-connectors.md)
+> **Annex:** Phase G is the integrated form of [`datastreams-connection-overview.md`](datastreams-connection-overview.md) (kept as the detailed annex)
 
 **Scope of this chunk:** the customer-facing product layer built on the RBAC v2 substrate —
 
 1. **Centralized B2B2C identity (free end-user accounts):** customer-generated invite links provisioning free Specy accounts for end-users, bound directly to the customer's workspace and sub-tenant.
 2. **Durable Objects (paid realtime tier):** low-latency WebSocket collaboration, presence, and sequential conflict-free patching over core `objects`, delivered through the PluraDash plugin.
 3. **Customer D1 contract:** how customer-owned D1-backed Workers consume and verify the Specy JWT for their own domain data — no per-tenant auth stacks, no password storage, no key rotation.
+4. **Datastreams connection overview:** the operator-facing Specy ↔ frontend connection dashboard with basic health data per connection, plus the objects-datastream consumption contract documentation (closes the undocumented-frontend-contract gap left by Chunk 1 Phase C item 9).
 
 **Explicitly out of scope here:** the RBAC rework itself (claims, sub-tenants, scoped roles, `objects` field-level RBAC, hard tenancy cutover) — that is Chunk 1.
 
@@ -166,7 +168,54 @@ D1 does not exist in this repository (audit X1). A customer's own D1-backed Work
 
 ---
 
-## 6. Open Decisions
+## 6. Phase G — Datastreams Connection Overview (frontend connections & health)
+
+> Integrated from [`datastreams-connection-overview.md`](datastreams-connection-overview.md) (the detailed annex — grounding, connection model, full rationale). One implementation step of this chunk: it operationalizes the Chunk-1 publish-token rollout (Phase C item 9) and closes the undocumented objects-datastream consumption contract that §5.3 relies on.
+>
+> **Prerequisite:** Chunk 1 only. **Independent of Phases D/E/F** — it consumes only shipped substrate (`page_schemas`, `schema_frontend_targets`, publish tokens, `updated_since`, `object.updated` webhooks) and can start at any point in the chunk ordering.
+
+### 6.1 Problem
+
+The current Datastreams view (`src/pages/ObjectDatastreams.tsx`, `GET /api/objects/datastreams`) inventories object API streams only. The unit the customer actually cares about — **the connection between Specy and their deployed frontend** — is scattered across three dashboards (schema detail, Datastreams, Admin → API publish tokens), and none shows consolidated health: registration state, domain reachability, last revalidation delivery (today inline-only, not persisted), public-delivery liveness, publish-token state.
+
+### 6.2 Connection model
+
+One connection = a **registered page schema** (`page_schemas` with `registration_status = 'registered'`, keyed by `api_slug`, displaying the canonical `frontend_url`). A connection card aggregates:
+
+```
+Connection (registered page schema)
+├── Identity: schema name, api_slug, frontend_url, registration_status
+├── Targets: enabled schema_frontend_targets (kind, host_path, supports_preview)
+├── Health:
+│   ├── Domain probe: HTTP status + latency (existing GET /api/schemas/:slug/health logic)
+│   ├── Last revalidation delivery per target (new persisted delivery log)
+│   └── Public delivery liveness: probe GET /api/schemas/:api_slug/pages (anon, expect 200)
+├── Content: published page count; pages flagged api_token_required
+├── Datastreams: object streams the frontend consumes (existing inventory rows)
+└── Publish tokens: tokens scoped to the connection's surfaces (expiry + revoked state,
+    metadata only — never hashes)
+```
+
+Unregistered schemas are listed read-only as "unregistered" — configured, but not connections yet. Schemas sharing one origin are separate connections (they register separately with separate secrets); origin grouping is deferred.
+
+### 6.3 Implementation items
+
+15. **Connection aggregate route** — `GET /api/datastreams/connections` in a new `api/routes/datastreams.ts` (`requireAppRole('user')`, RLS-scoped user client, mirroring the existing datastreams route's tenant check): registered schemas + enabled targets of the active tenant, published/token-gated page counts, last revalidation delivery summary per target from the new delivery log (item 16), publish-token metadata linkage (`surfaces` ∩ connection surfaces, `resource_ids` scope incl. tenant-wide), and the object datastream rows (mapping moved from `api/routes/objects.ts`, which keeps an alias route during the transition window).
+16. **Persist revalidation delivery outcomes** (migration `2026MMDD0001_schema_revalidation_deliveries.sql`): `public.schema_revalidation_deliveries` (`id`, `schema_id` FK, `target_key`, `path`, `event`, `page_slug`, `status`, `skipped_reason`, `latency_ms`, `created_at`), written by `triggerPageRevalidation()` after each attempt — one row per target result including skipped outcomes. Sanitization per `revalidationDiagnostics.ts` conventions; **no secrets in any column**. Retention: last ~200 rows per schema via delete-on-insert housekeeping (delivery *log*, not uptime history). Register in `MIGRATION_ORDER_CORE` (K6); RLS: tenant members read via schema join, service-role writes only.
+17. **Probes stay on-demand** (no cron, no new entitlement): the dashboard invokes the existing per-connection domain health route and anon public-delivery probes in batches, without the CMS bearer — the same pattern as today's object-stream HEAD probes. The aggregate route only labels probe targets.
+18. **Frontend rework** (`ObjectDatastreams.tsx`, German per K8): top section **"Verbindungen"** — one card per connection with registration/domain/revalidation/token badges, probe buttons ("Verbindung testen", "Öffentliche Lieferung testen"), link to the schema detail page. Existing object-stream cards move to a secondary **"Datastreams"** section, behavior unchanged. Route path `/objects/datastreams` stays (avoids a nav migration); a top-level `/datastreams` route is deferred until a second connection type exists.
+19. **Contract documentation (closes the G-3 gap):** extend [`../agents/frontend-integration-manifest.md`](../agents/frontend-integration-manifest.md) with the Objects/Datastreams consumption contract — endpoints (`GET /api/objects/:idOrSlug`, share variants, `HEAD` probe), response shape, the three-mode auth ladder (open / session JWT / publish-token bearer), the `SPECY_API_TOKEN` env-var handoff, 401 handling for stale/rotated tokens, the CI-9 non-regression statement, and the freshness channels: `updated_since` polling, `object.updated` webhooks, and the consumer-side revalidation recipe for ISR-rendered telemetry. Complements Phase F item 12 (D1 JWT recipe) — that doc covers identity verification; this one covers content consumption.
+
+### 6.4 Boundaries
+
+- **No behavior change** to object datastream routes, access flags, or publish-token gating — aggregation + persistence only.
+- **K7:** the connection route uses the user client (RLS) for all content counts and token metadata; no new admin-client exceptions.
+- **EUPL:** core dashboard, no plugin interaction.
+- **Revalidation anchoring rejected** (D10): datastreams are data, not routes — no target registry, no coupling into the page revalidation API.
+
+---
+
+## 7. Open Decisions
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
@@ -175,15 +224,19 @@ D1 does not exist in this repository (audit X1). A customer's own D1-backed Work
 | D7 | DO hosting | (a) DO class in the core Worker (new generated export mechanism); (b) separate proprietary PluraDash realtime Worker | (b) — preserves EUPL separation, matches the connector-worker pattern, keeps core DO-free |
 | D8 | DO→core write path | (a) core RPC + worker-secret route (recommended, §4.4); (b) plugin-owned mirror table | (a) — core must remain the single writer to `objects` |
 | D9 | Realtime entitlement model | (a) plugin hook target (`objects.realtime.entitlement`) resolved per tenant; (b) hard `realtime_enabled` column only | (a) with (b) as the floor — hook enables paid-tier gating without hardcoding product logic into core |
+| D10 | Datastream freshness anchoring | (a) anchor object data into the page revalidation API; (b) pull/event channels only | (b) — revalidation API is route-cached-HTML machinery bound to page-schema registration; objects are data, not routes. Freshness: `updated_since` polling + `object.updated` webhooks (+ DO realtime tier later, item 11) |
+| D11 | Connection identity | (a) registered page schema per connection; (b) group by frontend origin | (a) — schemas register separately with separate secrets; origin grouping deferred as UI nicety |
+| D12 | Health probing model | (a) cron/background probes; (b) on-demand, dashboard-initiated | (b) — same pattern as existing HEAD probes; only revalidation delivery outcomes are persisted server-side |
+| D13 | Route/file layout | (a) new `api/routes/datastreams.ts` with transition alias; (b) extend `/api/objects/datastreams` in place | (a) — keeps the legacy route byte-identical during the window; UI path unchanged |
+| D14 | Health scope | basic actionable only (registration, reachability, last delivery, token state, liveness) vs. uptime history/alerting | basic only — delivery log capped, no charts, no alerting |
 
----
+## 8. Test & Quality Plan
 
-## 7. Test & Quality Plan
-
+- **Connection overview (Phase G):** delivery log — one row per target result incl. skipped reasons, failure paths (secret missing, not registered) also recorded, no secret material in any column, retention cap per schema; migration idempotency + `MIGRATION_ORDER_CORE` registration. Connection route — registered-only filtering, cross-tenant denial, publish-token linkage scoping (tenant-wide vs resource-scoped), object-stream inclusion parity. Legacy alias — `/api/objects/datastreams` byte-identical responses during the transition window (CI-9-style non-regression). Frontend — batched probes without bearer, connection card states (registered/unregistered/offline), German copy.
 - **Invitations:** full lifecycle (invite → lookup → accept existing/new → expiry → duplicate-open-invitation constraint), e-mail-match enforcement, last-tenant-admin protection, headless accept contract tests.
 - **Core RPC:** `upsert_object_from_do` monotonic-version guard, entitlement refusal when `realtime_enabled = false`, audit rows, no-op on stale flush.
 - **Flush route:** worker-secret auth (401 without secret, wrong-plugin secret rejected), rate limiting, service-key usage confined to this route.
 - **DO (plugin repo tests):** hibernation round-trip, attachment RBAC filtering, `seq` monotonicity, read-path-filtered broadcasts, in-band refresh before expiry, revocation terminates sockets.
 - **Plugin boundary:** no core imports beyond permitted interop paths; `durable_objects` intents validate (only if D7(a) is ever chosen); new hook targets registered in `../agents/plugin-hooks.md` with wired dispatch points (no ⚠️ declared-but-unwired entries).
 - **D1 contract doc:** verified against a reference worker snippet; `token_audiences` assertion mandatory.
-- Run `npm run build` (prebuild runs `ensure-registry.mjs`) and the `tests` skill gates for core changes; plugin changes are tested and documented in the plugin repo. Ship records: core changes in `specs/changes/`, plugin changes in the plugin repo; promote the shipped contracts (invitations, realtime flush, hook targets) into `specs/auth/`, `specs/platform/`, `specs/agents/`.
+- Run `npm run build` (prebuild runs `ensure-registry.mjs`) and the `tests` skill gates for core changes; plugin changes are tested and documented in the plugin repo. Ship records: core changes in `specs/changes/`, plugin changes in the plugin repo; promote the shipped contracts (invitations, realtime flush, hook targets, connection overview/delivery log) into `specs/auth/`, `specs/platform/`, `specs/agents/`.

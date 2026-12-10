@@ -30,6 +30,7 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { ObjectContentBlocksEditor } from '@/components/objects/ObjectContentBlocksEditor';
 import { ObjectApiAccessControls } from '@/components/objects/ObjectApiAccessControls';
+import { EntryGrantsPanel } from '@/components/objects/EntryGrantsPanel';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useActiveWorkspace } from '@/contexts/ActiveWorkspaceContext';
 import { useAuth } from '@/contexts/AuthContext';
@@ -1717,6 +1718,9 @@ const ObjectEditor: React.FC = () => {
                   /objects/share/&lt;tenant&gt;/{shareSlug || slug || '<share-slug>'}
                 </AlertDescription>
               </Alert>
+            )}
+            {objectId && (
+              <EntryGrantsPanel entryType="object" entryId={objectId} />
             )}
           </CardContent>
         </Card>

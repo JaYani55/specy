@@ -7,7 +7,7 @@ import {
   type RegistrationConfigValues,
 } from './registration';
 
-const CORE_NAMESPACE = 'core';
+
 const MAIL_NAMESPACE = 'mail';
 const LOGGING_NAMESPACE = 'logging';
 
@@ -232,7 +232,9 @@ function parseStringArray(value: string): string[] {
   }
 }
 
-async function getConfigValue(
+export const CORE_NAMESPACE = 'core';
+
+export async function getConfigValue(
   env: Env,
   namespace: string,
   key: string,
@@ -577,6 +579,16 @@ export async function getRegistrationLink(env: Env, requestUrlOrigin: string): P
     getPublicUrlConfig(env, requestUrlOrigin),
   ]);
   return buildRegistrationLink(resolveRegistrationOrigin(config, publicUrl, requestUrlOrigin));
+}
+
+/**
+ * Tenant registration kill-switch (Chunk 1.5 decision D14):
+ * `core.tenant_registration.enabled` — default ON; a super-admin can disable
+ * all tenant links platform-wide without touching tenant data.
+ */
+export async function getTenantRegistrationEnabled(env: Env): Promise<boolean> {
+  const value = await getConfigValue(env, CORE_NAMESPACE, 'tenant_registration.enabled');
+  return value !== 'false';
 }
 
 export async function upsertRegistrationConfig(

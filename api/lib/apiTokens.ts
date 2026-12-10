@@ -19,6 +19,13 @@ export interface MintedSession {
   accessToken: string;
   expiresAt: number; // epoch ms
   userId: string;
+  /**
+   * Refresh token when GoTrue returned one in the session body/fragment.
+   * The PAT exchange path deliberately never surfaces it; the tenant
+   * registration S2S acceptance (D20) returns it once so the customer app can
+   * establish a durable session for the NEW user.
+   */
+  refreshToken?: string;
 }
 
 interface ApiTokenRow {
@@ -93,7 +100,7 @@ async function getAccountEmail(env: Env, userId: string): Promise<string | null>
  * Both are accepted here. Every failure stage carries a distinct message so
  * `wrangler tail` pinpoint debugging is possible without leaking secrets.
  */
-async function mintSupabaseSession(env: Env, userId: string): Promise<MintedSession> {
+export async function mintSupabaseSession(env: Env, userId: string): Promise<MintedSession> {
   const email = await getAccountEmail(env, userId);
   if (!email) {
     throw new Error('token-exchange/account-email: the linked account has no confirmed email address.');
@@ -127,10 +134,11 @@ async function mintSupabaseSession(env: Env, userId: string): Promise<MintedSess
 
   // Flavor 1: JSON session body.
   if (verifyResponse.ok && contentType.includes('application/json')) {
-    const session = (await verifyResponse.json()) as { access_token?: unknown };
+    const session = (await verifyResponse.json()) as { access_token?: unknown; refresh_token?: unknown };
     if (typeof session.access_token === 'string' && session.access_token) {
       return {
         accessToken: session.access_token,
+        refreshToken: typeof session.refresh_token === 'string' ? session.refresh_token : undefined,
         expiresAt: decodeJwtExpiry(session.access_token),
         userId,
       };
@@ -144,8 +152,10 @@ async function mintSupabaseSession(env: Env, userId: string): Promise<MintedSess
     const params = new URLSearchParams(fragment);
     const accessToken = params.get('access_token');
     if (accessToken) {
+      const refreshToken = params.get('refresh_token') ?? undefined;
       return {
         accessToken,
+        refreshToken: refreshToken || undefined,
         expiresAt: decodeJwtExpiry(accessToken),
         userId,
       };

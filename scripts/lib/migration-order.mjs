@@ -217,6 +217,44 @@ export const MIGRATION_ORDER_CORE = [
   // (202612010007, whose policies it redefines) and the publish-token
   // migration (202612010008, whose api_token_required closure it preserves).
   '202612070001_console_published_scope_fix.sql',
+  // ─── Tenant Roles & Self-Service Registration (specs/plans/
+  // tenant-roles-and-self-service-registration.md) — Phases C and B ───
+  // Phase C item 1: tenant_role_definitions, builtins seed (all tenants),
+  // validation triggers for tenant_users.tenant_roles and
+  // object_role_policies.role_name, has_tenant_role/current_tenant_role/
+  // list_my_tenant_permissions helpers. MUST land BEFORE 202612080002: link
+  // tenant_roles validate against these definitions.
+  '202612080001_tenant_role_definitions.sql',
+  // Phase B item 1: tenant_registration_links (per-registration vs fixed
+  // sub-tenant mode, D15), metadata-only member reads (token_hash column
+  // grant), audit trail, atomic consume RPC for the over-acceptance guard.
+  // Needs tenant_role_definitions (202612080001) for the tenant_roles
+  // validation trigger and sub_tenants (202612010001) for the FK.
+  '202612080002_tenant_registration_links.sql',
+  // Phase D slice 1 (entry grants substrate): entry_access_grants table +
+  // integrity triggers (entry validation/tenant stamping, CI-18 projected-row
+  // refusal, D19 policy binding, grantee-role integrity), RLS, audit, and the
+  // has_entry_grant/my_entry_grant_policy/project_object_data_by_policy
+  // helpers. Needs tenant_role_definitions (202612080001) and
+  // object_role_policies (202612010004).
+  '202612080003_entry_access_grants.sql',
+  // Phase D slice 2: objects grant enforcement — re-issues patch_object /
+  // get_object / list_objects_for_caller with grant arms (CI-17: RPC-level
+  // only, table SELECT stays staff-tier). Needs 202612080003 helpers.
+  '202612080004_entry_grant_object_enforcement.sql',
+  // Phase D slice 3: RLS grant arms (select/update) for pages, page_schemas,
+  // forms (+ forms_answers read arm; submissions stay ungated, CI-15) and
+  // tenant-owned llm_specs (global/system specs excluded, CI-7). Policy bodies
+  // re-issued verbatim from 202612070001/202606200001/202605240003 with the
+  // has_entry_grant OR arm appended (K15 additive).
+  '202612080005_entry_grant_rls_arms.sql',
+  // Phase D slice 4: products/events — substrate gains 'product' (bigint key
+  // via entry_external_id) and 'event' types, has_product_grant helper, RLS
+  // read arms on the aggregate tables, and projection copy-on-sync
+  // (sync_object_grants_from_product mirrors live product grants onto the
+  // projected object; grants trigger propagates revocations; sync cleanup on
+  // product delete). Needs 202612080003 substrate + 202610040005 projection.
+  '202612080006_entry_grant_products_events.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification
