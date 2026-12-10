@@ -119,6 +119,29 @@ test('grants trigger propagates product-grant changes without recursing on objec
   assert.match(sql, /perform public\.sync_object_grants_from_product\(target_product_id\)/);
 });
 
+test('every RAISE with a % placeholder in the grant migrations supplies a format argument', async () => {
+  // Regression: 'too few parameters specified for RAISE' aborted the first
+  // live migration run (paramless % inside a raise message).
+  for (const path of [
+    'migrations/202612080003_entry_access_grants.sql',
+    'migrations/202612080004_entry_grant_object_enforcement.sql',
+    'migrations/202612080005_entry_grant_rls_arms.sql',
+    'migrations/202612080006_entry_grant_products_events.sql',
+  ]) {
+    const sql = await read(path);
+    const raises = sql.match(/raise\s+(?:exception|warning|notice)\s+'(?:[^']|'')*'/g) ?? [];
+    for (const raise of raises) {
+      const message = raise.slice(raise.indexOf("'") + 1, raise.lastIndexOf("'"));
+      const placeholders = (message.match(/(?<!%)%(?!%)/g) ?? []).length;
+      if (placeholders > 0) {
+        // A format argument must follow the message (", <expr>") before USING/;
+        const rest = sql.slice(sql.indexOf(raise) + raise.length, sql.indexOf(raise) + raise.length + 200);
+        assert.match(rest, /^\s*,/, `${path}: RAISE '${message.slice(0, 50)}…' has ${placeholders} % placeholder(s) but no format argument`);
+      }
+    }
+  }
+});
+
 test('route supports product/event entry types (product addressed by serial id)', async () => {
   const route = await read('api/routes/entryGrants.ts');
   assert.match(route, /'product', 'event'/);

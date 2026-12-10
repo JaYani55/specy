@@ -140,8 +140,9 @@ begin
   -- CI-18: system-projected objects are owned by the product/event pipeline.
   if new.entry_type = 'object' then
     if exists (select 1 from public.objects o where o.id = new.entry_id and o.source_product_id is not null) then
-      raise exception 'entry_access_grants: object % is system-projected; grants are managed by the projection pipeline'
-        using errcode = 'P0003';
+      raise exception 'entry_access_grants: object % is system-projected; grants are managed by the projection pipeline', new.entry_id
+        using errcode = 'P0003',
+              detail = 'entry_id=' || new.entry_id::text;
     end if;
   end if;
 
@@ -200,7 +201,7 @@ begin
       where d.tenant_id = coalesce(new.grantee_tenant_id, new.tenant_id)
         and lower(d.name) = lower(new.grantee_tenant_role)
     ) then
-      raise exception 'entry_access_grants: grantee role "%" is not defined for the grantee workspace'
+      raise exception 'entry_access_grants: grantee role "%" is not defined for the grantee workspace', new.grantee_tenant_role
         using errcode = 'foreign_key_violation';
     end if;
   end if;
