@@ -12,7 +12,7 @@ Implementation of [`specs/plans/sub-workspace-lifecycle-and-organization-onboard
 - **Built-in tenant-role seeding fix**: the only pre-existing `AFTER INSERT ON public.tenants` trigger bootstraps the owner membership, not role definitions — every workspace created after `202612080001` (bootstrap of new signups included) had no definitions. New seeding trigger + idempotent backfill close that gap.
 - **Bootstrap 42P10 repair**: `ensure_default_tenant_for_user()` / `create_default_tenant_membership()` still carried `ON CONFLICT (tenant_id, user_id)` after `202612010001` dropped that PK — every signup raised 42P10. Re-issued with conflict targets inferring the shipped scope-unique expression index (root-scope row only).
 - **Isolation hardening (CI-26)**: `sub_tenants` select narrowed to own sub-workspaces (via `bound_user_id`/membership) + root members; the five bare `is_tenant_member(tenant_id)` select policies (`object_role_policies`, `frontend_publish_tokens`, `tenant_registration_links`, `tenant_role_definitions`, `tenant_custom_field_definitions` select+write) narrowed to root members.
-- **Console**: `/onboarding` route (personal-workspace fallback, self-service creation, invite-link entry) with a workspace-resolution guard; super-admin per-user toggle in VerwaltungAccounts.
+- **Console**: `/onboarding` route (personal-workspace fallback, self-service creation, invite-link entry) with a workspace-resolution guard; super-admin per-user toggle in VerwaltungAccounts. Guard refinement (owner feedback): platform roles (super-admin/admin) are **exempt** from the redirect — under hard tenancy they often hold no memberships at all and work on platform surfaces, not in a workspace; users with memberships open the last-used workspace (`pickInitialTenantId` prefers the stored active workspace). The guard also ignores resolution **errors** (`loadError` on `ActiveWorkspaceContext`) — a failed fetch is never treated as "workspace-less".
 - **Plan correction (§3.6)**: the audit found `pages`/`forms`/`page_schemas`/`products`/`events` evaluate membership via `can_access_owned_row()` (ownership-based), so a sub-tenant member could never read the whole workspace's content there — the real gaps were the five bare-member policies above (all closed). Documented in the isolation migration header.
 
 ## Files Added
@@ -34,6 +34,7 @@ Implementation of [`specs/plans/sub-workspace-lifecycle-and-organization-onboard
 - `src/App.tsx` — `/onboarding` route + `WorkspaceOnboardingGuard` (redirect when no active membership resolves)
 - `src/services/accountService.ts` — `AccountUser.allowIndependentWorkspace`
 - `src/pages/VerwaltungAccounts.tsx` — per-user "Eigenen Arbeitsbereich erstellen erlauben" toggle (super-admin only, expanded detail)
+- `src/contexts/ActiveWorkspaceContext.tsx` — `loadError` flag distinguishing "no workspaces" from a failed resolution (guard no longer redirects on fetch errors); refresh errors caught at the call site (no unhandled rejections)
 - `specs/plans/README.md` — plan registered (earlier change)
 
 ## Impact Analysis

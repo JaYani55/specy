@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
+import { usePermissions } from "./hooks/usePermissions";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, useTheme } from "./contexts/ThemeContext";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
@@ -143,18 +144,35 @@ const DocumentLanguageUpdater = () => {
  * workspace resolution yields NO active membership is routed to the
  * onboarding screen instead of an empty shell. The /onboarding route itself
  * is excluded from the redirect.
+ *
+ * Platform roles (super-admin/admin) are EXEMPT: under hard tenancy they hold
+ * no implicit tenant access and often no memberships at all — they work on
+ * platform surfaces, not in a workspace, so an empty membership list must not
+ * be treated as "workspace-less". Users WITH memberships open the last-used
+ * workspace (pickInitialTenantId prefers the stored active workspace).
  */
 const WorkspaceOnboardingGuard = () => {
   const { user } = useAuth();
-  const { options, loading } = useActiveWorkspace();
+  const { options, loading, loadError } = useActiveWorkspace();
+  const permissions = usePermissions();
   const location = useLocation();
   const navigate = useNavigate();
 
+  const isPlatformAdmin =
+    permissions.userRoles.includes('super-admin') || permissions.userRoles.includes('admin');
+
   useEffect(() => {
-    if (user && !loading && options.length === 0 && location.pathname !== '/onboarding') {
+    if (
+      user &&
+      !loading &&
+      !loadError &&
+      options.length === 0 &&
+      !isPlatformAdmin &&
+      location.pathname !== '/onboarding'
+    ) {
       navigate('/onboarding', { replace: true });
     }
-  }, [user, loading, options.length, location.pathname, navigate]);
+  }, [user, loading, loadError, options.length, isPlatformAdmin, location.pathname, navigate]);
 
   return null;
 };

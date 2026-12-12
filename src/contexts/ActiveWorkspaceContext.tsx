@@ -9,6 +9,8 @@ interface ActiveWorkspaceContextValue {
   activeTenantId: string;
   activeTenant: TenantOption | null;
   loading: boolean;
+  /** True when the last workspace resolution failed (not "no workspaces"). */
+  loadError: boolean;
   setActiveTenantId: (tenantId: string) => void;
   refresh: () => Promise<void>;
 }
@@ -23,11 +25,16 @@ export function ActiveWorkspaceProvider({ children }: { children: ReactNode }) {
   const [options, setOptions] = useState<TenantOption[]>([]);
   const [activeTenantId, setActiveTenantIdState] = useState('');
   const [loading, setLoading] = useState(true);
+  /** True when the last workspace resolution FAILED — an empty options list
+   *  is then not evidence of a workspace-less user (guards must not treat it
+   *  as one). */
+  const [loadError, setLoadError] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!user?.id) {
       setOptions([]);
       setActiveTenantIdState('');
+      setLoadError(false);
       setLoading(false);
       return;
     }
@@ -36,19 +43,27 @@ export function ActiveWorkspaceProvider({ children }: { children: ReactNode }) {
     try {
       const nextOptions = await getTenantOptions();
       setOptions(nextOptions);
+      setLoadError(false);
       const stored = window.localStorage.getItem(storageKey(user.id));
       const nextTenantId = pickInitialTenantId(nextOptions, stored);
       setActiveTenantIdState(nextTenantId);
       if (nextTenantId) {
         window.localStorage.setItem(storageKey(user.id), nextTenantId);
       }
+    } catch (error) {
+      // Resolution failed — flag the error so consumers can distinguish
+      // "no workspaces" from "unknown" (guards must not redirect).
+      setLoadError(true);
+      throw error instanceof Error ? error : new Error(String(error));
     } finally {
       setLoading(false);
     }
   }, [user?.id]);
 
   useEffect(() => {
-    void refresh();
+    void refresh().catch(() => {
+      // Resolution errors are surfaced via loadError; nothing to do here.
+    });
   }, [refresh]);
 
   const setActiveTenantId = useCallback((tenantId: string) => {
@@ -76,9 +91,10 @@ export function ActiveWorkspaceProvider({ children }: { children: ReactNode }) {
     activeTenantId,
     activeTenant: options.find((option) => option.id === activeTenantId) ?? null,
     loading,
+    loadError,
     setActiveTenantId,
     refresh,
-  }), [activeTenantId, loading, options, refresh, setActiveTenantId]);
+  }), [activeTenantId, loadError, loading, options, refresh, setActiveTenantId]);
 
   return <ActiveWorkspaceContext.Provider value={value}>{children}</ActiveWorkspaceContext.Provider>;
 }
