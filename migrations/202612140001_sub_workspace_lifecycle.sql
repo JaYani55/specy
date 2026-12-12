@@ -217,7 +217,7 @@ begin
   end if;
 
   v_display := coalesce(nullif(btrim(p_username), ''), 'Mitglied')
-    || '-' || coalesce(nullif(btrim(v_tenant_name)), 'Arbeitsbereich');
+    || '-' || coalesce(nullif(btrim(v_tenant_name), ''), 'Arbeitsbereich');
 
   -- Slugify the display name (same rules as api/routes/subTenants.ts).
   v_base := lower(v_display);
@@ -308,7 +308,7 @@ begin
     raise exception 'delete_sub_tenant: sub-workspace and actor are required'
       using errcode = '22023';
   end if;
-  if p_content_mode not in ('reassign', 'delete') then
+  if p_content_mode is null or p_content_mode not in ('reassign', 'delete') then
     raise exception 'delete_sub_tenant: content mode must be "reassign" or "delete"'
       using errcode = '22023';
   end if;

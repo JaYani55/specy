@@ -21,6 +21,16 @@ const REPAIR_TAIL = '202610120001_repair_catalogue_product_aggregate_rpcs.sql';
 
 const readMigration = (name) => readFile(join(MIGRATIONS, name), 'utf8');
 
+test('chunk 1.6 migrations contain no single-argument nullif() calls (42601 guard)', async () => {
+  // nullif requires exactly two arguments — a one-arg call is a 42601 syntax
+  // error that only surfaces at migration time (no local SQL parse gate).
+  for (const name of [LIFECYCLE, ISOLATION]) {
+    const sql = await readMigration(name);
+    const match = sql.match(/nullif\s*\([^,()]*\)/);
+    assert.ok(!match, `${name}: single-argument nullif() found: ${match?.[0]}`);
+  }
+});
+
 test('chunk 1.6 migrations are registered between the entry-grant slices and the repair tail', () => {
   for (const name of [LIFECYCLE, ISOLATION]) {
     const index = MIGRATION_ORDER_CORE.indexOf(name);
