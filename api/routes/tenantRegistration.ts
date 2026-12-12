@@ -244,10 +244,16 @@ tenantRegistration.get('/tenants/:tenantId/registration-links', async (c) => {
   return c.json({ links, total: links.length });
 });
 
-// DELETE /api/registration-links/:id — revoke (effective immediately).
+// DELETE /api/registration-links/:id — revoke (effective immediately) by
+// default; `?purge=true` hard-DELETES the link row instead (Chunk 1.6, owner
+// decision: links must be deletable, not only revocable). Deletion is
+// irreversible and kills an active link immediately; memberships created
+// through the link are unaffected (they are independent rows). The audit
+// trail (no FK) is preserved with an explicit 'delete' audit row.
 tenantRegistration.delete('/registration-links/:id', async (c) => {
   const linkId = c.req.param('id');
   if (!UUID_RE.test(linkId)) return c.json({ error: 'Invalid link id.' }, 400);
+  const purge = c.req.query('purge') === 'true';
 
   const auth = await requireAuthSession(c);
   if (auth instanceof Response) return auth;
@@ -255,13 +261,35 @@ tenantRegistration.delete('/registration-links/:id', async (c) => {
   const client = await createSupabaseClient(c.env, auth.token);
   const { data: link } = await client
     .from('tenant_registration_links')
-    .select('id, tenant_id')
+    .select('id, tenant_id, label')
     .eq('id', linkId)
     .maybeSingle();
   if (!link) return c.json({ error: 'Link nicht gefunden.' }, 404);
 
   const admin = await requireTenantRole(c, link.tenant_id, []);
   if (admin instanceof Response) return admin;
+
+  if (purge) {
+    const adminClient = await createSupabaseAdminClient(c.env);
+    const { error } = await adminClient
+      .from('tenant_registration_links')
+      .delete()
+      .eq('id', linkId);
+    if (error) return c.json({ error: 'Der Link konnte nicht gelöscht werden.' }, 500);
+
+    // Audit row for the irreversible deletion (best-effort).
+    try {
+      await adminClient.from('tenant_registration_links_audit').insert({
+        link_id: linkId,
+        action: 'delete',
+        actor_user_id: auth.userId,
+        details: { label: (link as { label?: string | null }).label ?? null, purged: true },
+      });
+    } catch {
+      /* best-effort */
+    }
+    return c.json({ success: true, deleted: true });
+  }
 
   const { error } = await client
     .from('tenant_registration_links')
