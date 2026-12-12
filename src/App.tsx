@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { usePermissions } from "./hooks/usePermissions";
+import { fetchWorkspaceState } from "./services/selfWorkspaceService";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, useTheme } from "./contexts/ThemeContext";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
@@ -140,16 +141,20 @@ const DocumentLanguageUpdater = () => {
 };
 
 /**
- * Onboarding guard (Chunk 1.6 Phase C, CI-25): a signed-in user whose
- * workspace resolution yields NO active membership is routed to the
- * onboarding screen instead of an empty shell. The /onboarding route itself
- * is excluded from the redirect.
+ * Onboarding guard (Chunk 1.6 Phase C, CI-25).
  *
- * Platform roles (super-admin/admin) are EXEMPT: under hard tenancy they hold
- * no implicit tenant access and often no memberships at all — they work on
- * platform surfaces, not in a workspace, so an empty membership list must not
- * be treated as "workspace-less". Users WITH memberships open the last-used
- * workspace (pickInitialTenantId prefers the stored active workspace).
+ * Redirects to /onboarding ONLY after the SERVER confirms the user holds no
+ * active membership — the client-side workspace resolution (membership →
+ * tenant RLS chain) can come up empty for reasons that are NOT
+ * "workspace-less" (resolution errors, visibility quirks), and a false
+ * redirect must never happen for a user who has a workspace.
+ *
+ * - Platform roles (super-admin/admin) are always exempt: under hard tenancy
+ *   they hold no implicit tenant access and often no memberships at all.
+ * - Self-healing: anyone landing on /onboarding who actually HAS a workspace
+ *   (or is a platform admin) is navigated back to the app.
+ * - Users with memberships open the last-used workspace (pickInitialTenantId
+ *   prefers the stored active workspace).
  */
 const WorkspaceOnboardingGuard = () => {
   const { user } = useAuth();
@@ -157,21 +162,40 @@ const WorkspaceOnboardingGuard = () => {
   const permissions = usePermissions();
   const location = useLocation();
   const navigate = useNavigate();
+  const checkingRef = useRef(false);
 
   const isPlatformAdmin =
     permissions.userRoles.includes('super-admin') || permissions.userRoles.includes('admin');
 
   useEffect(() => {
-    if (
-      user &&
-      !loading &&
-      !loadError &&
-      options.length === 0 &&
-      !isPlatformAdmin &&
-      location.pathname !== '/onboarding'
-    ) {
-      navigate('/onboarding', { replace: true });
+    if (!user || loading) return;
+
+    // Self-heal: on /onboarding with a real workspace (or platform role), go back.
+    if (location.pathname === '/onboarding') {
+      if (!loadError && (options.length > 0 || isPlatformAdmin)) {
+        navigate('/', { replace: true });
+      }
+      return;
     }
+
+    if (loadError || options.length > 0 || isPlatformAdmin) return;
+
+    // Client resolution says "no workspace" — confirm with the server before
+    // redirecting. Server unreachable → never trap the user.
+    if (checkingRef.current) return;
+    checkingRef.current = true;
+    fetchWorkspaceState()
+      .then((state) => {
+        if (!state.hasActiveMembership && !location.pathname.startsWith('/onboarding')) {
+          navigate('/onboarding', { replace: true });
+        }
+      })
+      .catch(() => {
+        /* resolution failed — keep the user where they are */
+      })
+      .finally(() => {
+        checkingRef.current = false;
+      });
   }, [user, loading, loadError, options.length, isPlatformAdmin, location.pathname, navigate]);
 
   return null;

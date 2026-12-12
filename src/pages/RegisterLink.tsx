@@ -200,8 +200,8 @@ const RegisterLink = () => {
               <div className="flex justify-center gap-2 flex-wrap pt-1">
                 <Badge variant="secondary">
                   {lookup.mode === "fixed"
-                    ? (de ? "Fester Sub-Arbeitsbereich" : "Fixed sub-workspace")
-                    : (de ? "Eigener Sub-Arbeitsbereich" : "Own sub-workspace")}
+                    ? (de ? "Fester Bereich" : "Fixed area")
+                    : (de ? "Eigener Bereich" : "Own area")}
                 </Badge>
                 {lookup.tenant_roles.map((role) => (
                   <Badge key={role} variant="outline">{role}</Badge>

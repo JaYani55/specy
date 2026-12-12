@@ -35,7 +35,7 @@ const GRANTEE_KIND_LABELS: Record<GranteeKind, { en: string; de: string }> = {
   tenant: { en: 'Workspace', de: 'Workspace' },
   tenant_role: { en: 'Role', de: 'Rolle' },
   user: { en: 'User ID', de: 'Benutzer-ID' },
-  sub_tenant: { en: 'Sub-workspace', de: 'Sub-Arbeitsbereich' },
+  sub_tenant: { en: 'Area', de: 'Bereich' },
 };
 
 const PERMISSION_LABELS: Record<GrantPermission, { en: string; de: string }> = {
@@ -229,8 +229,8 @@ export function EntryGrantsPanel({ entryType, entryId }: EntryGrantsPanelProps) 
             <DialogTitle>{language === 'en' ? 'Grant access' : 'Zugriff freigeben'}</DialogTitle>
             <DialogDescription>
               {language === 'en'
-                ? 'Share this entry with a workspace, role, user or sub-workspace.'
-                : 'Diesen Eintrag für einen Workspace, eine Rolle, einen Benutzer oder einen Sub-Arbeitsbereich freigeben.'}
+                ? 'Share this entry with a workspace, role, user or area.'
+                : 'Diesen Eintrag für einen Workspace, eine Rolle, einen Benutzer oder einen Bereich freigeben.'}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4">
@@ -287,9 +287,9 @@ export function EntryGrantsPanel({ entryType, entryId }: EntryGrantsPanelProps) 
             )}
             {granteeKind === 'sub_tenant' && (
               <div className="space-y-1.5">
-                <Label>{language === 'en' ? 'Sub-workspace' : 'Sub-Arbeitsbereich'}</Label>
+                <Label>{language === 'en' ? 'Area' : 'Bereich'}</Label>
                 <Select value={targetSubTenantId} onValueChange={setTargetSubTenantId}>
-                  <SelectTrigger><SelectValue placeholder={language === 'en' ? 'Select sub-workspace' : 'Sub-Arbeitsbereich wählen'} /></SelectTrigger>
+                  <SelectTrigger><SelectValue placeholder={language === 'en' ? 'Select area' : 'Bereich wählen'} /></SelectTrigger>
                   <SelectContent>
                     {targets.sub_tenants.filter((s) => s.status === 'active').map((sub) => (
                       <SelectItem key={sub.id} value={sub.id}>{sub.name}</SelectItem>
