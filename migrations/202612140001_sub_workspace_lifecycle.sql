@@ -299,6 +299,7 @@ set search_path = public
 as $$
 declare
   v_row public.sub_tenants;
+  rec record;
   v_objects int;
   v_grants int;
   v_pats int;
