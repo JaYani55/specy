@@ -312,17 +312,23 @@ async function runAcceptanceSteps(deps: {
     }
     subTenantId = subTenant.id;
   } else {
-    const slugBase = username ?? `member-${userId.slice(0, 8)}`;
-    const slug = await ensureSubTenantSlug(admin, link.tenant_id, slugBase);
-    const { data: created, error: createError } = await admin
-      .from('sub_tenants')
-      .insert({ tenant_id: link.tenant_id, name: username ?? slug, slug, created_by: userId })
-      .select('id')
-      .single();
-    if (createError || !created) {
+    // Per-registration mode (Chunk 1.6, D23/D24): the shared provisioning RPC
+    // applies the <Username>-<Arbeitsbereichsname> naming convention and the
+    // user_bound binding (K20 — one implementation of sub-workspace
+    // semantics). service_role-only RPC; this route runs server-side after
+    // token validation. No actor: self-registration records the user.
+    const { data: provisioned, error: provisionError } = await admin.rpc(
+      'provision_user_bound_sub_tenant',
+      {
+        p_tenant_id: link.tenant_id,
+        p_user_id: userId,
+        p_username: username ?? null,
+      },
+    );
+    if (provisionError || typeof provisioned !== 'string') {
       return jsonError('Der Sub-Arbeitsbereich konnte nicht erstellt werden.', 500);
     }
-    subTenantId = created.id;
+    subTenantId = provisioned;
   }
 
   // 3. Membership insert — insert-only semantics: an existing
@@ -368,27 +374,6 @@ async function runAcceptanceSteps(deps: {
   }
 
   return { subTenantId, tenantRoles: (membership?.tenant_roles as string[]) ?? link.tenant_roles };
-}
-
-async function ensureSubTenantSlug(
-  admin: Awaited<ReturnType<typeof createSupabaseAdminClient>>,
-  tenantId: string,
-  requested: string,
-): Promise<string> {
-  const base = requested.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'sub-tenant';
-  let candidate = base;
-  let suffix = 2;
-  while (true) {
-    const { data } = await admin
-      .from('sub_tenants')
-      .select('id')
-      .eq('tenant_id', tenantId)
-      .eq('slug', candidate)
-      .limit(1);
-    if (!data?.length) return candidate;
-    candidate = `${base}-${suffix}`;
-    suffix += 1;
-  }
 }
 
 type PreconfirmedAccountResult =

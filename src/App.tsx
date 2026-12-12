@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useNavigate, useParams } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, useTheme } from "./contexts/ThemeContext";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
-import { ActiveWorkspaceProvider } from "./contexts/ActiveWorkspaceContext";
+import { ActiveWorkspaceProvider, useActiveWorkspace } from "./contexts/ActiveWorkspaceContext";
 import { DataProvider } from "./contexts/DataContext";
 import { FeatureFlagsProvider, useFeatureFlags } from "./contexts/FeatureFlagsContext";
 import { Toaster } from "./components/ui/sonner";
@@ -14,6 +14,7 @@ import { LoadingState } from "./components/ui/LoadingState";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import RegisterLink from "./pages/RegisterLink";
+import Onboarding from "./pages/Onboarding";
 import OAuthConsent from "./pages/OAuthConsent";
 import OAuthCallback from "./pages/OAuthCallback";
 import Events from "./pages/Events";
@@ -137,6 +138,27 @@ const DocumentLanguageUpdater = () => {
   return null;
 };
 
+/**
+ * Onboarding guard (Chunk 1.6 Phase C, CI-25): a signed-in user whose
+ * workspace resolution yields NO active membership is routed to the
+ * onboarding screen instead of an empty shell. The /onboarding route itself
+ * is excluded from the redirect.
+ */
+const WorkspaceOnboardingGuard = () => {
+  const { user } = useAuth();
+  const { options, loading } = useActiveWorkspace();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (user && !loading && options.length === 0 && location.pathname !== '/onboarding') {
+      navigate('/onboarding', { replace: true });
+    }
+  }, [user, loading, options.length, location.pathname, navigate]);
+
+  return null;
+};
+
 // Content component must be used inside Router
 const AppContent = () => {
   const { user, loading } = useAuth();
@@ -154,12 +176,13 @@ const AppContent = () => {
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
         <Route path="/register/:token" element={<RegisterLink />} />
+        <Route path="/onboarding" element={<ProtectedRoute><Onboarding /></ProtectedRoute>} />
         <Route path="/oauth/consent" element={<OAuthConsent />} />
         <Route path="/oauth/callback" element={<OAuthCallback />} />
         <Route path="/" element={<RootRoute />} />
         
         {/* Wrap all protected routes with Layout */}
-        <Route element={<Layout />}>
+        <Route element={<><WorkspaceOnboardingGuard /><Layout /></>}>
           <Route 
             path="/events" 
             element={

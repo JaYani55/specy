@@ -11,6 +11,7 @@ import {
   type Role,
   type AccountUser,
 } from '@/services/accountService';
+import { updateIndependentWorkspacePermission } from '@/services/selfWorkspaceService';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -145,6 +146,7 @@ const VerwaltungAccounts: React.FC = () => {
   const [newUsername, setNewUsername] = useState('');
   const [newAccountRoleIds, setNewAccountRoleIds] = useState<number[]>([]);
   const [assignRoleId, setAssignRoleId] = useState<string>('');
+  const [savingWorkspaceOption, setSavingWorkspaceOption] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [newTenantName, setNewTenantName] = useState('');
   const [newTenantSlug, setNewTenantSlug] = useState('');
@@ -424,6 +426,24 @@ const VerwaltungAccounts: React.FC = () => {
     setNewAccountRoleIds((prev) =>
       prev.includes(roleId) ? prev.filter((id) => id !== roleId) : [...prev, roleId]
     );
+  };
+
+  // Super-admin option: gate self-service workspace creation per user (Chunk 1.6, D26).
+  const handleWorkspaceOption = async (userId: string, allow: boolean) => {
+    setSavingWorkspaceOption(userId);
+    try {
+      await updateIndependentWorkspacePermission(userId, allow);
+      setAccounts((prev) =>
+        prev.map((a) => (a.user_id === userId ? { ...a, allowIndependentWorkspace: allow } : a)),
+      );
+      toast.success(allow
+        ? 'Eigenen Arbeitsbereich erstellen ist jetzt erlaubt.'
+        : 'Eigenen Arbeitsbereich erstellen ist jetzt deaktiviert.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Die Option konnte nicht gespeichert werden.');
+    } finally {
+      setSavingWorkspaceOption(null);
+    }
   };
 
   // Filter accounts by search
@@ -905,6 +925,27 @@ const VerwaltungAccounts: React.FC = () => {
                                 )}
                               </div>
                             </div>
+
+                            {/* Self-service workspace option (Chunk 1.6, D26) */}
+                            {isSuperAdmin && (
+                              <div className="flex items-center justify-between gap-4 rounded-md border border-gray-100 dark:border-gray-700 p-3">
+                                <div>
+                                  <Label className="text-sm text-gray-700 dark:text-gray-300">
+                                    {de ? 'Eigenen Arbeitsbereich erstellen erlauben' : 'Allow creating own workspace'}
+                                  </Label>
+                                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                                    {de
+                                      ? 'Erlaubt diesem Benutzer, unabhängige Arbeitsbereiche für eigene Projekte zu erstellen.'
+                                      : 'Allows this user to create independent workspaces for their own projects.'}
+                                  </p>
+                                </div>
+                                <Switch
+                                  checked={account.allowIndependentWorkspace}
+                                  disabled={savingWorkspaceOption === account.user_id}
+                                  onCheckedChange={(checked) => void handleWorkspaceOption(account.user_id, checked)}
+                                />
+                              </div>
+                            )}
 
                             {/* Roles with remove */}
                             <div>

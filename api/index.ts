@@ -23,6 +23,7 @@ import webhooksRoute from './routes/webhooks';
 import knowledgeBase from './routes/knowledgeBase';
 import products from './routes/products';
 import subTenantsRoute from './routes/subTenants';
+import selfWorkspacesRoute from './routes/selfWorkspaces';
 import tenantRolesRoute from './routes/tenantRoles';
 import tenantRegistrationRoute from './routes/tenantRegistration';
 import entryGrantsRoute from './routes/entryGrants';
@@ -262,6 +263,7 @@ app.route('/api', subTenantsRoute);
 app.route('/api', tenantRolesRoute);
 app.route('/api', tenantRegistrationRoute);
 app.route('/api', entryGrantsRoute);
+app.route('/api', selfWorkspacesRoute);
 app.route('/mcp', mcpRoute);
 
 // Plugin API routes (auto-wired from api/plugin-routes.ts)

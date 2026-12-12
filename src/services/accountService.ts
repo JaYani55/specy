@@ -17,6 +17,8 @@ export interface AccountUser {
   created_at: string | null;
   email?: string | null;
   roles: Role[];
+  /** Super-admin option: whether the user may create independent workspaces (Chunk 1.6, D26). */
+  allowIndependentWorkspace: boolean;
 }
 
 export interface CreateRolePayload {
@@ -122,7 +124,7 @@ export const fetchAccounts = async (): Promise<AccountUser[]> => {
   // Fetch profiles
   const { data: profiles, error: profileError } = await supabase
     .from('user_profile')
-    .select('user_id, "Username", pfp_url, created_at')
+    .select('user_id, "Username", pfp_url, created_at, allow_independent_workspace')
     .order('created_at', { ascending: false });
 
   if (profileError) {
@@ -159,6 +161,7 @@ export const fetchAccounts = async (): Promise<AccountUser[]> => {
     pfp_url: p.pfp_url,
     created_at: p.created_at,
     roles: rolesByUser.get(p.user_id) || [],
+    allowIndependentWorkspace: (p as { allow_independent_workspace?: boolean | null }).allow_independent_workspace !== false,
   }));
 };
 

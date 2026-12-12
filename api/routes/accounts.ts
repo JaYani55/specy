@@ -4,6 +4,8 @@ import { createSupabaseAdminClient, type Env } from '../lib/supabase';
 
 const accounts = new Hono<{ Bindings: Env }>();
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 interface RoleRow {
   id: number;
   name: string;
@@ -21,6 +23,7 @@ interface ProfileRow {
   Username: string | null;
   pfp_url: string | null;
   created_at: string | null;
+  allow_independent_workspace: boolean | null;
 }
 
 accounts.get('/', async (c) => {
@@ -34,7 +37,7 @@ accounts.get('/', async (c) => {
   const [{ data: profiles, error: profileError }, { data: userRoles, error: rolesError }] = await Promise.all([
     admin
       .from('user_profile')
-      .select('user_id, "Username", pfp_url, created_at')
+      .select('user_id, "Username", pfp_url, created_at, allow_independent_workspace')
       .order('created_at', { ascending: false }),
     admin
       .from('user_roles')
@@ -91,9 +94,45 @@ accounts.get('/', async (c) => {
     created_at: profile.created_at,
     email: emailByUserId.get(profile.user_id) ?? null,
     roles: rolesByUser.get(profile.user_id) ?? [],
+    allowIndependentWorkspace: profile.allow_independent_workspace !== false,
   }));
 
   return c.json(result);
+});
+
+// PATCH /api/accounts/:userId/independent-workspace — the super-admin
+// user-management option gating self-service workspace creation (Chunk 1.6,
+// D26). Per-user flag on user_profile; default true.
+accounts.patch('/:userId/independent-workspace', async (c) => {
+  const auth = await requireAppRole(c, 'super-admin');
+  if (auth instanceof Response) {
+    return auth;
+  }
+
+  const userId = c.req.param('userId');
+  if (!UUID_RE.test(userId)) {
+    return c.json({ error: 'Invalid user id.' }, 400);
+  }
+
+  const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
+  if (typeof body?.allowIndependentWorkspace !== 'boolean') {
+    return c.json({ error: 'allowIndependentWorkspace (boolean) ist erforderlich.' }, 400);
+  }
+
+  const admin = await createSupabaseAdminClient(c.env);
+  const { data, error } = await admin
+    .from('user_profile')
+    .update({ allow_independent_workspace: body.allowIndependentWorkspace })
+    .eq('user_id', userId)
+    .select('user_id, allow_independent_workspace')
+    .single();
+
+  if (error || !data) {
+    console.error('Failed to update allow_independent_workspace:', error);
+    return c.json({ error: 'Die Option konnte nicht gespeichert werden.' }, 500);
+  }
+
+  return c.json({ user: data });
 });
 
 export default accounts;

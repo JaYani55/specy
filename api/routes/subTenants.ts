@@ -20,17 +20,18 @@
  */
 import { Hono } from 'hono';
 import type { Env } from '../lib/supabase';
-import { createSupabaseClient } from '../lib/supabase';
+import { createSupabaseAdminClient, createSupabaseClient } from '../lib/supabase';
 import { requireAuthSession, requireTenantMember, requireTenantRole, type VerifiedAuthSession } from '../lib/auth';
 
 const subTenants = new Hono<{ Bindings: Env }>();
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const SUB_TENANT_COLUMNS = 'id, tenant_id, slug, name, status, created_by, created_at, updated_at';
+const SUB_TENANT_COLUMNS = 'id, tenant_id, slug, name, kind, status, created_by, created_at, updated_at';
 
-/** Transliteration + slugification, same rules as schema slugs. */
-function generateSubTenantSlug(value: string): string {
+/** Transliteration + slugification, same rules as schema slugs. Shared with
+ *  the self-service workspace route (same naming rules family). */
+export function generateSubTenantSlug(value: string): string {
   return (
     value
       .toLowerCase()
@@ -259,6 +260,50 @@ subTenants.get('/sub-tenants/:id/members', async (c) => {
     })),
     total: memberships?.length ?? 0,
   });
+});
+
+// DELETE /api/sub-tenants/:id — hard delete (Chunk 1.6 Phase B, D22/D25).
+// The single deletion implementation lives in the SQL RPC
+// `delete_sub_tenant(p_sub_tenant_id, p_actor_user_id, p_content_mode)`
+// (service_role-only; the actor comes from the VERIFIED SESSION, never from
+// the request body — current_user_id() is NULL under service_role). Default
+// disposition is non-destructive ('reassign' → scoped objects move to
+// workspace root); 'delete' hard-deletes them (explicit opt-in, CI-22).
+// Cascades remove memberships + role policies; PATs pinned to the
+// sub-workspace are revoked (never re-scoped), registration links are set to
+// status='revoked', entry grants are removed — all inside the RPC.
+subTenants.delete('/sub-tenants/:id', async (c) => {
+  const subTenantId = c.req.param('id');
+  if (!UUID_RE.test(subTenantId)) return c.json({ error: 'Invalid sub-tenant id.' }, 400);
+
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+  if (!auth.userId) return c.json({ error: 'Authentication required.' }, 401);
+
+  const row = await loadSubTenantForCaller(c.env, auth, subTenantId);
+  if (row instanceof Response) return row;
+
+  const admin = await requireTenantRole(c, row.tenant_id, []);
+  if (admin instanceof Response) return admin;
+
+  const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
+  const content = body?.content === 'delete' ? 'delete' : 'reassign';
+
+  const client = await createSupabaseAdminClient(c.env);
+  const { data, error } = await client.rpc('delete_sub_tenant', {
+    p_sub_tenant_id: subTenantId,
+    p_actor_user_id: auth.userId,
+    p_content_mode: content,
+  });
+  if (error) {
+    if ((error as { code?: string }).code === '42501') {
+      return c.json({ error: 'Keine Berechtigung zum Löschen dieses Sub-Arbeitsbereichs.' }, 403);
+    }
+    console.error('delete_sub_tenant failed:', error);
+    return c.json({ error: 'Der Sub-Arbeitsbereich konnte nicht gelöscht werden.' }, 500);
+  }
+
+  return c.json({ result: data });
 });
 
 export default subTenants;

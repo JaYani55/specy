@@ -255,6 +255,22 @@ export const MIGRATION_ORDER_CORE = [
   // projected object; grants trigger propagates revocations; sync cleanup on
   // product delete). Needs 202612080003 substrate + 202610040005 projection.
   '202612080006_entry_grant_products_events.sql',
+  // Chunk 1.6 Phase A (specs/plans/sub-workspace-lifecycle-and-organization-onboarding.md):
+  // sub-workspace kinds (explicit/user_bound) + bound_user_id, tenant_users
+  // binding/orphan triggers, provision_user_bound_sub_tenant() +
+  // delete_sub_tenant() (service_role-only, explicit actor), built-in
+  // tenant-role seeding trigger + backfill, sub_tenants RLS own-row narrowing.
+  // Needs 202612010001 (sub_tenants), 202612010006 (support grants liveness),
+  // 202612080001 (tenant_role_definitions built-ins), 202612080002
+  // (tenant_registration_links), 202612080003 (entry_access_grants).
+  '202612140001_sub_workspace_lifecycle.sql',
+  // Chunk 1.6 isolation hardening: narrows the bare is_tenant_member select
+  // policies (object_role_policies, frontend_publish_tokens,
+  // tenant_registration_links, tenant_role_definitions,
+  // tenant_custom_field_definitions) to root members. Needs 202612140001
+  // (is_tenant_root_member comes from 202612010004, but the narrowing is
+  // reviewed/landed together with the lifecycle work).
+  '202612140002_sub_tenant_isolation_hardening.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification
