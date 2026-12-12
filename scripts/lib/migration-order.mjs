@@ -271,6 +271,12 @@ export const MIGRATION_ORDER_CORE = [
   // (is_tenant_root_member comes from 202612010004, but the narrowing is
   // reviewed/landed together with the lifecycle work).
   '202612140002_sub_tenant_isolation_hardening.sql',
+  // Chunk 1.6: tenant registration links become copyable anytime — the raw
+  // token is stored (token_raw, service-key-only column) alongside the hash
+  // so the organization panel can rebuild the full URL (owner decision D30;
+  // overrides the show-once/K12 semantics for registration links only).
+  // Needs 202612080002 (tenant_registration_links).
+  '202612140003_registration_link_token_display.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification

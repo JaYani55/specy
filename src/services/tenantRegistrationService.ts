@@ -8,8 +8,7 @@
  * caller to switch to login + re-accept.
  */
 import { supabase } from '@/lib/supabase';
-
-const API_URL = import.meta.env.VITE_API_URL as string | undefined;
+import { API_URL } from '@/lib/apiUrl';
 
 export interface TenantRegistrationLookup {
   organization_name: string | null;
@@ -33,11 +32,6 @@ export interface TenantRegistrationAcceptSuccess {
   };
 }
 
-const requireApiUrl = (): string => {
-  if (!API_URL) throw new Error('API URL is not configured.');
-  return API_URL;
-};
-
 const bearerHeader = async (includeIfPresent: boolean): Promise<HeadersInit> => {
   if (!includeIfPresent) return { 'Content-Type': 'application/json' };
   const { data } = await supabase.auth.getSession();
@@ -49,7 +43,7 @@ const bearerHeader = async (includeIfPresent: boolean): Promise<HeadersInit> => 
 
 export const lookupTenantRegistration = async (token: string): Promise<TenantRegistrationLookup> => {
   const response = await fetch(
-    `${requireApiUrl()}/api/tenant-registration/lookup?token=${encodeURIComponent(token)}`,
+    `${API_URL}/api/tenant-registration/lookup?token=${encodeURIComponent(token)}`,
   );
   const payload = await response.json().catch(() => ({})) as { error?: string } & TenantRegistrationLookup;
   if (!response.ok) throw new Error(payload.error ?? 'Registrierungs-Link konnte nicht geprüft werden.');
@@ -60,7 +54,7 @@ export const acceptTenantRegistration = async (
   token: string,
   credentials?: { email: string; username: string; password: string },
 ): Promise<TenantRegistrationAcceptSuccess> => {
-  const response = await fetch(`${requireApiUrl()}/api/tenant-registration/accept`, {
+  const response = await fetch(`${API_URL}/api/tenant-registration/accept`, {
     method: 'POST',
     headers: await bearerHeader(!credentials),
     body: JSON.stringify(credentials ? { token, ...credentials } : { token }),

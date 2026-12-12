@@ -8,7 +8,7 @@
  */
 import { supabase } from '@/lib/supabase';
 
-const API_URL = import.meta.env.VITE_API_URL as string | undefined;
+import { API_URL } from '@/lib/apiUrl';
 
 export type EntryType = 'object' | 'page' | 'form' | 'page_schema' | 'llm_spec' | 'product' | 'event';
 export type GranteeKind = 'tenant' | 'tenant_role' | 'user' | 'sub_tenant';
@@ -59,14 +59,9 @@ const buildHeaders = async (): Promise<HeadersInit> => {
     : { 'Content-Type': 'application/json' };
 };
 
-const requireApiUrl = (): string => {
-  if (!API_URL) throw new Error('API URL is not configured.');
-  return API_URL;
-};
-
 export const listEntryGrants = async (entryType: EntryType, entryId: string): Promise<EntryGrant[]> => {
   const response = await fetch(
-    `${requireApiUrl()}/api/entries/${encodeURIComponent(entryType)}/${encodeURIComponent(entryId)}/grants`,
+    `${API_URL}/api/entries/${encodeURIComponent(entryType)}/${encodeURIComponent(entryId)}/grants`,
     { headers: await buildHeaders() },
   );
   const payload = await response.json().catch(() => ({})) as { error?: string; grants?: EntryGrant[] };
@@ -76,7 +71,7 @@ export const listEntryGrants = async (entryType: EntryType, entryId: string): Pr
 
 export const getGrantTargets = async (entryType: EntryType, entryId: string): Promise<GrantTargets> => {
   const response = await fetch(
-    `${requireApiUrl()}/api/entries/${encodeURIComponent(entryType)}/${encodeURIComponent(entryId)}/grant-targets`,
+    `${API_URL}/api/entries/${encodeURIComponent(entryType)}/${encodeURIComponent(entryId)}/grant-targets`,
     { headers: await buildHeaders() },
   );
   const payload = await response.json().catch(() => ({})) as { error?: string } & Partial<GrantTargets>;
@@ -90,7 +85,7 @@ export const createEntryGrant = async (
   input: CreateEntryGrantInput,
 ): Promise<EntryGrant> => {
   const response = await fetch(
-    `${requireApiUrl()}/api/entries/${encodeURIComponent(entryType)}/${encodeURIComponent(entryId)}/grants`,
+    `${API_URL}/api/entries/${encodeURIComponent(entryType)}/${encodeURIComponent(entryId)}/grants`,
     { method: 'POST', headers: await buildHeaders(), body: JSON.stringify(input) },
   );
   const payload = await response.json().catch(() => ({})) as { error?: string; grant?: EntryGrant };
@@ -100,7 +95,7 @@ export const createEntryGrant = async (
 };
 
 export const revokeEntryGrant = async (grantId: string): Promise<void> => {
-  const response = await fetch(`${requireApiUrl()}/api/entry-grants/${encodeURIComponent(grantId)}`, {
+  const response = await fetch(`${API_URL}/api/entry-grants/${encodeURIComponent(grantId)}`, {
     method: 'DELETE',
     headers: await buildHeaders(),
   });

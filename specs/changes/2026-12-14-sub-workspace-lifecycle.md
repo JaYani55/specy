@@ -14,12 +14,14 @@ Implementation of [`specs/plans/sub-workspace-lifecycle-and-organization-onboard
 - **Isolation hardening (CI-26)**: `sub_tenants` select narrowed to own sub-workspaces (via `bound_user_id`/membership) + root members; the five bare `is_tenant_member(tenant_id)` select policies (`object_role_policies`, `frontend_publish_tokens`, `tenant_registration_links`, `tenant_role_definitions`, `tenant_custom_field_definitions` select+write) narrowed to root members.
 - **Console**: `/onboarding` route (personal-workspace fallback, self-service creation, invite-link entry) with a workspace-resolution guard; super-admin per-user toggle in VerwaltungAccounts. Guard refinement (owner feedback, two rounds): platform roles (super-admin/admin) are **exempt** from the redirect; users with memberships open the last-used workspace (`pickInitialTenantId` prefers the stored active workspace); the automatic redirect fires **only after the server confirms** no active membership (`GET /api/workspace-state` → `hasActiveMembership`) — a client-side resolution artifact can never send a user with a workspace to onboarding; the guard is **self-healing** (anyone on `/onboarding` with a real workspace or platform role is navigated back); resolution **errors** (`loadError`) and server-fetch failures never trigger a redirect.
 - **Terminology (owner feedback)**: user-facing surfaces no longer speak of "Sub-Arbeitsbereiche" — per-user areas are **implicit** and shown on the member cards (`RegisterLink.tsx` badges, `EntryGrantsPanel.tsx` grant subject).
+- **Registration links copyable anytime (owner decision D30)**: `token_raw` column (service-key-only, `202612140003`) stored alongside the hash; the list route rebuilds the full URL per link; the plugin card shows a copy button on every active link (legacy links show a creation-time-only hint). Overrides show-once/K12 for registration links only.
 - **Plan correction (§3.6)**: the audit found `pages`/`forms`/`page_schemas`/`products`/`events` evaluate membership via `can_access_owned_row()` (ownership-based), so a sub-tenant member could never read the whole workspace's content there — the real gaps were the five bare-member policies above (all closed). Documented in the isolation migration header.
 
 ## Files Added
 
 - `migrations/202612140001_sub_workspace_lifecycle.sql`
 - `migrations/202612140002_sub_tenant_isolation_hardening.sql`
+- `migrations/202612140003_registration_link_token_display.sql`
 - `api/routes/selfWorkspaces.ts`
 - `src/pages/Onboarding.tsx`
 - `src/services/selfWorkspaceService.ts`
@@ -29,7 +31,7 @@ Implementation of [`specs/plans/sub-workspace-lifecycle-and-organization-onboard
 
 - `scripts/lib/migration-order.mjs` — both migrations registered between `202612080006` and the repair tail
 - `api/routes/subTenants.ts` — `DELETE /api/sub-tenants/:id` (admin client → `delete_sub_tenant(p_id, p_actor_user_id := verified session, content)`); exported `generateSubTenantSlug`
-- `api/routes/tenantRegistration.ts` — per-registration acceptance uses `provision_user_bound_sub_tenant()` (naming convention); inline provisioning + `ensureSubTenantSlug` removed
+- `api/routes/tenantRegistration.ts` — per-registration acceptance uses `provision_user_bound_sub_tenant()` (naming convention); inline provisioning + `ensureSubTenantSlug` removed; list route returns `registration_url` per link (raw token via service-key column read, RLS-authoritative metadata read)
 - `api/routes/accounts.ts` — `PATCH /api/accounts/:userId/independent-workspace` (super-admin); accounts list carries `allowIndependentWorkspace`
 - `api/index.ts` — mounts `selfWorkspacesRoute` at `/api`
 - `src/App.tsx` — `/onboarding` route + `WorkspaceOnboardingGuard` (redirect when no active membership resolves)

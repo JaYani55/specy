@@ -158,6 +158,10 @@ tenantRegistration.post('/tenants/:tenantId/registration-links', async (c) => {
       sub_tenant_id: subTenantId,
       label,
       token_hash: tokenHash,
+      // Chunk 1.6 (D30): the raw token is persisted (service-key-only column)
+      // so the organization panel can display/copy the link anytime, not only
+      // once at creation. The hash remains the validation path.
+      token_raw: generated.raw,
       tenant_roles: tenantRoles,
       max_registrations: maxRegistrations,
       expires_at: expiresAt,
@@ -185,7 +189,14 @@ tenantRegistration.post('/tenants/:tenantId/registration-links', async (c) => {
   );
 });
 
-// GET /api/tenants/:tenantId/registration-links — metadata only (never the hash).
+// GET /api/tenants/:tenantId/registration-links — metadata + the full link
+// URL (owner decision D30: links are public distribution artifacts and must
+// be copyable anytime). The raw token lives in the service-key-only
+// `token_raw` column (202612140003); visibility is still RLS-authoritative
+// via the USER-client metadata read, the admin client only contributes the
+// raw tokens for the visible rows. Legacy links (created before
+// 202612140003) have no stored raw value — registration_url is null and the
+// UI shows the creation-time-only hint.
 tenantRegistration.get('/tenants/:tenantId/registration-links', async (c) => {
   const tenantId = c.req.param('tenantId');
   if (!UUID_RE.test(tenantId)) return c.json({ error: 'Invalid workspace id.' }, 400);
@@ -201,10 +212,34 @@ tenantRegistration.get('/tenants/:tenantId/registration-links', async (c) => {
     .order('created_at', { ascending: false });
   if (error) return c.json({ error: 'Links konnten nicht geladen werden.' }, 500);
 
+  const rows = (data ?? []) as unknown as (LinkRow & { id: string })[];
+
+  // Raw tokens for the RLS-visible rows only (service-key column read).
+  const rawByLinkId = new Map<string, string>();
+  if (rows.length) {
+    const admin = await createSupabaseAdminClient(c.env);
+    const { data: rawRows, error: rawError } = await admin
+      .from('tenant_registration_links')
+      .select('id, token_raw')
+      .in('id', rows.map((row) => row.id));
+    if (rawError) return c.json({ error: 'Links konnten nicht geladen werden.' }, 500);
+    for (const row of (rawRows ?? []) as unknown as { id: string; token_raw: string | null }[]) {
+      if (row.token_raw) rawByLinkId.set(row.id, row.token_raw);
+    }
+  }
+
+  const origin = await resolveOrigin(c.env, new URL(c.req.url));
   const now = Date.now();
-  const links = (data ?? []).map((row) => {
-    const state = classifyLinkState(row as unknown as LinkRow, now);
-    return { ...row, active: state.active, state_reason: state.reason, remaining_uses: remainingUses(row) };
+  const links = rows.map((row) => {
+    const state = classifyLinkState(row, now);
+    const tokenRaw = rawByLinkId.get(row.id) ?? null;
+    return {
+      ...row,
+      active: state.active,
+      state_reason: state.reason,
+      remaining_uses: remainingUses(row),
+      registration_url: tokenRaw ? `${origin}/register/${tokenRaw}` : null,
+    };
   });
   return c.json({ links, total: links.length });
 });
