@@ -7,6 +7,8 @@ import {
   stripRegistrationSecretAnswers,
   REGISTRATION_FORM_SYSTEM_FIELD_NAMES,
 } from '../api/lib/tenantRegistration.ts';
+import { isLockedRegistrationField } from '../src/utils/formFieldPresets.ts';
+import { formFieldsToSchema, parseFormSchema } from '../src/utils/forms.ts';
 import { MIGRATION_ORDER_CORE } from '../scripts/lib/migration-order.mjs';
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -71,10 +73,36 @@ test('link creation auto-generates the registration form and links it', async ()
 
 test('FormSchemaBuilder renders registration system blocks locked', async () => {
   const builder = await read('src/components/forms/FormSchemaBuilder.tsx');
-  assert.match(builder, /field\.system && formType === 'registration'/);
+  // Locking keys on the shared helper (flag OR reserved name) — never on the
+  // flag alone.
+  assert.match(builder, /isLockedRegistrationField\(field, formType\)/);
+  assert.doesNotMatch(builder, /field\.system && formType === 'registration'/);
   // The locked row has no Trash/move/required controls — rendering is a
   // read-only card (the DB guard is the backstop).
   assert.match(builder, /immer Pflichtfeld, nicht änderbar|cannot be changed/);
+});
+
+test('locked registration fields are recognized by flag OR reserved name', () => {
+  assert.equal(isLockedRegistrationField({ system: true, name: 'custom' }, 'registration'), true);
+  assert.equal(isLockedRegistrationField({ system: false, name: 'registration_username' }, 'registration'), true);
+  assert.equal(isLockedRegistrationField({ system: false, name: 'custom' }, 'registration'), false);
+  assert.equal(isLockedRegistrationField({ system: true, name: 'custom' }, 'form'), false);
+});
+
+test('the system flag survives the client parse ⇄ serialize round-trip', () => {
+  const schema = buildRegistrationFormSchema();
+  const parsed = parseFormSchema(JSON.stringify(schema));
+  assert.equal(parsed.valid, true);
+  for (const field of parsed.fields) {
+    if (REGISTRATION_FORM_SYSTEM_FIELD_NAMES.includes(field.name)) {
+      assert.equal(field.system, true, `${field.name} keeps its system flag after parse`);
+    }
+  }
+  const serialized = formFieldsToSchema(parsed.fields);
+  for (const name of REGISTRATION_FORM_SYSTEM_FIELD_NAMES) {
+    const entry = serialized[name];
+    assert.equal(entry?.system, true, `${name} keeps its system flag after serialize`);
+  }
 });
 
 test('FormEditor hides the type switch and share/API settings for registration forms', async () => {

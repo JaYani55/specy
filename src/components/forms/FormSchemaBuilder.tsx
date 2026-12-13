@@ -13,7 +13,7 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import type { FormFieldDefinition, FormFieldType } from '@/types/forms';
 import { generateFormSlug } from '@/utils/forms';
-import { isFieldPresetSelectable, uniqueFormFieldName, type FormBuilderMode } from '@/utils/formFieldPresets';
+import { isFieldPresetSelectable, isLockedRegistrationField, uniqueFormFieldName, type FormBuilderMode } from '@/utils/formFieldPresets';
 import { ImageUploader } from '@/components/pagebuilder/ImageUploader';
 import { MarkdownEditor } from '@/components/pagebuilder/MarkdownEditor';
 import { useAuth } from '@/contexts/AuthContext';
@@ -463,7 +463,7 @@ export const FormSchemaBuilder = ({ fields, language, tenantId, formType = 'form
       </div>
 
       <div className="space-y-4">
-        {fields.map((field, index) => field.system && formType === 'registration' ? (
+        {fields.map((field, index) => isLockedRegistrationField(field, formType) ? (
           <Card key={field.editorId || `form-field-${index}`} className="overflow-hidden border-dashed">
             <CardContent className="flex items-center justify-between gap-3 p-4">
               <div className="flex items-center gap-3">

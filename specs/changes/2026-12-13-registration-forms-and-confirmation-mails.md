@@ -108,6 +108,22 @@ notification settings drive the mails sent on acceptance:
   registration forms impossible (`share_enabled`/`api_enabled` off + guarded in the
   editor).
 
+## Follow-up fix (same day): system-block locks in the editor
+
+The owner could delete the mandatory system blocks in the Form Schema Builder (saving
+errored out on the DB guard, but deletion itself was possible). Root cause: the
+client-side schema round-trip dropped the `system` flag — `parseFieldEntry` (load)
+and `formFieldsToSchema` (save) in `src/utils/forms.ts` rebuild field objects
+explicitly and never carried the property, so the builder never saw `field.system`.
+Fixes:
+
+- `parseFieldEntry` / `formFieldsToSchema` preserve `system` (flag survives parse ⇄
+  serialize, so edits no longer strip it from the stored schema).
+- `src/utils/formFieldPresets.ts` exports `REGISTRATION_SYSTEM_FIELD_NAMES` (mirroring
+  the DB guard) + `isLockedRegistrationField()` — the builder locks the system blocks
+  **by reserved name**, even for rows whose flag was already stripped by earlier edits.
+- New tests: lock-by-name/flag semantics, parse ⇄ serialize flag round-trip.
+
 ## Gates
 
 - `node --test tests/registrationForms.test.mjs` — 10/10 green.

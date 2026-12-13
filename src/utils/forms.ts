@@ -115,6 +115,10 @@ const parseFieldEntry = (
     upload_mount: typeof value.upload_mount === 'string' ? value.upload_mount : undefined,
     upload_bucket: typeof value.upload_bucket === 'string' ? value.upload_bucket : undefined,
     upload_folder: typeof value.upload_folder === 'string' ? value.upload_folder : undefined,
+    // Locked registration system blocks — must survive parse ⇄ serialize so
+    // the builder can render them as immutable (the DB schema guard is the
+    // backstop, the flag drives the locked UI).
+    system: value.system === true ? true : undefined,
   };
 
   if (DISPLAY_ONLY_FORM_FIELD_TYPES.has(field.type)) {
@@ -283,6 +287,7 @@ export const formFieldsToSchema = (fields: FormFieldDefinition[]): FormSchemaDef
       options: field.options && field.options.length > 0 ? field.options : undefined,
       allow_custom: OPTION_FORM_FIELD_TYPES.has(field.type) && field.allow_custom ? true : undefined,
       reply_to: field.type === 'email' && field.reply_to ? true : undefined,
+      system: field.system ? true : undefined,
       upload_provider: field.upload_provider || undefined,
       upload_mount: field.upload_mount || undefined,
       upload_bucket: field.upload_bucket || undefined,

@@ -14,6 +14,28 @@ export const isPollOnlyFormFieldType = (type: FormFieldType): boolean => POLL_ON
 export type FormBuilderMode = 'form' | 'poll' | 'registration';
 
 /**
+ * Reserved names of the locked registration system blocks (e-mail / username
+ * / password). Mirrors the DB schema guard
+ * (`guard_registration_form_schema_trigger`) and the server-side
+ * `REGISTRATION_FORM_SYSTEM_FIELD_NAMES` — the builder locks these by name in
+ * registration mode, even when a legacy row lost its `system` flag.
+ */
+export const REGISTRATION_SYSTEM_FIELD_NAMES: readonly string[] = [
+  'registration_email',
+  'registration_username',
+  'registration_password',
+];
+
+/**
+ * True when a field is a locked registration system block (by flag or by
+ * reserved name) in registration mode.
+ */
+export const isLockedRegistrationField = (
+  field: { system?: boolean; name: string },
+  mode: FormBuilderMode,
+): boolean => mode === 'registration' && (field.system === true || REGISTRATION_SYSTEM_FIELD_NAMES.includes(field.name));
+
+/**
  * True when a builder preset / field type may be added to a form of the given
  * mode. Poll-only blocks (consent poll, consent vote, participant-name
  * preset) are selectable exclusively in polls.
