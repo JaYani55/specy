@@ -194,15 +194,17 @@ const RegisterLink = () => {
               </h1>
               <p className="text-muted-foreground">
                 {de
-                  ? `${lookup.organization_name ?? "Der Arbeitsbereich"} lädt dich ein, beizutreten.`
-                  : `${lookup.organization_name ?? "The workspace"} invites you to join.`}
+                  ? `${lookup.inviter_username ?? lookup.organization_name ?? "Der Arbeitsbereich"} lädt dich ein, beizutreten.`
+                  : `${lookup.inviter_username ?? lookup.organization_name ?? "The workspace"} invites you to join.`}
               </p>
               <div className="flex justify-center gap-2 flex-wrap pt-1">
-                <Badge variant="secondary">
-                  {lookup.mode === "fixed"
-                    ? (de ? "Fester Bereich" : "Fixed area")
-                    : (de ? "Eigener Bereich" : "Own area")}
-                </Badge>
+                {lookup.mode === "fixed" ? (
+                  <Badge variant="secondary">{de ? "Fester Bereich" : "Fixed area"}</Badge>
+                ) : (
+                  <Badge variant="secondary">
+                    {lookup.organization_name ?? (de ? "Eigener Bereich" : "Own area")}
+                  </Badge>
+                )}
                 {lookup.tenant_roles.map((role) => (
                   <Badge key={role} variant="outline">{role}</Badge>
                 ))}

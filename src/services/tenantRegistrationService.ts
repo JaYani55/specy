@@ -12,6 +12,7 @@ import { API_URL } from '@/lib/apiUrl';
 
 export interface TenantRegistrationLookup {
   organization_name: string | null;
+  inviter_username: string | null;
   label: string;
   mode: 'fixed' | 'per_registration';
   tenant_roles: string[];

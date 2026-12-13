@@ -62,6 +62,7 @@ const CUSTOMER_APP_AUDIENCE = 'specy-customer-app';
 interface LinkRow {
   id: string;
   tenant_id: string;
+  created_by: string | null;
   sub_tenant_id: string | null;
   label: string;
   status: string;
@@ -314,7 +315,7 @@ tenantRegistration.get('/tenant-registration/lookup', async (c) => {
   const admin = await createSupabaseAdminClient(c.env);
   const { data: link } = await admin
     .from('tenant_registration_links')
-    .select('id, tenant_id, sub_tenant_id, label, status, tenant_roles, max_registrations, registration_count, expires_at')
+    .select('id, tenant_id, created_by, sub_tenant_id, label, status, tenant_roles, max_registrations, registration_count, expires_at')
     .eq('token_hash', tokenHash)
     .maybeSingle();
   if (!link) return c.json({ error: 'Registrierungs-Link nicht gefunden.' }, 404);
@@ -322,8 +323,21 @@ tenantRegistration.get('/tenant-registration/lookup', async (c) => {
   const state = classifyLinkState(link as unknown as LinkRow);
   const { data: tenant } = await admin.from('tenants').select('name').eq('id', link.tenant_id).maybeSingle();
 
+  // The inviter's username drives the invitation headline; the workspace name
+  // is shown as the scope badge (see RegisterLink.tsx).
+  let inviterUsername: string | null = null;
+  if (link.created_by) {
+    const { data: inviter } = await admin
+      .from('user_profile')
+      .select('Username')
+      .eq('user_id', link.created_by)
+      .maybeSingle();
+    inviterUsername = inviter?.Username ?? null;
+  }
+
   return c.json({
     organization_name: tenant?.name ?? null,
+    inviter_username: inviterUsername,
     label: link.label,
     mode: link.sub_tenant_id ? 'fixed' : 'per_registration',
     tenant_roles: link.tenant_roles,
