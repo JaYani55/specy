@@ -1,6 +1,6 @@
 export type FormStatus = 'published' | 'archived';
 
-export type FormType = 'form' | 'poll';
+export type FormType = 'form' | 'poll' | 'registration';
 export type VotingMode = 'live' | 'deadline';
 
 export type FormFieldType =
@@ -55,6 +55,8 @@ export interface FormFieldDefinition {
   upload_bucket?: string;
   upload_folder?: string;
   reply_to?: boolean;
+  /** Locked registration system block — immutability enforced by the DB schema guard. */
+  system?: boolean;
 }
 
 export type FormSchemaDefinition = Record<string, Omit<FormFieldDefinition, 'name'>>;
@@ -121,7 +123,7 @@ export interface FormAnswerRecord {
   submitter_name: string | null;
   answers: Record<string, FormAnswerValue>;
   source_slug: string | null;
-  submitted_via: 'share' | 'api' | 'page';
+  submitted_via: 'share' | 'api' | 'page' | 'registration';
   ip_address: string | null;
   user_agent: string | null;
   created_at: string;

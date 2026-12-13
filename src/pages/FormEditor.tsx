@@ -25,7 +25,7 @@ import { type FormFieldDefinition, type FormNotificationStaffOption, type FormRe
 import { formFieldsToSchema, formatFormSchema, parseFormSchema, generateFormSlug } from '@/utils/forms';
 import { API_URL } from '@/lib/apiUrl';
 import { normalizeTenantNameSegment } from '@/services/tenantService';
-import { DEFAULT_CONFIRMATION_SUBJECT, DEFAULT_CONFIRMATION_TEMPLATE_HTML, DEFAULT_NOTIFICATION_SUBJECT, DEFAULT_NOTIFICATION_TEMPLATE_HTML } from '@/utils/formNotificationTemplates';
+import { DEFAULT_CONFIRMATION_SUBJECT, DEFAULT_CONFIRMATION_TEMPLATE_HTML, DEFAULT_NOTIFICATION_SUBJECT, DEFAULT_NOTIFICATION_TEMPLATE_HTML, DEFAULT_REGISTRATION_CONFIRMATION_SUBJECT, DEFAULT_REGISTRATION_CONFIRMATION_TEMPLATE_HTML, REGISTRATION_TOKENS } from '@/utils/formNotificationTemplates';
 
 const DEFAULT_SCHEMA = {
   first_name: {
@@ -436,6 +436,9 @@ const FormEditor = () => {
               <div className="grid gap-4 grid-cols-2">
                 <div className="space-y-2">
                   <Label>{language === 'en' ? 'Type' : 'Typ'}</Label>
+                  {type === 'registration' ? (
+                    <Input readOnly disabled value={language === 'en' ? 'Registration form' : 'Registrierungsformular'} />
+                  ) : (
                   <Select value={type} onValueChange={(value) => {
                     const newType = value as FormRecord['type'];
                     setType(newType);
@@ -461,6 +464,7 @@ const FormEditor = () => {
                       </SelectItem>
                     </SelectContent>
                   </Select>
+                  )}
                 </div>
                 <div className="space-y-2">
                   <Label>{language === 'en' ? 'Status' : 'Status'}</Label>
@@ -569,6 +573,7 @@ const FormEditor = () => {
               </p>
             </div>
 
+            {type !== 'registration' && (
             <div className="grid gap-4 md:grid-cols-2">
               <div className="rounded-lg border p-4 space-y-3">
                 <div className="flex items-center justify-between gap-3">
@@ -664,6 +669,7 @@ const FormEditor = () => {
                 )}
               </div>
             </div>
+            )}
 
             <div className="rounded-2xl border bg-gradient-to-br from-amber-50 via-white to-orange-50 p-5 dark:from-slate-950 dark:via-slate-900 dark:to-slate-900">
               <div className="mb-4 flex items-start gap-3">
@@ -1144,13 +1150,18 @@ const FormEditor = () => {
           ? (language === 'en' ? 'Compose the confirmation copy that is sent to the form submitter. Use blocks for dynamic content such as the answer table or individual fields.' : 'Gestalte die Bestätigungskopie, die an den Absender des Formulares gesendet wird. Nutze Blöcke für dynamische Inhalte wie die Antworttabelle oder einzelne Formularfelder.')
           : (language === 'en' ? 'Compose the notification e-mail for owner and staff recipients. Use blocks for dynamic content such as the answer table or individual fields.' : 'Gestalte die Benachrichtigungs-E-Mail für Besitzer und Mitarbeiter-Empfänger. Nutze Blöcke für dynamische Inhalte wie die Antworttabelle oder einzelne Formularfelder.')}
         initialHtml={messageEditorTarget === 'confirmation'
-          ? (confirmationMessageHtml ?? DEFAULT_CONFIRMATION_TEMPLATE_HTML)
+          ? (confirmationMessageHtml ?? (type === 'registration' ? DEFAULT_REGISTRATION_CONFIRMATION_TEMPLATE_HTML : DEFAULT_CONFIRMATION_TEMPLATE_HTML))
           : (notificationMessageHtml ?? DEFAULT_NOTIFICATION_TEMPLATE_HTML)}
-        defaultHtml={messageEditorTarget === 'confirmation' ? DEFAULT_CONFIRMATION_TEMPLATE_HTML : DEFAULT_NOTIFICATION_TEMPLATE_HTML}
+        defaultHtml={messageEditorTarget === 'confirmation'
+          ? (type === 'registration' ? DEFAULT_REGISTRATION_CONFIRMATION_TEMPLATE_HTML : DEFAULT_CONFIRMATION_TEMPLATE_HTML)
+          : DEFAULT_NOTIFICATION_TEMPLATE_HTML}
         initialSubject={messageEditorTarget === 'confirmation'
-          ? (confirmationSubject ?? DEFAULT_CONFIRMATION_SUBJECT)
+          ? (confirmationSubject ?? (type === 'registration' ? DEFAULT_REGISTRATION_CONFIRMATION_SUBJECT : DEFAULT_CONFIRMATION_SUBJECT))
           : (notificationSubject ?? DEFAULT_NOTIFICATION_SUBJECT)}
-        defaultSubject={messageEditorTarget === 'confirmation' ? DEFAULT_CONFIRMATION_SUBJECT : DEFAULT_NOTIFICATION_SUBJECT}
+        defaultSubject={messageEditorTarget === 'confirmation'
+          ? (type === 'registration' ? DEFAULT_REGISTRATION_CONFIRMATION_SUBJECT : DEFAULT_CONFIRMATION_SUBJECT)
+          : DEFAULT_NOTIFICATION_SUBJECT}
+        additionalTokens={type === 'registration' ? REGISTRATION_TOKENS : undefined}
         fields={builderFields}
         onSave={({ html, subject }) => {
           if (messageEditorTarget === 'confirmation') {

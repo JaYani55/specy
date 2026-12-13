@@ -277,6 +277,13 @@ export const MIGRATION_ORDER_CORE = [
   // overrides the show-once/K12 semantics for registration links only).
   // Needs 202612080002 (tenant_registration_links).
   '202612140003_registration_link_token_display.sql',
+  // Registration forms (plan specs/plans/registration-forms-and-confirmation-mails.md):
+  // every registration link gains an auto-generated forms entry
+  // (forms.type = 'registration') carrying the locked system blocks + custom
+  // fields; answers are stored with submitted_via = 'registration'. Needs
+  // forms.sql (form_type enum, forms table), forms_answers.sql (submitted_via
+  // check) and 202612080002 (tenant_registration_links for the new column).
+  '202612130001_registration_forms.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification

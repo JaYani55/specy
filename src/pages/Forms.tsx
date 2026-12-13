@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ClipboardList, ExternalLink, FilePlus2, Loader2, MessageSquare, Pencil, Trash2, BarChart4 } from 'lucide-react';
+import { ClipboardList, ExternalLink, FilePlus2, Loader2, MessageSquare, Pencil, Trash2, BarChart4, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { AdminCard, AdminPageLayout } from '@/components/admin/ui';
 import { Badge } from '@/components/ui/badge';
@@ -123,8 +123,8 @@ const Forms = () => {
               <AdminCard
                 key={form.id}
                 title={form.name}
-                icon={form.type === 'poll' ? BarChart4 : ClipboardList}
-                iconColor={form.type === 'poll' ? "from-blue-500 to-cyan-600" : "from-emerald-500 to-teal-600"}
+                icon={form.type === 'poll' ? BarChart4 : form.type === 'registration' ? UserPlus : ClipboardList}
+                iconColor={form.type === 'poll' ? "from-blue-500 to-cyan-600" : form.type === 'registration' ? "from-violet-500 to-purple-600" : "from-emerald-500 to-teal-600"}
                 actions={(
                   <Badge variant={statusVariant[form.status]}>{form.status}</Badge>
                 )}
@@ -149,6 +149,11 @@ const Forms = () => {
                     {form.type === 'poll' && (
                       <Badge variant="secondary" className="bg-blue-100 text-blue-700 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-300">
                         {language === 'en' ? 'Poll' : 'Umfrage'}
+                      </Badge>
+                    )}
+                    {form.type === 'registration' && (
+                      <Badge variant="secondary" className="bg-violet-100 text-violet-700 hover:bg-violet-100 dark:bg-violet-950 dark:text-violet-300">
+                        {language === 'en' ? 'Registration' : 'Registrierung'}
                       </Badge>
                     )}
                     {sharePath && (

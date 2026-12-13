@@ -10,9 +10,22 @@
 import { supabase } from '@/lib/supabase';
 import { API_URL } from '@/lib/apiUrl';
 
+/** Display-safe custom field definition (from the link's registration form). */
+export interface TenantRegistrationField {
+  name: string;
+  type: string;
+  label: string;
+  description?: string;
+  placeholder?: string;
+  required?: boolean;
+  options?: string[];
+  allow_custom?: boolean;
+}
+
 export interface TenantRegistrationLookup {
   organization_name: string | null;
   inviter_username: string | null;
+  registration_fields: TenantRegistrationField[];
   label: string;
   mode: 'fixed' | 'per_registration';
   tenant_roles: string[];
@@ -54,11 +67,16 @@ export const lookupTenantRegistration = async (token: string): Promise<TenantReg
 export const acceptTenantRegistration = async (
   token: string,
   credentials?: { email: string; username: string; password: string },
+  answers?: Record<string, unknown>,
 ): Promise<TenantRegistrationAcceptSuccess> => {
   const response = await fetch(`${API_URL}/api/tenant-registration/accept`, {
     method: 'POST',
     headers: await bearerHeader(!credentials),
-    body: JSON.stringify(credentials ? { token, ...credentials } : { token }),
+    body: JSON.stringify({
+      token,
+      ...(credentials ?? {}),
+      ...(answers && Object.keys(answers).length ? { answers } : {}),
+    }),
   });
   const payload = await response.json().catch(() => ({})) as {
     error?: string;
@@ -70,4 +88,27 @@ export const acceptTenantRegistration = async (
     throw error;
   }
   return { success: true, idempotent: payload.idempotent, membership: payload.membership };
+};
+
+/**
+ * File upload for a custom file-upload field of the link's registration
+ * form. Authorization is the registration token itself (persona 2 has no
+ * session yet); the endpoint reuses the standard form upload machinery.
+ */
+export const uploadRegistrationFile = async (
+  token: string,
+  payload: { file: File; field_name: string; submission_id: string },
+): Promise<unknown> => {
+  const formData = new FormData();
+  formData.append('file', payload.file);
+  formData.append('field_name', payload.field_name);
+  formData.append('submission_id', payload.submission_id);
+
+  const response = await fetch(
+    `${API_URL}/api/tenant-registration/upload?token=${encodeURIComponent(token)}`,
+    { method: 'POST', body: formData },
+  );
+  const data = await response.json().catch(() => ({})) as { error?: string; file?: unknown };
+  if (!response.ok) throw new Error(data.error ?? 'Der Datei-Upload ist fehlgeschlagen.');
+  return data.file ?? null;
 };

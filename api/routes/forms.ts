@@ -12,7 +12,7 @@ const forms = new Hono<{ Bindings: Env }>();
 
 type FormFieldType = 'text' | 'textarea' | 'help-text' | 'image' | 'email' | 'number' | 'file-upload' | 'checkbox' | 'single-select' | 'multi-select' | 'select' | 'radio' | 'date' | 'consent-poll' | 'consent-vote';
 
-interface FormUploadedFileValue {
+export interface FormUploadedFileValue {
   name: string;
   path: string;
   url: string;
@@ -22,7 +22,7 @@ interface FormUploadedFileValue {
   size: number | null;
 }
 
-interface FormFieldDefinition {
+export interface FormFieldDefinition {
   order?: number;
   name: string;
   type: FormFieldType;
@@ -44,9 +44,11 @@ interface FormFieldDefinition {
   upload_bucket?: string;
   upload_folder?: string;
   reply_to?: boolean;
+  /** Locked registration system block (e-mail/username/password) — immutability enforced by the DB schema guard. */
+  system?: boolean;
 }
 
-interface FormRow {
+export interface FormRow {
   id: string;
   name: string;
   slug: string;
@@ -60,7 +62,7 @@ interface FormRow {
   api_enabled: boolean;
   api_token_required?: boolean | null;
   allow_anonymous?: boolean;
-  type?: 'form' | 'poll';
+  type?: 'form' | 'poll' | 'registration';
   voting_mode?: 'live' | 'deadline';
   deadline_at?: string | null;
   reminder_interval?: string | null;
@@ -101,7 +103,7 @@ interface MailDeliveryJobRow {
   id: string;
 }
 
-type FormAnswerValue = string | number | boolean | string[] | FormUploadedFileValue | Record<string, unknown> | null;
+export type FormAnswerValue = string | number | boolean | string[] | FormUploadedFileValue | Record<string, unknown> | null;
 
 const VALID_FIELD_TYPES = new Set<FormFieldType>([
   'text',
@@ -147,7 +149,7 @@ const escapeHtml = (value: string): string => value
   .replaceAll('"', '&quot;')
   .replaceAll("'", '&#39;');
 
-const isUploadedFileValue = (value: unknown): value is FormUploadedFileValue => (
+export const isUploadedFileValue = (value: unknown): value is FormUploadedFileValue => (
   isPlainObject(value)
   && typeof value.name === 'string'
   && typeof value.path === 'string'
@@ -204,7 +206,7 @@ const buildFileLinksBlock = (fileLinks: FormFileNotificationLink[]): { html: str
 const buildMetadataBlock = (input: {
   answerId: string;
   formSlug: string;
-  submittedVia: 'share' | 'api' | 'page';
+  submittedVia: 'share' | 'api' | 'page' | 'registration';
   sourceSlug: string | null;
 }): { html: string; text: string } => {
   const sourceLine = input.sourceSlug ? `Quelle: ${input.sourceSlug}` : 'Quelle: -';
@@ -236,7 +238,7 @@ const buildNotificationContent = (input: {
   answers: Record<string, FormAnswerValue>;
   fileLinks: FormFileNotificationLink[];
   answerId: string;
-  submittedVia: 'share' | 'api' | 'page';
+  submittedVia: 'share' | 'api' | 'page' | 'registration';
   sourceSlug: string | null;
   recipientLabel: string;
 }): { subject: string; text: string; html: string } => {
@@ -368,7 +370,7 @@ const resolveSenderOverridePayload = (settings: FormNotificationSettingsRow | nu
   return fromName ? { from_name: fromName } : {};
 };
 
-const resolveFormDisplayName = async (
+export const resolveFormDisplayName = async (
   admin: Awaited<ReturnType<typeof createSupabaseAdminClient>>,
   form: FormRow,
 ): Promise<string> => {
@@ -391,13 +393,13 @@ const resolveFormDisplayName = async (
   return form.name;
 };
 
-const buildTemplateTokens = (input: {
+export const buildTemplateTokens = (input: {
   form: FormRow;
   fields: FormFieldDefinition[];
   answers: Record<string, FormAnswerValue>;
   fileLinks: FormFileNotificationLink[];
   answerId: string;
-  submittedVia: 'share' | 'api' | 'page';
+  submittedVia: 'share' | 'api' | 'page' | 'registration';
   sourceSlug: string | null;
   recipientName: string;
   workspaceName?: string;
@@ -445,7 +447,7 @@ const buildConfirmationContent = (input: {
   fields: FormFieldDefinition[];
   answers: Record<string, FormAnswerValue>;
   answerId: string;
-  submittedVia: 'share' | 'api' | 'page';
+  submittedVia: 'share' | 'api' | 'page' | 'registration';
   sourceSlug: string | null;
 }): { subject: string; text: string; html: string } => {
   const answerFields = input.fields.filter((field) => !DISPLAY_ONLY_FIELD_TYPES.has(field.type));
@@ -491,7 +493,7 @@ const enqueueFormConfirmationCopy = async (input: {
   answers: Record<string, FormAnswerValue>;
   answerId: string;
   submittedBy: string | null;
-  submittedVia: 'share' | 'api' | 'page';
+  submittedVia: 'share' | 'api' | 'page' | 'registration';
   sourceSlug: string | null;
   submitterEmail: string;
   senderOverride: { from_name?: string };
@@ -586,7 +588,7 @@ const enqueueFormConfirmationCopy = async (input: {
   }
 };
 
-const enqueueFormAnswerNotifications = async (input: {
+export const enqueueFormAnswerNotifications = async (input: {
   env: Env;
   requestUrl: string;
   form: FormRow;
@@ -594,7 +596,7 @@ const enqueueFormAnswerNotifications = async (input: {
   answers: Record<string, FormAnswerValue>;
   answerId: string;
   submittedBy: string | null;
-  submittedVia: 'share' | 'api' | 'page';
+  submittedVia: 'share' | 'api' | 'page' | 'registration';
   sourceSlug: string | null;
 }): Promise<void> => {
   const admin = await createSupabaseAdminClient(input.env);
@@ -758,7 +760,7 @@ const enqueueFormAnswerNotifications = async (input: {
   }));
 };
 
-const normalizeSchema = (rawSchema: Record<string, unknown>): { fields: FormFieldDefinition[]; errors: string[] } => {
+export const normalizeSchema = (rawSchema: Record<string, unknown>): { fields: FormFieldDefinition[]; errors: string[] } => {
   const fields: FormFieldDefinition[] = [];
   const errors: string[] = [];
 
@@ -802,6 +804,7 @@ const normalizeSchema = (rawSchema: Record<string, unknown>): { fields: FormFiel
       upload_bucket: typeof value.upload_bucket === 'string' ? value.upload_bucket : undefined,
       upload_folder: typeof value.upload_folder === 'string' ? value.upload_folder : undefined,
       reply_to: (type as FormFieldType) === 'email' && value.reply_to === true ? true : undefined,
+      system: value.system === true ? true : undefined,
     };
 
     if (DISPLAY_ONLY_FIELD_TYPES.has(field.type)) {
@@ -851,7 +854,7 @@ const normalizeSchema = (rawSchema: Record<string, unknown>): { fields: FormFiel
   return { fields: sortedFields, errors };
 };
 
-const validateAnswers = (
+export const validateAnswers = (
   fields: FormFieldDefinition[],
   answers: unknown,
 ): { errors: string[]; normalizedAnswers: Record<string, FormAnswerValue> } => {
@@ -1223,19 +1226,22 @@ const uploadFormFile = async (input: {
   };
 };
 
-const handleFormUploadRequest = async (input: {
+export const handleFormUploadRequest = async (input: {
   env: Env;
   requestUrl: string;
   form: FormRow | null;
-  shareMode: boolean;
+  mode: 'share' | 'api' | 'registration';
   token?: string;
   formData: FormData;
 }): Promise<Response> => {
   const form = input.form;
   if (!form) return new Response(JSON.stringify({ error: 'Form not found.' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
-  if (input.shareMode && !form.share_enabled) return new Response(JSON.stringify({ error: 'Share link is disabled for this form.' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
-  if (!input.shareMode && !form.api_enabled) return new Response(JSON.stringify({ error: 'API access is disabled for this form.' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
-  if (form.requires_auth && !input.token) return new Response(JSON.stringify({ error: 'Authentication required.' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+  if (input.mode === 'share' && !form.share_enabled) return new Response(JSON.stringify({ error: 'Share link is disabled for this form.' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+  if (input.mode === 'api' && !form.api_enabled) return new Response(JSON.stringify({ error: 'API access is disabled for this form.' }), { status: 403, headers: { 'Content-Type': 'application/json' } });
+  // 'registration' mode: the caller already validated the registration token —
+  // the token is the authority, and persona 2 has no session yet (so the
+  // requires_auth gate must not apply).
+  if (input.mode !== 'registration' && form.requires_auth && !input.token) return new Response(JSON.stringify({ error: 'Authentication required.' }), { status: 401, headers: { 'Content-Type': 'application/json' } });
 
   const { fields, errors } = normalizeSchema(form.schema || {});
   if (errors.length > 0) return new Response(JSON.stringify({ error: 'Stored form schema is invalid.', details: errors }), { status: 500, headers: { 'Content-Type': 'application/json' } });
@@ -1650,7 +1656,7 @@ forms.post('/share/:tenantName/:shareSlug/upload', async (c) => {
     env: c.env,
     requestUrl: c.req.url,
     form,
-    shareMode: true,
+    mode: 'share',
     token,
     formData,
   });
@@ -1669,7 +1675,7 @@ forms.post('/s/:tenantName/:shareSlug/upload', async (c) => {
     env: c.env,
     requestUrl: c.req.url,
     form,
-    shareMode: true,
+    mode: 'share',
     token,
     formData,
   });
@@ -1887,7 +1893,7 @@ forms.post('/:tenantName/:formSlug/upload', async (c) => {
     env: c.env,
     requestUrl: c.req.url,
     form,
-    shareMode: false,
+    mode: 'api',
     token,
     formData,
   });
@@ -1944,7 +1950,7 @@ forms.post('/:identifier/upload', async (c) => {
     env: c.env,
     requestUrl: c.req.url,
     form,
-    shareMode: false,
+    mode: 'api',
     token: auth?.token,
     formData,
   });
@@ -2102,5 +2108,200 @@ export async function handleFormReminders(env: Env) {
     }
   }
 }
+
+// ── Registration forms ───────────────────────────────────────────────────────
+//
+// Every tenant registration link owns an auto-generated form of type
+// 'registration' (plan: specs/plans/registration-forms-and-confirmation-mails.md).
+// The locked system blocks (e-mail / username / password) are part of the
+// schema but immutable (DB guard `guard_registration_form_schema_trigger`);
+// admins customize only additional fields. Acceptance stores the submitted
+// values as a `forms_answers` row and sends the mails defined on the form's
+// notification settings — through the same template pipeline as every other
+// form mail.
+
+// Re-exported from the pure registration lib (single implementation; the
+// forms module is the forms-domain surface).
+export { buildRegistrationFormSchema, stripRegistrationSecretAnswers, REGISTRATION_FORM_SYSTEM_FIELD_NAMES } from '../lib/tenantRegistration';
+
+/**
+ * Display-safe field definitions for the public registration page: no upload
+ * storage configuration, no reply-to flag, no internal flags — the lookup is
+ * a public endpoint.
+ */
+export const sanitizeRegistrationFieldsForPublic = (
+  fields: FormFieldDefinition[],
+): Array<Record<string, unknown>> =>
+  fields
+    .filter((field) => !field.system && !DISPLAY_ONLY_FIELD_TYPES.has(field.type))
+    .map((field) => ({
+      name: field.name,
+      type: field.type,
+      label: field.label,
+      ...(field.description ? { description: field.description } : {}),
+      ...(field.placeholder ? { placeholder: field.placeholder } : {}),
+      ...(field.required ? { required: true } : {}),
+      ...(field.options?.length ? { options: field.options } : {}),
+      ...(field.allow_custom ? { allow_custom: true } : {}),
+    }));
+
+/**
+ * Default registration confirmation content (used when the form has no custom
+ * confirmation message). Link accounts are pre-confirmed — the mail is a
+ * welcome mail with the console login link, not an e-mail verification.
+ */
+const buildRegistrationConfirmationContent = (input: {
+  workspaceName: string;
+  username: string;
+  loginUrl: string;
+}): { subject: string; text: string; html: string } => {
+  const subject = `Willkommen bei ${input.workspaceName}`;
+  const text = [
+    `Hallo ${input.username},`,
+    '',
+    `willkommen im Arbeitsbereich ${input.workspaceName}! Deine Registrierung ist abgeschlossen.`,
+    '',
+    `Zur Anmeldung: ${input.loginUrl}`,
+  ].join('\n');
+  const html = [
+    '<div style="font-family:Arial,sans-serif;line-height:1.5;color:#1f2937;">',
+    `<p>Hallo ${escapeHtml(input.username)},</p>`,
+    `<p>willkommen im Arbeitsbereich <strong>${escapeHtml(input.workspaceName)}</strong>! Deine Registrierung ist abgeschlossen.</p>`,
+    `<p><a href="${escapeHtml(input.loginUrl)}">Zur Anmeldung</a></p>`,
+    '</div>',
+  ].join('');
+  return { subject, text, html };
+};
+
+export interface RegistrationFormMailInput {
+  env: Env;
+  requestUrl: string;
+  form: FormRow;
+  fields: FormFieldDefinition[];
+  /** Validated answers (custom fields + username/e-mail context; password stripped). */
+  answers: Record<string, FormAnswerValue>;
+  answerId: string;
+  submittedBy: string | null;
+  registrantEmail: string;
+  registrantUsername: string;
+  loginUrl: string;
+}
+
+/**
+ * Queues the mails for a completed registration-form acceptance:
+ * the admin/staff notification (standard pipeline, off by default) and the
+ * customizable confirmation mail to the registrant. Both are best-effort —
+ * a mail failure must not fail the membership acceptance; errors are logged.
+ */
+export const enqueueRegistrationFormMails = async (input: RegistrationFormMailInput): Promise<void> => {
+  const admin = await createSupabaseAdminClient(input.env);
+
+  try {
+    await enqueueFormAnswerNotifications({
+      env: input.env,
+      requestUrl: input.requestUrl,
+      form: input.form,
+      fields: input.fields,
+      answers: input.answers,
+      answerId: input.answerId,
+      submittedBy: input.submittedBy,
+      submittedVia: 'registration',
+      sourceSlug: 'registration',
+    });
+  } catch (error) {
+    console.error(`[registration-form] notification enqueueing failed for form ${input.form.id}:`, error instanceof Error ? error.message : error);
+  }
+
+  try {
+    const { data: settings, error: settingsError } = await admin
+      .from('form_notification_settings')
+      .select('custom_from_name, confirmation_message_html, confirmation_subject')
+      .eq('form_id', input.form.id)
+      .maybeSingle();
+    if (settingsError) throw new Error(settingsError.message);
+
+    const displayName = await resolveFormDisplayName(admin, input.form);
+    const templateTokens = buildTemplateTokens({
+      form: input.form,
+      fields: input.fields,
+      answers: input.answers,
+      fileLinks: [],
+      answerId: input.answerId,
+      submittedVia: 'registration',
+      sourceSlug: 'registration',
+      recipientName: input.registrantUsername,
+      workspaceName: displayName,
+    });
+    // Registration-specific tokens (editor chips: $username / $email / $login_url).
+    templateTokens.username = { html: escapeHtml(input.registrantUsername), text: input.registrantUsername };
+    templateTokens.email = { html: escapeHtml(input.registrantEmail), text: input.registrantEmail };
+    templateTokens.login_url = { html: escapeHtml(input.loginUrl), text: input.loginUrl };
+
+    const customHtml = hasUsableTemplate(settings?.confirmation_message_html)
+      ? (settings!.confirmation_message_html as string)
+      : null;
+    const customSubject = hasUsableSubject(settings?.confirmation_subject)
+      ? (settings!.confirmation_subject as string)
+      : null;
+    const senderOverride = resolveSenderOverridePayload(settings ?? null);
+
+    const defaultContent = buildRegistrationConfirmationContent({
+      workspaceName: displayName,
+      username: input.registrantUsername,
+      loginUrl: input.loginUrl,
+    });
+    const content = customHtml
+      ? { subject: defaultContent.subject, ...renderTemplateMessage(customHtml, templateTokens) }
+      : defaultContent;
+    const subject = customSubject ? renderTemplateSubject(customSubject, templateTokens) : content.subject;
+
+    const { data: job, error: jobError } = await admin
+      .from('mail_delivery_jobs')
+      .insert({
+        event_type: 'registration_form_confirmation',
+        status: 'pending',
+        form_id: input.form.id,
+        answer_id: input.answerId,
+        recipient_email: input.registrantEmail,
+        subject,
+        payload: {
+          html: content.html,
+          text: content.text,
+          ...senderOverride,
+          formName: input.form.name,
+          formSlug: input.form.slug,
+          answerId: input.answerId,
+          submittedVia: 'registration',
+          sourceSlug: 'registration',
+          recipientKind: 'registrant',
+          recipientLabel: input.registrantUsername,
+        },
+        queued_by: input.submittedBy,
+      })
+      .select('id')
+      .single();
+    if (jobError) throw new Error(jobError.message);
+    if (!job) return;
+
+    const { error: eventsError } = await admin
+      .from('mail_delivery_events')
+      .insert({
+        job_id: (job as { id: string }).id,
+        event_type: 'queued',
+        message: 'Queued registration confirmation mail for delivery.',
+        metadata: { formId: input.form.id, answerId: input.answerId },
+      });
+    if (eventsError) throw new Error(eventsError.message);
+
+    const result = await admin.functions.invoke('send_email', {
+      body: { mode: 'deliver-job', jobId: (job as { id: string }).id },
+    });
+    if (result.error) {
+      console.error(`Failed to invoke send_email for registration confirmation job ${(job as { id: string }).id}:`, result.error.message);
+    }
+  } catch (error) {
+    console.error(`[registration-form] confirmation enqueueing failed for form ${input.form.id}:`, error instanceof Error ? error.message : error);
+  }
+};
 
 export default forms;

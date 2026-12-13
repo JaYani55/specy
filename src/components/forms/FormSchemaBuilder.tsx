@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronUp, Image as ImageIcon, Info, ListChecks, Paperclip, Plus, Rows3, SquareCheckBig, Trash2, X, Users } from 'lucide-react';
+import { ChevronDown, ChevronUp, Image as ImageIcon, Info, ListChecks, Lock, Paperclip, Plus, Rows3, SquareCheckBig, Trash2, X, Users } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -463,7 +463,28 @@ export const FormSchemaBuilder = ({ fields, language, tenantId, formType = 'form
       </div>
 
       <div className="space-y-4">
-        {fields.map((field, index) => (
+        {fields.map((field, index) => field.system && formType === 'registration' ? (
+          <Card key={field.editorId || `form-field-${index}`} className="overflow-hidden border-dashed">
+            <CardContent className="flex items-center justify-between gap-3 p-4">
+              <div className="flex items-center gap-3">
+                <Lock className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
+                <div>
+                  <p className="font-medium">{field.label}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {language === 'en'
+                      ? 'Part of the registration itself — always required, cannot be changed.'
+                      : 'Gehört zur Registrierung selbst — immer Pflichtfeld, nicht änderbar.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Badge variant="outline">{typeLabels[field.type]}</Badge>
+                <Badge variant="outline">{field.name}</Badge>
+                <Badge>{language === 'en' ? 'Required' : 'Pflichtfeld'}</Badge>
+              </div>
+            </CardContent>
+          </Card>
+        ) : (
           <Card key={field.editorId || `form-field-${index}`} className="overflow-hidden border-0 shadow-sm">
             <CardHeader className="bg-muted/30">
               <div className="flex items-start justify-between gap-3">

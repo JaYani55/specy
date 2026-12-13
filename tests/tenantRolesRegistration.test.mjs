@@ -196,7 +196,7 @@ test('tenant role routes never bypass the DB validation layer', async () => {
 test('registration lookup returns the inviter username and workspace name for display', async () => {
   const route = await read('api/routes/tenantRegistration.ts');
   // The lookup must fetch the link creator's profile …
-  assert.match(route, /select\('id, tenant_id, created_by, sub_tenant_id, label, status, tenant_roles, max_registrations, registration_count, expires_at'\)/);
+  assert.match(route, /select\('id, tenant_id, created_by, registration_form_id, sub_tenant_id, label, status, tenant_roles, max_registrations, registration_count, expires_at'\)/);
   assert.match(route, /from\('user_profile'\)[\s\S]{0,120}\.select\('Username'\)/);
   // … and expose both display fields to the public page.
   assert.match(route, /inviter_username: inviterUsername/);

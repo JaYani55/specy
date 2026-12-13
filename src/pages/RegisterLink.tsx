@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,8 +10,12 @@ import { supabase } from "@/lib/supabase";
 import {
   acceptTenantRegistration,
   lookupTenantRegistration,
+  uploadRegistrationFile,
   type TenantRegistrationLookup,
 } from "@/services/tenantRegistrationService";
+import { FormFieldsRenderer } from "@/components/forms/FormFieldsRenderer";
+import type { FormAnswerValue, FormFieldDefinition, FormUploadedFileValue } from "@/types/forms";
+import { buildInitialAnswers } from "@/utils/forms";
 
 /**
  * Public tenant registration-link acceptance (/register/:token, Chunk 1.5
@@ -39,6 +43,52 @@ const RegisterLink = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [completed, setCompleted] = useState<null | { idempotent: boolean }>(null);
 
+  // Custom fields of the link's registration form (registration form per
+  // link; system blocks e-mail/username/password are the native inputs).
+  const [customAnswers, setCustomAnswers] = useState<Record<string, FormAnswerValue>>({});
+  const [customToggles, setCustomToggles] = useState<Record<string, boolean>>({});
+  const [uploadingFields, setUploadingFields] = useState<Record<string, boolean>>({});
+  const submissionId = useMemo(
+    () => (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `reg-${Date.now()}`),
+    [],
+  );
+  const customFields = useMemo(
+    () => (lookup?.registration_fields ?? []) as unknown as FormFieldDefinition[],
+    [lookup],
+  );
+
+  const hasEmptyRequiredCustomField = (): boolean => {
+    for (const field of customFields) {
+      if (!field.required) continue;
+      const value = customAnswers[field.name];
+      if (field.type === "checkbox") {
+        if (value !== true) return true;
+      } else if (field.type === "multi-select") {
+        if (!Array.isArray(value) || value.length === 0) return true;
+      } else if (value === undefined || value === null || (typeof value === "string" && value.trim() === "")) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const handleFileSelect = async (fieldName: string, file: File | null) => {
+    if (!file) return;
+    try {
+      setUploadingFields((current) => ({ ...current, [fieldName]: true }));
+      const uploaded = await uploadRegistrationFile(registrationToken, {
+        file,
+        field_name: fieldName,
+        submission_id: submissionId,
+      }) as FormUploadedFileValue;
+      setCustomAnswers((current) => ({ ...current, [fieldName]: uploaded }));
+    } catch (uploadError) {
+      setError(uploadError instanceof Error ? uploadError.message : (de ? "Der Datei-Upload ist fehlgeschlagen." : "File upload failed."));
+    } finally {
+      setUploadingFields((current) => ({ ...current, [fieldName]: false }));
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
     if (!registrationToken) {
@@ -50,6 +100,7 @@ const RegisterLink = () => {
       .then((result) => {
         if (cancelled) return;
         setLookup(result);
+        setCustomAnswers(buildInitialAnswers(result.registration_fields as unknown as FormFieldDefinition[]));
         setLookupLoading(false);
       })
       .catch((err) => {
@@ -78,13 +129,17 @@ const RegisterLink = () => {
       setError(de ? "Bitte fülle alle Felder aus." : "Please fill in all fields.");
       return;
     }
+    if (hasEmptyRequiredCustomField()) {
+      setError(de ? "Bitte fülle alle Pflichtfelder aus." : "Please fill in all required fields.");
+      return;
+    }
     setIsLoading(true);
     try {
       const result = await acceptTenantRegistration(registrationToken, {
         email: email.trim(),
         username: username.trim(),
         password,
-      });
+      }, customAnswers);
       setCompleted({ idempotent: !!result.idempotent });
     } catch (err) {
       const failure = err as Error & { code?: string };
@@ -103,9 +158,13 @@ const RegisterLink = () => {
 
   const handleJoinWithSession = async () => {
     setError("");
+    if (hasEmptyRequiredCustomField()) {
+      setError(de ? "Bitte fülle alle Pflichtfelder aus." : "Please fill in all required fields.");
+      return;
+    }
     setIsLoading(true);
     try {
-      const result = await acceptTenantRegistration(registrationToken);
+      const result = await acceptTenantRegistration(registrationToken, undefined, customAnswers);
       setCompleted({ idempotent: !!result.idempotent });
     } catch (err) {
       const failure = err as Error & { code?: string };
@@ -224,6 +283,21 @@ const RegisterLink = () => {
                     ? "Du bist in diesem Browser angemeldet. Tritt dem Arbeitsbereich mit deinem bestehenden Konto bei."
                     : "You are signed in in this browser. Join the workspace with your existing account."}
                 </p>
+                {customFields.length > 0 && (
+                  <div className="space-y-4 text-left">
+                    <FormFieldsRenderer
+                      fields={customFields}
+                      answers={customAnswers}
+                      onAnswerChange={(name, value) => setCustomAnswers((current) => ({ ...current, [name]: value }))}
+                      customToggles={customToggles}
+                      onCustomToggleChange={(name, value) => setCustomToggles((current) => ({ ...current, [name]: value }))}
+                      uploadingFields={uploadingFields}
+                      onFileSelect={(fieldName, file) => void handleFileSelect(fieldName, file)}
+                      disabled={isLoading}
+                      language={language}
+                    />
+                  </div>
+                )}
                 {error && (
                   <div className="flex items-center gap-2 p-3 text-sm bg-destructive/10 text-destructive rounded-md">
                     <AlertCircle className="h-4 w-4" />
@@ -287,6 +361,22 @@ const RegisterLink = () => {
                     autoComplete="new-password"
                   />
                 </div>
+
+                {customFields.length > 0 && (
+                  <div className="space-y-4 border-t pt-4">
+                    <FormFieldsRenderer
+                      fields={customFields}
+                      answers={customAnswers}
+                      onAnswerChange={(name, value) => setCustomAnswers((current) => ({ ...current, [name]: value }))}
+                      customToggles={customToggles}
+                      onCustomToggleChange={(name, value) => setCustomToggles((current) => ({ ...current, [name]: value }))}
+                      uploadingFields={uploadingFields}
+                      onFileSelect={(fieldName, file) => void handleFileSelect(fieldName, file)}
+                      disabled={isLoading}
+                      language={language}
+                    />
+                  </div>
+                )}
 
                 {error && (
                   <div className="flex items-start gap-2 p-3 text-sm bg-destructive/10 text-destructive rounded-md">

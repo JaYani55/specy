@@ -364,6 +364,54 @@ The confirmation copy is queued as `mail_delivery_jobs` event type `form_answer_
 
 ---
 
+## Registration Forms
+
+Every tenant **registration link** owns an auto-generated form of the dedicated type
+`registration` (plan: [`../plans/registration-forms-and-confirmation-mails.md`](../plans/registration-forms-and-confirmation-mails.md)).
+The form is the registration's configuration surface: its fields define which data a
+registrant submits, and its notification settings define the mails sent on acceptance.
+
+- **Auto-generation**: creating a registration link (`POST /api/tenants/:tenantId/registration-links`)
+  creates the form (`Registrierung – <Label>`, status `published`, owner = creator,
+  `share_enabled`/`api_enabled` forced off — registration forms are internal and never
+  publicly deliverable). The link stores `registration_form_id`; links created before
+  this feature keep `NULL` and behave exactly as before.
+- **Locked system blocks**: the schema always contains `registration_email` (type
+  `email`), `registration_username` and `registration_password` (type `text`) — always
+  required, not renamable/deletable/editable in the Form Schema Builder (rendered as a
+  locked read-only row). A DB trigger (`guard_registration_form_schema_trigger`) enforces
+  this for every write path and blocks converting a registration form to another type.
+  The password value is **never persisted** — it feeds account creation only.
+- **Custom fields**: any non-poll block type (incl. file upload) via the standard
+  builder presets; uploaded files go through the same storage hooks as form uploads.
+- **Public page** (`/register/:token`): renders the native e-mail/username/password
+  inputs plus the custom fields through the shared `FormFieldsRenderer` (same
+  implementation as the share page); file uploads use
+  `POST /api/tenant-registration/upload?token=…` (the registration token is the
+  authorization — persona 2 has no session yet). The public lookup returns a
+  display-safe subset of the custom field definitions.
+- **Answers**: a successful acceptance persists one `forms_answers` row
+  (`submitted_via = 'registration'`, `source_slug = registration:<label>`) with the
+  custom fields plus username/e-mail context; required custom fields are enforced
+  uniformly for all personas (interactive and headless S2S) and validated **before**
+  any state change. The idempotent already-member path records no answers.
+- **Mails** (both best-effort — acceptance never fails over mail issues):
+  - *Confirmation mail to the registrant* (event type `registration_form_confirmation`):
+    subject/text from the form's `form_notification_settings`
+    (`confirmation_subject` / `confirmation_message_html`, `custom_from_name` sender
+    override), rendered through the standard template pipeline. Default: welcome mail
+    with the workspace name and the console login link (link accounts are
+    pre-confirmed — no verification link). Additional tokens: `$username`, `$email`,
+    `$login_url` (plus the shared `$workspace_name`, `$form_name`, `$recipient_name`,
+    `$<field>` chips).
+  - *Admin/staff notification*: the standard form notification pipeline
+    (`notify_owner` / `notify_staff` + recipients, **off by default**) with the
+    `$submissions` answer table incl. file links.
+- **Lifecycle**: revoking a link **archives** its registration form (answers retained);
+  `?purge=true` hard-deletes link + form (answers and mail jobs cascade) and requires
+  the server-enforced double opt-in `confirm=<form name>` — the organization panel
+  asks the admin to type the form's name.
+
 ## Poll Feature
 
 The Poll feature is a specialized extension of the Forms system designed for quick consensus-finding and team coordination.

@@ -30,7 +30,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { useTheme } from '@/contexts/ThemeContext';
 import { ImageUploader } from '@/components/pagebuilder/ImageUploader';
 import { TemplateToken } from '@/components/forms/TemplateToken';
-import { SYSTEM_TOKENS, tokenDisplayLabel } from '@/utils/formNotificationTemplates';
+import { SYSTEM_TOKENS, tokenDisplayLabel, type TemplateTokenDescriptor } from '@/utils/formNotificationTemplates';
 import { cn } from '@/lib/utils';
 import type { FormFieldDefinition } from '@/types/forms';
 
@@ -51,6 +51,8 @@ interface NotificationMessageEditorProps {
   initialSubject: string;
   defaultSubject: string;
   fields: FormFieldDefinition[];
+  /** Mode-specific tokens (e.g. registration: $username / $email / $login_url). */
+  additionalTokens?: TemplateTokenDescriptor[];
   onSave: (result: { html: string | null; subject: string | null }) => void;
 }
 
@@ -84,9 +86,11 @@ export const NotificationMessageEditor: React.FC<NotificationMessageEditorProps>
   initialSubject,
   defaultSubject,
   fields,
+  additionalTokens,
   onSave,
 }) => {
   const { language } = useTheme();
+  const allTokens = additionalTokens?.length ? [...SYSTEM_TOKENS, ...additionalTokens] : SYSTEM_TOKENS;
   const [linkPopoverOpen, setLinkPopoverOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [imageSectionOpen, setImageSectionOpen] = useState(false);
@@ -96,7 +100,7 @@ export const NotificationMessageEditor: React.FC<NotificationMessageEditorProps>
   const lastSavedContentRef = useRef<string>(initialHtml);
 
   const fillableFields = fields.filter((field) => !FILLABLE_FIELD_TYPES.has(field.type));
-  const subjectTokens = SYSTEM_TOKENS.filter((descriptor) => !SUBJECT_EXCLUDED_TOKENS.has(descriptor.token));
+  const subjectTokens = allTokens.filter((descriptor) => !SUBJECT_EXCLUDED_TOKENS.has(descriptor.token));
 
   const editor = useEditor({
     extensions: [
@@ -409,7 +413,7 @@ export const NotificationMessageEditor: React.FC<NotificationMessageEditorProps>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="max-h-80 w-72 overflow-y-auto">
                 <DropdownMenuLabel>{language === 'en' ? 'System' : 'System'}</DropdownMenuLabel>
-                {SYSTEM_TOKENS.map((descriptor) => (
+                {allTokens.map((descriptor) => (
                   <DropdownMenuItem
                     key={descriptor.token}
                     draggable

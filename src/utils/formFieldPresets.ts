@@ -11,7 +11,7 @@ const POLL_ONLY_SET = new Set<FormFieldType>(POLL_ONLY_FORM_FIELD_TYPES);
 
 export const isPollOnlyFormFieldType = (type: FormFieldType): boolean => POLL_ONLY_SET.has(type);
 
-export type FormBuilderMode = 'form' | 'poll';
+export type FormBuilderMode = 'form' | 'poll' | 'registration';
 
 /**
  * True when a builder preset / field type may be added to a form of the given

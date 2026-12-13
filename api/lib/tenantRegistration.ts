@@ -207,3 +207,34 @@ export function remainingUses(link: { max_registrations: number | null; registra
   if (link.max_registrations === null) return null;
   return Math.max(0, link.max_registrations - link.registration_count);
 }
+
+// ── Registration forms (plan: specs/plans/registration-forms-and-confirmation-mails.md) ──
+
+/** Reserved names of the locked system blocks (immutable per DB schema guard). */
+export const REGISTRATION_FORM_SYSTEM_FIELD_NAMES = [
+  'registration_email',
+  'registration_username',
+  'registration_password',
+] as const;
+
+export type RegistrationSystemFieldName = (typeof REGISTRATION_FORM_SYSTEM_FIELD_NAMES)[number];
+
+/** Initial schema for a freshly generated registration form (German labels). */
+export function buildRegistrationFormSchema(): Record<string, unknown> {
+  return {
+    registration_email: { type: 'email', label: 'E-Mail', required: true, system: true },
+    registration_username: { type: 'text', label: 'Benutzername', required: true, system: true },
+    registration_password: { type: 'text', label: 'Passwort', required: true, system: true },
+  };
+}
+
+/**
+ * Strips the values that must never be persisted (K32): the password system
+ * block feeds account creation only. Username/e-mail stay as review context.
+ */
+export function stripRegistrationSecretAnswers<T extends Record<string, unknown>>(
+  normalized: T,
+): Omit<T, 'registration_password'> {
+  const { registration_password: _password, ...rest } = normalized;
+  return rest;
+}

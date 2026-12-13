@@ -365,7 +365,7 @@ export const submitFormAnswers = async (
     answers: Record<string, unknown>;
     submitter_name?: string;
     source_slug?: string;
-    submitted_via?: 'share' | 'api' | 'page';
+    submitted_via?: 'share' | 'api' | 'page' | 'registration';
   },
   mode: 'share' | 'api' = 'share',
 ): Promise<{ success: boolean; answer_id: string }> => {

@@ -40,6 +40,19 @@ import { checkRateLimit, getClientIp, REGISTER_RATE_LIMIT } from '../lib/rateLim
 import { CORE_NAMESPACE, getConfigValue, getPublicUrlConfig, getTenantRegistrationEnabled } from '../lib/systemConfig';
 import { normalizeRegistrationConfig } from '../lib/registration';
 import {
+  buildRegistrationFormSchema,
+  enqueueRegistrationFormMails,
+  handleFormUploadRequest,
+  normalizeSchema,
+  sanitizeRegistrationFieldsForPublic,
+  stripRegistrationSecretAnswers,
+  validateAnswers,
+  type FormAnswerValue,
+  type FormFieldDefinition,
+  type FormRow,
+} from './forms';
+import { generateSubTenantSlug } from './subTenants';
+import {
   classifyLinkState,
   generateRegistrationToken,
   hashRegistrationToken,
@@ -55,7 +68,7 @@ const tenantRegistration = new Hono<{ Bindings: Env }>();
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const LINK_METADATA_COLUMNS =
-  'id, tenant_id, sub_tenant_id, label, status, tenant_roles, max_registrations, registration_count, expires_at, created_by, created_at, updated_at';
+  'id, tenant_id, sub_tenant_id, registration_form_id, label, status, tenant_roles, max_registrations, registration_count, expires_at, created_by, created_at, updated_at';
 
 const CUSTOMER_APP_AUDIENCE = 'specy-customer-app';
 
@@ -64,6 +77,7 @@ interface LinkRow {
   tenant_id: string;
   created_by: string | null;
   sub_tenant_id: string | null;
+  registration_form_id: string | null;
   label: string;
   status: string;
   tenant_roles: string[];
@@ -151,12 +165,46 @@ tenantRegistration.post('/tenants/:tenantId/registration-links', async (c) => {
   const generated = generateRegistrationToken();
   const tokenHash = await hashRegistrationToken(generated.raw);
 
+  // Registration form (owner requirement 2026-12-13): every link owns an
+  // auto-generated form of type 'registration' — locked system blocks plus
+  // admin-customizable extra fields; its notification settings drive the
+  // confirmation mail and (optionally) the admin notification. Created with
+  // the admin client (documented K7-style exception, same trust model as the
+  // link insert itself): the creator may manage a workspace their active-
+  // tenant pointer is not on, which the RLS insert policy on forms would
+  // reject despite the verified tenant-admin role.
   const admin = await createSupabaseAdminClient(c.env);
+
+  const formSlug = `registrierung-${generateSubTenantSlug(label)}-${crypto.randomUUID().slice(0, 8)}`;
+  const { data: registrationForm, error: formError } = await admin
+    .from('forms')
+    .insert({
+      name: `Registrierung – ${label}`,
+      slug: formSlug,
+      schema: buildRegistrationFormSchema(),
+      status: 'published',
+      type: 'registration',
+      owner_user_id: auth.userId,
+      tenant_id: tenantId,
+      // Registration forms are internal (K34): never share/API deliverable.
+      share_enabled: false,
+      api_enabled: false,
+      requires_auth: false,
+    })
+    .select('id')
+    .single();
+  if (formError || !registrationForm) {
+    console.error('[tenant-registration] registration form creation failed:', formError?.message);
+    return c.json({ error: 'Das Registrierungsformular konnte nicht erstellt werden.' }, 500);
+  }
+  const registrationFormId = (registrationForm as { id: string }).id;
+
   const { data, error } = await admin
     .from('tenant_registration_links')
     .insert({
       tenant_id: tenantId,
       sub_tenant_id: subTenantId,
+      registration_form_id: registrationFormId,
       label,
       token_hash: tokenHash,
       // Chunk 1.6 (D30): the raw token is persisted (service-key-only column)
@@ -172,6 +220,13 @@ tenantRegistration.post('/tenants/:tenantId/registration-links', async (c) => {
     .single();
   if (error || !data) {
     const conflict = (error as { code?: string } | null)?.code === '23505';
+    // Roll back the auto-created registration form — a link without its form
+    // must not survive (the form is the link's field/mail configuration).
+    if (!conflict) {
+      try {
+        await admin.from('forms').delete().eq('id', registrationFormId);
+      } catch { /* best-effort */ }
+    }
     return c.json(
       { error: conflict ? 'Ein Link mit diesem Bezeichner existiert bereits.' : 'Der Link konnte nicht erstellt werden.' },
       conflict ? 409 : 500,
@@ -185,6 +240,7 @@ tenantRegistration.post('/tenants/:tenantId/registration-links', async (c) => {
       // Raw token — shown exactly once (K12).
       token: generated.raw,
       registration_url: `${origin}/register/${generated.raw}`,
+      registration_form_id: registrationFormId,
     },
     201,
   );
@@ -208,12 +264,20 @@ tenantRegistration.get('/tenants/:tenantId/registration-links', async (c) => {
   const client = await createSupabaseClient(c.env, auth.token);
   const { data, error } = await client
     .from('tenant_registration_links')
-    .select(LINK_METADATA_COLUMNS)
+    // `form` embed: the registration form's name — the organization panel
+    // needs it for the double-opt-in purge confirmation (typed name).
+    .select(`${LINK_METADATA_COLUMNS}, form:registration_form_id ( name )`)
     .eq('tenant_id', tenantId)
     .order('created_at', { ascending: false });
   if (error) return c.json({ error: 'Links konnten nicht geladen werden.' }, 500);
 
-  const rows = (data ?? []) as unknown as (LinkRow & { id: string })[];
+  const rows = (data ?? []) as unknown as (LinkRow & { id: string; form?: { name?: string } | Array<{ name?: string }> | null })[];
+  const formNameFor = (row: LinkRow & { form?: { name?: string } | Array<{ name?: string }> | null }): string | null => {
+    const embedded = row.form;
+    if (!embedded) return null;
+    const name = Array.isArray(embedded) ? embedded[0]?.name : embedded.name;
+    return typeof name === 'string' && name.trim() ? name : null;
+  };
 
   // Raw tokens for the RLS-visible rows only (service-key column read).
   const rawByLinkId = new Map<string, string>();
@@ -236,6 +300,8 @@ tenantRegistration.get('/tenants/:tenantId/registration-links', async (c) => {
     const tokenRaw = rawByLinkId.get(row.id) ?? null;
     return {
       ...row,
+      form: undefined,
+      registration_form_name: formNameFor(row),
       active: state.active,
       state_reason: state.reason,
       remaining_uses: remainingUses(row),
@@ -251,6 +317,13 @@ tenantRegistration.get('/tenants/:tenantId/registration-links', async (c) => {
 // irreversible and kills an active link immediately; memberships created
 // through the link are unaffected (they are independent rows). The audit
 // trail (no FK) is preserved with an explicit 'delete' audit row.
+//
+// Registration-form disposition (owner decision 2026-12-13): archiving is
+// the STANDARD path — a plain revoke archives the link's registration form
+// (answers retained). The hard form deletion is a separate double-opt-in:
+// `?purge=true` additionally requires `confirm=<form name>` (typed match) and
+// deletes the form row — answers and mail jobs cascade (forms_answers /
+// mail_delivery_jobs FKs).
 tenantRegistration.delete('/registration-links/:id', async (c) => {
   const linkId = c.req.param('id');
   if (!UUID_RE.test(linkId)) return c.json({ error: 'Invalid link id.' }, 400);
@@ -262,7 +335,7 @@ tenantRegistration.delete('/registration-links/:id', async (c) => {
   const client = await createSupabaseClient(c.env, auth.token);
   const { data: link } = await client
     .from('tenant_registration_links')
-    .select('id, tenant_id, label')
+    .select('id, tenant_id, label, registration_form_id')
     .eq('id', linkId)
     .maybeSingle();
   if (!link) return c.json({ error: 'Link nicht gefunden.' }, 404);
@@ -270,8 +343,36 @@ tenantRegistration.delete('/registration-links/:id', async (c) => {
   const admin = await requireTenantRole(c, link.tenant_id, []);
   if (admin instanceof Response) return admin;
 
+  const linkRow = link as unknown as LinkRow;
+  const adminClient = await createSupabaseAdminClient(c.env);
+
   if (purge) {
-    const adminClient = await createSupabaseAdminClient(c.env);
+    // Double-opt-in: the form's exact name must be typed (owner decision).
+    // Required only when a registration form exists; a formless legacy link
+    // purges as before.
+    let formDeleted = false;
+    if (linkRow.registration_form_id) {
+      const { data: form } = await adminClient
+        .from('forms')
+        .select('name')
+        .eq('id', linkRow.registration_form_id)
+        .maybeSingle();
+      const formName = (form as { name?: string | null } | null)?.name?.trim().toLowerCase() ?? '';
+      const confirm = (c.req.query('confirm') ?? '').trim().toLowerCase();
+      if (!formName || confirm !== formName) {
+        return c.json(
+          { error: 'Bestätigung fehlgeschlagen: Tippe den Namen des Registrierungsformulars, um es endgültig zu löschen.', code: 'confirm_name_required', form_name: formName || null },
+          400,
+        );
+      }
+      // forms_answers and mail_delivery_jobs cascade on form delete.
+      const { error: formDeleteError } = await adminClient
+        .from('forms')
+        .delete()
+        .eq('id', linkRow.registration_form_id);
+      if (formDeleteError) return c.json({ error: 'Das Registrierungsformular konnte nicht gelöscht werden.' }, 500);
+      formDeleted = true;
+    }
     const { error } = await adminClient
       .from('tenant_registration_links')
       .delete()
@@ -284,12 +385,22 @@ tenantRegistration.delete('/registration-links/:id', async (c) => {
         link_id: linkId,
         action: 'delete',
         actor_user_id: auth.userId,
-        details: { label: (link as { label?: string | null }).label ?? null, purged: true },
+        details: { label: linkRow.label ?? null, purged: true, form_deleted: formDeleted },
       });
     } catch {
       /* best-effort */
     }
     return c.json({ success: true, deleted: true });
+  }
+
+  // Standard disposition: revoke the link and archive its registration form
+  // (answers retained — the form can be inspected/reused as reference).
+  if (linkRow.registration_form_id) {
+    const { error: archiveError } = await adminClient
+      .from('forms')
+      .update({ status: 'archived' })
+      .eq('id', linkRow.registration_form_id);
+    if (archiveError) return c.json({ error: 'Das Registrierungsformular konnte nicht archiviert werden.' }, 500);
   }
 
   const { error } = await client
@@ -315,13 +426,33 @@ tenantRegistration.get('/tenant-registration/lookup', async (c) => {
   const admin = await createSupabaseAdminClient(c.env);
   const { data: link } = await admin
     .from('tenant_registration_links')
-    .select('id, tenant_id, created_by, sub_tenant_id, label, status, tenant_roles, max_registrations, registration_count, expires_at')
+    .select('id, tenant_id, created_by, registration_form_id, sub_tenant_id, label, status, tenant_roles, max_registrations, registration_count, expires_at')
     .eq('token_hash', tokenHash)
     .maybeSingle();
   if (!link) return c.json({ error: 'Registrierungs-Link nicht gefunden.' }, 404);
 
   const state = classifyLinkState(link as unknown as LinkRow);
   const { data: tenant } = await admin.from('tenants').select('name').eq('id', link.tenant_id).maybeSingle();
+
+  // Custom fields of the link's registration form (display-safe subset —
+  // the lookup is a public endpoint; system blocks are rendered natively by
+  // the page and are not part of the payload).
+  let registrationFields: Array<Record<string, unknown>> = [];
+  if (link.registration_form_id) {
+    const { data: registrationForm } = await admin
+      .from('forms')
+      .select('schema')
+      .eq('id', link.registration_form_id)
+      .maybeSingle();
+    if (registrationForm?.schema) {
+      const normalized = normalizeSchema(registrationForm.schema as Record<string, unknown>);
+      if (normalized.errors.length === 0) {
+        registrationFields = sanitizeRegistrationFieldsForPublic(normalized.fields);
+      } else {
+        console.error(`[tenant-registration] registration form ${link.registration_form_id} schema invalid:`, normalized.errors.join('; '));
+      }
+    }
+  }
 
   // The inviter's username drives the invitation headline; the workspace name
   // is shown as the scope badge (see RegisterLink.tsx).
@@ -338,6 +469,7 @@ tenantRegistration.get('/tenant-registration/lookup', async (c) => {
   return c.json({
     organization_name: tenant?.name ?? null,
     inviter_username: inviterUsername,
+    registration_fields: registrationFields,
     label: link.label,
     mode: link.sub_tenant_id ? 'fixed' : 'per_registration',
     tenant_roles: link.tenant_roles,
@@ -352,18 +484,26 @@ tenantRegistration.get('/tenant-registration/lookup', async (c) => {
 
 /**
  * Shared acceptance steps (plan §3.3): link consumption → sub-tenant
- * resolution (D15) → membership insert (insert-only; suspended/removed rows
- * are rejected, never revived) → active-tenant pointer → audit.
+ * resolution (D15) → registration-form answers → membership insert
+ * (insert-only; suspended/removed rows are rejected, never revived) →
+ * active-tenant pointer → audit → mails.
  * The admin client is the documented exception of the invitation-accept path
  * (a brand-new member cannot pass membership RLS on their own).
  */
 async function runAcceptanceSteps(deps: {
   admin: Awaited<ReturnType<typeof createSupabaseAdminClient>>;
+  env: Env;
+  requestUrl: string;
   link: LinkRow;
   tokenHash: string;
   userId: string;
   username: string | null;
   persona: string;
+  registrantEmail: string | null;
+  loginUrl: string;
+  registrationForm: FormRow | null;
+  registrationFields: FormFieldDefinition[];
+  answers: Record<string, FormAnswerValue>;
 }): Promise<{ subTenantId: string; tenantRoles: string[] } | Response> {
   const { admin, link, tokenHash, userId, username, persona } = deps;
 
@@ -408,6 +548,36 @@ async function runAcceptanceSteps(deps: {
     subTenantId = provisioned;
   }
 
+  // 2b. Registration-form answers (before the membership insert): a required
+  //     custom field — e.g. a consent block — must never end up accepted on a
+  //     membership whose answer persistence failed. The password system value
+  //     never reaches this point (K32); username/e-mail are stored as review
+  //     context alongside the custom fields.
+  let registrationAnswerId: string | null = null;
+  if (deps.registrationForm) {
+    const persistedAnswers = stripRegistrationSecretAnswers({
+      ...deps.answers,
+      registration_email: deps.registrantEmail,
+      registration_username: username,
+    });
+    const { data: answerRow, error: answerError } = await admin
+      .from('forms_answers')
+      .insert({
+        form_id: deps.registrationForm.id,
+        answers: persistedAnswers,
+        submitted_by: userId,
+        submitted_via: 'registration',
+        source_slug: `registration:${link.label}`,
+      })
+      .select('id')
+      .single();
+    if (answerError || !answerRow) {
+      console.error('[tenant-registration] registration answers insert failed:', answerError?.message);
+      return jsonError('Die Angaben konnten nicht gespeichert werden. Bitte versuche es erneut.', 500);
+    }
+    registrationAnswerId = (answerRow as { id: string }).id;
+  }
+
   // 3. Membership insert — insert-only semantics: an existing
   //    suspended/removed row is rejected, never silently revived. The
   //    tenant_roles validation trigger (202612080001) enforces definition
@@ -444,10 +614,38 @@ async function runAcceptanceSteps(deps: {
       link_id: link.id,
       action: 'accept',
       actor_user_id: userId,
-      details: { persona, membership_user_id: userId, sub_tenant_id: subTenantId },
+      details: {
+        persona,
+        membership_user_id: userId,
+        sub_tenant_id: subTenantId,
+        ...(registrationAnswerId ? { registration_answer_id: registrationAnswerId } : {}),
+      },
     });
   } catch {
     /* best-effort */
+  }
+
+  // 6. Mails (best-effort inside the enqueue helper): the customizable
+  //    confirmation mail to the registrant (the registration form's
+  //    notification settings) + the standard owner/staff notification (off
+  //    by default).
+  if (deps.registrationForm && registrationAnswerId) {
+    await enqueueRegistrationFormMails({
+      env: deps.env,
+      requestUrl: deps.requestUrl,
+      form: deps.registrationForm,
+      fields: deps.registrationFields,
+      answers: stripRegistrationSecretAnswers({
+        ...deps.answers,
+        registration_email: deps.registrantEmail,
+        registration_username: username,
+      }),
+      answerId: registrationAnswerId,
+      submittedBy: userId,
+      registrantEmail: deps.registrantEmail ?? '',
+      registrantUsername: username ?? '',
+      loginUrl: deps.loginUrl,
+    });
   }
 
   return { subTenantId, tenantRoles: (membership?.tenant_roles as string[]) ?? link.tenant_roles };
@@ -536,7 +734,57 @@ interface AcceptBody {
   email?: unknown;
   username?: unknown;
   password?: unknown;
+  /** Custom-field answers of the link's registration form (system fields excluded). */
+  answers?: unknown;
 }
+
+// POST /api/tenant-registration/upload — file-upload custom fields on the
+// public registration page. Authorization is the registration token itself
+// (persona 2 has no session yet); the upload reuses the standard form upload
+// machinery in 'registration' mode (storage hooks, mounts, R2/S3/Supabase).
+tenantRegistration.post('/tenant-registration/upload', async (c) => {
+  const limited = await rateLimited(c, 'tenant-registration-upload');
+  if (limited) return limited;
+
+  // Kill-switch (D14) — 404 platform-wide when disabled.
+  if (!(await getTenantRegistrationEnabled(c.env))) {
+    return c.json({ error: 'Not found' }, 404);
+  }
+
+  const token = c.req.query('token');
+  if (!isRegistrationToken(token)) return c.json({ error: 'Ungültiger Registrierungs-Link.' }, 400);
+
+  const formData = await c.req.formData().catch(() => null);
+  if (!formData) return c.json({ error: 'Ungültige Anfrage.' }, 400);
+
+  const tokenHash = await hashRegistrationToken(token as string);
+  const admin = await createSupabaseAdminClient(c.env);
+  const { data: link } = await admin
+    .from('tenant_registration_links')
+    .select('id, tenant_id, registration_form_id, sub_tenant_id, label, status, tenant_roles, max_registrations, registration_count, expires_at')
+    .eq('token_hash', tokenHash)
+    .maybeSingle();
+  if (!link) return c.json({ error: 'Registrierungs-Link nicht gefunden.' }, 404);
+
+  const linkRow = link as unknown as LinkRow;
+  const state = classifyLinkState(linkRow);
+  if (!state.active) return c.json({ error: 'Der Registrierungs-Link ist nicht mehr gültig.' }, 410);
+  if (!linkRow.registration_form_id) return c.json({ error: 'Dieser Link unterstützt keine Datei-Uploads.' }, 404);
+
+  const { data: form } = await admin
+    .from('forms')
+    .select('*')
+    .eq('id', linkRow.registration_form_id)
+    .maybeSingle();
+
+  return await handleFormUploadRequest({
+    env: c.env,
+    requestUrl: c.req.url,
+    form: (form as unknown as FormRow) ?? null,
+    mode: 'registration',
+    formData,
+  });
+});
 
 tenantRegistration.post('/tenant-registration/accept', async (c) => {
   const limited = await rateLimited(c, 'tenant-registration-accept');
@@ -566,6 +814,52 @@ tenantRegistration.post('/tenant-registration/accept', async (c) => {
   if (!state.active) {
     return c.json({ error: 'Der Registrierungs-Link ist nicht mehr gültig.' }, 410);
   }
+
+  const origin = await resolveOrigin(c.env, new URL(c.req.url));
+  const loginUrl = `${origin}/login`;
+
+  // Registration form context: validate the custom-field answers BEFORE any
+  // state change (link consumption / account creation) so an invalid payload
+  // never leaves partial state. The system blocks (e-mail/username/password)
+  // are not part of the answers payload — they are the dedicated account
+  // fields; the answers carry custom fields only.
+  let registrationForm: FormRow | null = null;
+  let registrationFields: FormFieldDefinition[] = [];
+  let validatedAnswers: Record<string, FormAnswerValue> = {};
+  if (linkRow.registration_form_id) {
+    const { data: form } = await admin
+      .from('forms')
+      .select('*')
+      .eq('id', linkRow.registration_form_id)
+      .maybeSingle();
+    if (form) {
+      const normalized = normalizeSchema((form as FormRow).schema || {});
+      if (normalized.errors.length === 0) {
+        registrationForm = form as FormRow;
+        registrationFields = normalized.fields;
+      } else {
+        console.error(`[tenant-registration] registration form ${linkRow.registration_form_id} schema invalid:`, normalized.errors.join('; '));
+      }
+    }
+  }
+
+  // Validation runs per acceptance branch (right before the state-changing
+  // steps) — the idempotent already-member path must not demand custom
+  // fields. System blocks are not part of the answers payload: they are the
+  // dedicated account fields (e-mail/username/password), validated by the
+  // persona input checks.
+  const validateRegistrationAnswers = (): Response | null => {
+    if (!registrationForm) return null;
+    const { errors, normalizedAnswers } = validateAnswers(
+      registrationFields.filter((field) => !field.system),
+      body.answers ?? {},
+    );
+    if (errors.length) {
+      return c.json({ error: `Ungültige Angaben: ${errors.join('; ')}` }, 400);
+    }
+    validatedAnswers = normalizedAnswers;
+    return null;
+  };
 
   const authorization = c.req.header('Authorization');
   const bearer = authorization?.match(/^Bearer\s+(.+)$/i)?.[1] ?? null;
@@ -603,13 +897,23 @@ tenantRegistration.post('/tenant-registration/accept', async (c) => {
       return c.json({ error: created.message, code: 'account_exists' }, 409);
     }
 
+    const validationError = validateRegistrationAnswers();
+    if (validationError) return validationError;
+
     const steps = await runAcceptanceSteps({
       admin,
+      env: c.env,
+      requestUrl: c.req.url,
       link: linkRow,
       tokenHash,
       userId: created.userId,
       username,
       persona: 's2s_pat',
+      registrantEmail: email,
+      loginUrl,
+      registrationForm,
+      registrationFields,
+      answers: validatedAnswers,
     });
     if (steps instanceof Response) {
       // Roll the account back — no half-registered identity without membership.
@@ -646,11 +950,10 @@ tenantRegistration.post('/tenant-registration/accept', async (c) => {
     const auth = await verifyAuthSession(c.env, bearer);
     if (!auth) return c.json({ error: 'Ungültige oder abgelaufene Sitzung.' }, 401);
 
-    const { data: profile } = await admin
-      .from('user_profile')
-      .select('Username')
-      .eq('user_id', auth.userId!)
-      .maybeSingle();
+    const [{ data: profile }, { data: authUser }] = await Promise.all([
+      admin.from('user_profile').select('Username').eq('user_id', auth.userId!).maybeSingle(),
+      admin.auth.admin.getUserById(auth.userId!),
+    ]);
 
     // Idempotent already-member path: no consumption, no membership touch.
     const { data: existingMembership } = await admin
@@ -677,13 +980,23 @@ tenantRegistration.post('/tenant-registration/accept', async (c) => {
       return c.json({ error: 'Deine bisherige Mitgliedschaft wurde gesperrt. Bitte kontaktiere den Workspace-Administrator.' }, 403);
     }
 
+    const validationError = validateRegistrationAnswers();
+    if (validationError) return validationError;
+
     const steps = await runAcceptanceSteps({
       admin,
+      env: c.env,
+      requestUrl: c.req.url,
       link: linkRow,
       tokenHash,
       userId: auth.userId!,
       username: profile?.Username ?? null,
       persona: 'existing_user',
+      registrantEmail: authUser?.user?.email ?? null,
+      loginUrl,
+      registrationForm,
+      registrationFields,
+      answers: validatedAnswers,
     });
     if (steps instanceof Response) return steps;
 
@@ -716,13 +1029,23 @@ tenantRegistration.post('/tenant-registration/accept', async (c) => {
     return c.json({ error: created.message, code: 'account_exists' }, 409);
   }
 
+  const validationError = validateRegistrationAnswers();
+  if (validationError) return validationError;
+
   const steps = await runAcceptanceSteps({
     admin,
+    env: c.env,
+    requestUrl: c.req.url,
     link: linkRow,
     tokenHash,
     userId: created.userId,
     username,
     persona: 'new_account',
+    registrantEmail: email,
+    loginUrl,
+    registrationForm,
+    registrationFields,
+    answers: validatedAnswers,
   });
   if (steps instanceof Response) {
     // Roll the account back — the acceptance must not leave a half-registered
