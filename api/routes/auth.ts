@@ -3,6 +3,7 @@ import { createSupabaseAdminClient, type Env } from '../lib/supabase';
 import { getRegistrationConfig } from '../lib/systemConfig';
 import {
   normalizeRegistrationInput,
+  renderPlatformRegistrationConfirmationMail,
   validateRegistrationInput,
 } from '../lib/registration';
 import { checkRateLimit, getClientIp, REGISTER_RATE_LIMIT } from '../lib/rateLimit';
@@ -172,26 +173,24 @@ auth.post('/register', async (c) => {
       return c.json({ error: 'Die Bestätigungs-E-Mail konnte nicht vorbereitet werden. Bitte versuche es erneut.' }, 500);
     }
 
-    const text = [
-      'Willkommen bei ServiceCMS!',
-      '',
-      'Bitte bestätige deine E-Mail-Adresse, indem du den folgenden Link öffnest:',
-      actionLink,
-    ].join('\n');
-    const html = [
-      '<p>Willkommen bei ServiceCMS!</p>',
-      '<p>Bitte bestätige deine E-Mail-Adresse, indem du auf den folgenden Link klickst:</p>',
-      `<p><a href="${actionLink}">E-Mail-Adresse bestätigen</a></p>`,
-    ].join('');
+    // Mail content is super-admin customizable (Verwaltung → Konten →
+    // Registrierung); unset values fall back to the built-in default.
+    const mail = renderPlatformRegistrationConfirmationMail({
+      confirmationUrl: actionLink,
+      email: input.email,
+      username: input.username,
+      customSubject: config.confirmationSubject,
+      customMessageHtml: config.confirmationMessageHtml,
+    });
 
     const { error: queueError } = await admin.from('mail_delivery_jobs').insert({
       event_type: 'registration_confirmation',
       status: 'pending',
       recipient_email: input.email,
-      subject: 'Bestätige deine E-Mail-Adresse',
+      subject: mail.subject,
       payload: {
-        html,
-        text,
+        html: mail.html,
+        text: mail.text,
         registration_confirmation_url: actionLink,
         user_id: userId,
       },

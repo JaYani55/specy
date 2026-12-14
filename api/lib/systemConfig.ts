@@ -558,13 +558,15 @@ export async function getPublicWorkerUrl(env: Env, requestOrigin?: string): Prom
 export type { RegistrationConfigValues } from './registration';
 
 export async function getRegistrationConfig(env: Env): Promise<RegistrationConfigValues> {
-  const [enabled, requireEmailConfirmation, originOverride] = await Promise.all([
+  const [enabled, requireEmailConfirmation, originOverride, confirmationSubject, confirmationMessageHtml] = await Promise.all([
     getConfigValue(env, CORE_NAMESPACE, 'registration.enabled'),
     getConfigValue(env, CORE_NAMESPACE, 'registration.require_email_confirmation'),
     getConfigValue(env, CORE_NAMESPACE, 'registration.origin_override'),
+    getConfigValue(env, CORE_NAMESPACE, 'registration.confirmation_subject'),
+    getConfigValue(env, CORE_NAMESPACE, 'registration.confirmation_message_html'),
   ]);
 
-  return normalizeRegistrationConfig({ enabled, requireEmailConfirmation, originOverride });
+  return normalizeRegistrationConfig({ enabled, requireEmailConfirmation, originOverride, confirmationSubject, confirmationMessageHtml });
 }
 
 /**
@@ -595,17 +597,28 @@ export async function upsertRegistrationConfig(
   env: Env,
   input: Partial<RegistrationConfigValues>,
 ): Promise<RegistrationConfigValues> {
-  const originOverride = (input.originOverride ?? '').trim().replace(/\/+$/, '');
+  // Every field falls back to the stored value, so partial updates (single
+  // toggles in the super-admin panel) never wipe sibling settings.
+  const current = await getRegistrationConfig(env);
+  const originOverride = (input.originOverride ?? current.originOverride).trim().replace(/\/+$/, '');
   const overrideError = validateRegistrationOriginOverride(originOverride);
   if (overrideError) {
     throw new Error(overrideError);
   }
 
-  const current = await getRegistrationConfig(env);
+  const confirmationSubject = typeof input.confirmationSubject === 'string'
+    ? input.confirmationSubject.trim()
+    : current.confirmationSubject;
+  const confirmationMessageHtml = typeof input.confirmationMessageHtml === 'string'
+    ? input.confirmationMessageHtml
+    : current.confirmationMessageHtml;
+
   const normalized: RegistrationConfigValues = {
     enabled: input.enabled ?? current.enabled,
     requireEmailConfirmation: input.requireEmailConfirmation ?? current.requireEmailConfirmation,
     originOverride,
+    confirmationSubject,
+    confirmationMessageHtml,
   };
 
   const admin = await createSupabaseAdminClient(env);
@@ -613,6 +626,8 @@ export async function upsertRegistrationConfig(
     { namespace: CORE_NAMESPACE, key: 'registration.enabled', value: String(normalized.enabled) },
     { namespace: CORE_NAMESPACE, key: 'registration.require_email_confirmation', value: String(normalized.requireEmailConfirmation) },
     { namespace: CORE_NAMESPACE, key: 'registration.origin_override', value: normalized.originOverride },
+    { namespace: CORE_NAMESPACE, key: 'registration.confirmation_subject', value: normalized.confirmationSubject },
+    { namespace: CORE_NAMESPACE, key: 'registration.confirmation_message_html', value: normalized.confirmationMessageHtml },
   ];
 
   const { error } = await admin.from('system_config').upsert(rows, { onConflict: 'namespace,key' });

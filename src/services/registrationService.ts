@@ -11,6 +11,10 @@ export interface RegisterStatus {
 export interface RegistrationAdminConfig extends RegisterStatus {
   originOverride: string;
   registrationUrl: string;
+  /** Custom confirmation mail subject; null = built-in default. */
+  confirmationSubject: string | null;
+  /** Custom confirmation mail body; null = built-in default. */
+  confirmationMessageHtml: string | null;
 }
 
 export interface RegisterPayload {
@@ -93,11 +97,17 @@ export const fetchRegistrationConfig = async (): Promise<RegistrationAdminConfig
     requireEmailConfirmation: data?.registration?.requireEmailConfirmation !== false,
     originOverride: typeof data?.registration?.originOverride === 'string' ? data.registration.originOverride : '',
     registrationUrl: typeof data?.registration?.registrationUrl === 'string' ? data.registration.registrationUrl : '',
+    confirmationSubject: typeof data?.registration?.confirmationSubject === 'string' && data.registration.confirmationSubject
+      ? data.registration.confirmationSubject
+      : null,
+    confirmationMessageHtml: typeof data?.registration?.confirmationMessageHtml === 'string' && data.registration.confirmationMessageHtml
+      ? data.registration.confirmationMessageHtml
+      : null,
   };
 };
 
 export const updateRegistrationConfig = async (
-  payload: Partial<Pick<RegistrationAdminConfig, 'enabled' | 'requireEmailConfirmation' | 'originOverride'>>,
+  payload: Partial<Pick<RegistrationAdminConfig, 'enabled' | 'requireEmailConfirmation' | 'originOverride' | 'confirmationSubject' | 'confirmationMessageHtml'>>,
 ): Promise<RegistrationAdminConfig> => {
   const response = await fetch(`${API_URL}/api/config/registration`, {
     method: 'PUT',
@@ -114,5 +124,11 @@ export const updateRegistrationConfig = async (
     requireEmailConfirmation: data?.registration?.requireEmailConfirmation !== false,
     originOverride: typeof data?.registration?.originOverride === 'string' ? data.registration.originOverride : '',
     registrationUrl: typeof data?.registration?.registrationUrl === 'string' ? data.registration.registrationUrl : '',
+    confirmationSubject: typeof data?.registration?.confirmationSubject === 'string' && data.registration.confirmationSubject
+      ? data.registration.confirmationSubject
+      : null,
+    confirmationMessageHtml: typeof data?.registration?.confirmationMessageHtml === 'string' && data.registration.confirmationMessageHtml
+      ? data.registration.confirmationMessageHtml
+      : null,
   };
 };

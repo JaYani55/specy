@@ -63,6 +63,9 @@ interface RegistrationConfigPayload {
   enabled?: boolean;
   requireEmailConfirmation?: boolean;
   originOverride?: string;
+  /** null resets to the built-in default; undefined keeps the stored value. */
+  confirmationSubject?: string | null;
+  confirmationMessageHtml?: string | null;
 }
 
 // GET /registration — super-admin settings for the public sign-up flag.
@@ -99,6 +102,12 @@ config.put('/registration', async (c) => {
       enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
       requireEmailConfirmation: typeof body.requireEmailConfirmation === 'boolean' ? body.requireEmailConfirmation : undefined,
       originOverride: typeof body.originOverride === 'string' ? body.originOverride : undefined,
+      confirmationSubject: body.confirmationSubject === null
+        ? ''
+        : (typeof body.confirmationSubject === 'string' ? body.confirmationSubject : undefined),
+      confirmationMessageHtml: body.confirmationMessageHtml === null
+        ? ''
+        : (typeof body.confirmationMessageHtml === 'string' ? body.confirmationMessageHtml : undefined),
     });
     const registrationUrl = await getRegistrationLink(c.env, new URL(c.req.url).origin);
     return c.json({ success: true, registration: { ...registration, registrationUrl } });

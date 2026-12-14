@@ -47,6 +47,12 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Switch } from '@/components/ui/switch';
+import { NotificationMessageEditor } from '@/components/forms/NotificationMessageEditor';
+import {
+  DEFAULT_PLATFORM_REGISTRATION_SUBJECT,
+  DEFAULT_PLATFORM_REGISTRATION_TEMPLATE_HTML,
+  PLATFORM_REGISTRATION_TOKENS,
+} from '@/utils/registrationMailTemplates';
 import { toast } from 'sonner';
 import {
   createTenant,
@@ -221,8 +227,10 @@ const VerwaltungAccounts: React.FC = () => {
     }
   }, [isSuperAdmin, loadRegistrationConfig]);
 
+  const [mailEditorOpen, setMailEditorOpen] = useState(false);
+
   const patchRegistrationConfig = async (
-    payload: Partial<Pick<RegistrationAdminConfig, 'enabled' | 'requireEmailConfirmation' | 'originOverride'>>,
+    payload: Partial<Pick<RegistrationAdminConfig, 'enabled' | 'requireEmailConfirmation' | 'originOverride' | 'confirmationSubject' | 'confirmationMessageHtml'>>,
     successMessage: string,
   ) => {
     setRegistrationSaving(true);
@@ -640,6 +648,39 @@ const VerwaltungAccounts: React.FC = () => {
 
                       <Separator />
 
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="space-y-0.5 min-w-0">
+                          <Label className="font-medium">Bestätigungsmail</Label>
+                          <p className="text-sm text-gray-500 dark:text-gray-400">
+                            {(registrationConfig.confirmationSubject || registrationConfig.confirmationMessageHtml)
+                              ? 'Eigener Betreff oder Text für die Bestätigungs-E-Mail aktiv.'
+                              : 'Es wird der Standard-Bestätigungstext verwendet.'}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          {(registrationConfig.confirmationSubject || registrationConfig.confirmationMessageHtml) && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={registrationSaving}
+                              onClick={() => patchRegistrationConfig({ confirmationSubject: null, confirmationMessageHtml: null }, 'Bestätigungsmail zurückgesetzt')}
+                            >
+                              Zurücksetzen
+                            </Button>
+                          )}
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={registrationSaving}
+                            onClick={() => setMailEditorOpen(true)}
+                          >
+                            Anpassen
+                          </Button>
+                        </div>
+                      </div>
+
+                      <Separator />
+
                       <div className="space-y-2">
                         <Label className="font-medium">Registrierungs-Link</Label>
                         <div className="flex gap-2">
@@ -685,6 +726,29 @@ const VerwaltungAccounts: React.FC = () => {
                   )}
                 </CardContent>
               </Card>
+            )}
+
+            {/* Confirmation mail editor (platform registration, super-admin only) */}
+            {isSuperAdmin && registrationConfig && (
+              <NotificationMessageEditor
+                open={mailEditorOpen}
+                onOpenChange={setMailEditorOpen}
+                title="Bestätigungsmail anpassen"
+                description="Gestalte die Bestätigungs-E-Mail, die neue Konten nach der Registrierung erhalten, wenn die E-Mail-Bestätigung erforderlich ist. Nutze Blöcke für dynamische Inhalte wie den Bestätigungs-Link."
+                initialHtml={registrationConfig.confirmationMessageHtml ?? DEFAULT_PLATFORM_REGISTRATION_TEMPLATE_HTML}
+                defaultHtml={DEFAULT_PLATFORM_REGISTRATION_TEMPLATE_HTML}
+                initialSubject={registrationConfig.confirmationSubject ?? DEFAULT_PLATFORM_REGISTRATION_SUBJECT}
+                defaultSubject={DEFAULT_PLATFORM_REGISTRATION_SUBJECT}
+                fields={[]}
+                additionalTokens={PLATFORM_REGISTRATION_TOKENS}
+                onSave={({ html, subject }) => {
+                  setMailEditorOpen(false);
+                  void patchRegistrationConfig(
+                    { confirmationSubject: subject, confirmationMessageHtml: html },
+                    'Bestätigungsmail gespeichert',
+                  );
+                }}
+              />
             )}
 
             {/* Actions Bar */}

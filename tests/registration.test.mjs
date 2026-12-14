@@ -10,6 +10,8 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
+import { readFile } from 'node:fs/promises';
+
 import {
   USERNAME_MIN_LENGTH,
   USERNAME_MAX_LENGTH,
@@ -20,7 +22,12 @@ import {
   resolveRegistrationOrigin,
   buildRegistrationLink,
   validateRegistrationOriginOverride,
+  DEFAULT_PLATFORM_REGISTRATION_SUBJECT,
+  buildDefaultPlatformRegistrationMailContent,
+  renderPlatformRegistrationConfirmationMail,
 } from '../api/lib/registration.ts';
+
+const read = (path) => readFile(new URL(`../${path}`, import.meta.url), 'utf8');
 
 import {
   checkRateLimit,
@@ -98,11 +105,13 @@ describe('registration input validation', () => {
 });
 
 describe('registration config normalization', () => {
-  it('defaults to off with confirmation required and no override', () => {
+  it('defaults to off with confirmation required, no override, no mail customization', () => {
     assert.deepEqual(normalizeRegistrationConfig({}), {
       enabled: false,
       requireEmailConfirmation: true,
       originOverride: '',
+      confirmationSubject: '',
+      confirmationMessageHtml: '',
     });
   });
 
@@ -211,6 +220,101 @@ describe('per-IP rate limiter', () => {
     const blocked = checkRateLimit('ip', options, 105_000);
     assert.equal(blocked.allowed, false);
     assert.equal(blocked.retryAfterSeconds, 25);
+  });
+});
+
+describe('platform registration confirmation mail', () => {
+  const ACTION_LINK = 'https://cms.example.com/auth/v1/verify?token=abc';
+
+  it('built-in default keeps the previously hardcoded wording (byte-stable fallback)', () => {
+    const content = buildDefaultPlatformRegistrationMailContent(ACTION_LINK);
+    assert.equal(content.subject, 'Bestätige deine E-Mail-Adresse');
+    assert.equal(DEFAULT_PLATFORM_REGISTRATION_SUBJECT, content.subject);
+    assert.match(content.html, /Willkommen bei ServiceCMS!/);
+    assert.match(content.html, /href="https:\/\/cms\.example\.com\/auth\/v1\/verify\?token=abc"/);
+    assert.match(content.text, /Bitte bestätige deine E-Mail-Adresse/);
+  });
+
+  it('custom template renders $confirmation_url / $username / $email; unknown tokens render as "-"', () => {
+    const rendered = renderPlatformRegistrationConfirmationMail({
+      confirmationUrl: ACTION_LINK,
+      email: 'ada@example.com',
+      username: 'ada',
+      customSubject: 'Bestätige deine Registrierung, $username',
+      customMessageHtml: [
+        '<p>Hallo <span data-token="username">$username</span>!</p>',
+        '<p><span data-token="confirmation_url">$confirmation_url</span></p>',
+        '<p>Deine Adresse: <span data-token="email">$email</span>, Unbekanntes: <span data-token="nope">$nope</span></p>',
+      ].join(''),
+    });
+    assert.equal(rendered.subject, 'Bestätige deine Registrierung, ada');
+    assert.match(rendered.html, /Hallo ada!/);
+    assert.match(rendered.html, /ada@example\.com/);
+    assert.match(rendered.html, /https:\/\/cms\.example\.com/);
+    assert.match(rendered.html, /Unbekanntes: -/);
+    assert.match(rendered.text, /https:\/\/cms\.example\.com/);
+  });
+
+  it('token values are HTML-escaped in the custom template path', () => {
+    const rendered = renderPlatformRegistrationConfirmationMail({
+      confirmationUrl: 'https://cms.example.com/verify?a=1&b=2',
+      email: 'x@example.com',
+      username: '<b>&amp;</b>',
+      customMessageHtml: '<p><span data-token="username">$username</span></p>',
+    });
+    assert.match(rendered.html, /&lt;b&gt;&amp;amp;&lt;\/b&gt;/);
+    assert.doesNotMatch(rendered.html, /<b>/);
+  });
+
+  it('empty or blank customization falls back to the built-in default per field', () => {
+    const rendered = renderPlatformRegistrationConfirmationMail({
+      confirmationUrl: ACTION_LINK,
+      email: 'a@b.de',
+      username: 'x',
+      customSubject: '   ',
+      customMessageHtml: '',
+    });
+    assert.equal(rendered.subject, DEFAULT_PLATFORM_REGISTRATION_SUBJECT);
+    assert.match(rendered.html, /Willkommen bei ServiceCMS!/);
+  });
+
+  it('config normalization keeps the custom mail fields and defaults to unset', () => {
+    assert.deepEqual(
+      normalizeRegistrationConfig({}),
+      {
+        enabled: false,
+        requireEmailConfirmation: true,
+        originOverride: '',
+        confirmationSubject: '',
+        confirmationMessageHtml: '',
+      },
+    );
+    const normalized = normalizeRegistrationConfig({
+      confirmationSubject: '  Willkommen!  ',
+      confirmationMessageHtml: '<p>Hallo <span data-token="username">$username</span></p>',
+    });
+    assert.equal(normalized.confirmationSubject, 'Willkommen!');
+    assert.match(normalized.confirmationMessageHtml, /data-token="username"/);
+  });
+
+  it('the register route renders the queued mail via the shared helper (CI-28 superseded)', async () => {
+    const route = await read('api/routes/auth.ts');
+    assert.match(route, /renderPlatformRegistrationConfirmationMail\(/);
+    assert.match(route, /customSubject: config\.confirmationSubject/);
+    assert.match(route, /customMessageHtml: config\.confirmationMessageHtml/);
+    // The hardcoded copy moved to api/lib/registration.ts.
+    assert.doesNotMatch(route, /Willkommen bei ServiceCMS!/);
+    assert.match(route, /event_type: 'registration_confirmation'/);
+  });
+
+  it('the super-admin config route round-trips the customization fields', async () => {
+    const route = await read('api/routes/config.ts');
+    assert.match(route, /confirmationSubject: body\.confirmationSubject === null/);
+    assert.match(route, /confirmationMessageHtml: body\.confirmationMessageHtml === null/);
+
+    const lib = await read('api/lib/systemConfig.ts');
+    assert.match(lib, /'registration\.confirmation_subject'/);
+    assert.match(lib, /'registration\.confirmation_message_html'/);
   });
 });
 

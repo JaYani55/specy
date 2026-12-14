@@ -52,8 +52,14 @@ Guard order (K11 in the plan):
 6. **Confirmation e-mail** — when the flag is on: admin `generateLink({ type: 'signup' })`
    yields the action link, which is queued as `mail_delivery_jobs` row with
    `event_type: 'registration_confirmation'`
-   (delivered by the existing `send_email` pipeline). A queueing failure rolls the
-   account back.
+   (delivered by the existing `send_email` pipeline). The mail content is
+   **customizable by super-admins** (Verwaltung → Konten → Registrierung →
+   *Bestätigungsmail* → *Anpassen*, via the shared `NotificationMessageEditor`):
+   subject and body support the tokens `$confirmation_url`, `$username` and
+   `$email`, rendered through the shared `formMessageTemplate` pipeline
+   (rendered by `renderPlatformRegistrationConfirmationMail` in
+   `api/lib/registration.ts`). Unset values fall back to the built-in default
+   (welcome text + confirmation link). A queueing failure rolls the account back.
    *Caveat:* on deployments where Supabase's built-in auth SMTP is also configured,
    GoTrue may send its own signup mail in addition to the queued one — operators relying
    on the managed mail queue should keep built-in auth SMTP unset.
@@ -73,8 +79,15 @@ membership. Tenant joins happen exclusively through invitations/tenant links (Ph
   distinguishes confirmed vs. confirmation-pending accounts.
 - **Login page** — shows a "Registrieren" link only while the flag is on.
 - **`/admin/accounts` → "Registrierung" card** (super-admin only) — on/off switch,
-  e-mail-confirmation switch, resolved registration link with copy button, optional
-  origin override.
+  e-mail-confirmation switch, confirmation-mail editor (subject/body with the tokens
+  above; *Zurücksetzen* resets to the built-in default), resolved registration link
+  with copy button, optional origin override.
+- **Storage**: the mail customization lives in `system_config` as
+  `core.registration.confirmation_subject` / `core.registration.confirmation_message_html`
+  (empty = built-in default). `RegistrationConfigValues` carries both fields; the
+  config route (`GET/PUT /api/config/registration`) round-trips them — `null` in a
+  PUT body resets a field to the default, an absent field keeps the stored value
+  (all fields fall back to the stored value on partial updates).
 
 ## Audit Trail
 
