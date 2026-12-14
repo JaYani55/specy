@@ -286,7 +286,10 @@ const FormEditor = () => {
       return;
     }
 
-    if (sendConfirmation && !replyToEmailField) {
+    // The registration confirmation mail is sent unconditionally (no
+    // reply-to submitter address exists on a registration form — the system
+    // blocks are locked), so this validation is a standard-form concern only.
+    if (type !== 'registration' && sendConfirmation && !replyToEmailField) {
       toast.error(
         language === 'en'
           ? 'Add an e-mail block marked as the sender address first.'
@@ -328,7 +331,9 @@ const FormEditor = () => {
           notify_owner: notifyOwner,
           notify_staff: notifyStaff,
           delete_answer_after_email: deleteAnswerAfterEmail,
-          send_confirmation_to_submitter: sendConfirmation,
+          // The registration confirmation mail is a separate, always-sent
+          // pipeline — the submission-copy flag never applies to it.
+          send_confirmation_to_submitter: type === 'registration' ? false : sendConfirmation,
           custom_from_name: overrideSender ? customFromName : null,
           notification_message_html: notificationMessageHtml,
           confirmation_message_html: confirmationMessageHtml,
@@ -678,12 +683,18 @@ const FormEditor = () => {
                 </div>
                 <div>
                   <h3 className="text-lg font-semibold">
-                    {language === 'en' ? 'Submission notifications' : 'Benachrichtigungen bei Einreichungen'}
+                    {type === 'registration'
+                      ? (language === 'en' ? 'Registration mails' : 'Registrierungs-Mails')
+                      : (language === 'en' ? 'Submission notifications' : 'Benachrichtigungen bei Einreichungen')}
                   </h3>
                   <p className="text-sm text-muted-foreground">
-                    {language === 'en'
-                      ? 'Choose who receives e-mail alerts when this form is submitted.'
-                      : 'Lege fest, wer bei einer Einreichung dieses Formulars per E-Mail informiert wird.'}
+                    {type === 'registration'
+                      ? (language === 'en'
+                        ? 'The confirmation mail to the registered person is sent on every acceptance. Optionally, owner and staff are notified as well.'
+                        : 'Die Bestätigungsmail an die registrierte Person wird bei jeder Annahme versendet. Optional werden zusätzlich Besitzer und Mitarbeiter benachrichtigt.')
+                      : (language === 'en'
+                        ? 'Choose who receives e-mail alerts when this form is submitted.'
+                        : 'Lege fest, wer bei einer Einreichung dieses Formulars per E-Mail informiert wird.')}
                   </p>
                 </div>
               </div>
@@ -714,6 +725,8 @@ const FormEditor = () => {
                     <Switch checked={notifyStaff} onCheckedChange={setNotifyStaff} />
                   </div>
 
+                  {type !== 'registration' && (
+                  <>
                   <div className="flex items-center justify-between gap-3 rounded-lg bg-muted/40 p-3">
                     <div>
                       <Label>{language === 'en' ? 'Delete answer after e-mail delivery' : 'Antwort nach E-Mail-Versand löschen'}</Label>
@@ -741,6 +754,8 @@ const FormEditor = () => {
                     </div>
                     <Switch id="reply-to-submitter" checked={Boolean(replyToEmailField)} onCheckedChange={handleReplyToSubmitterChange} />
                   </div>
+                  </>
+                  )}
 
                   <div className="flex items-center justify-between gap-3 rounded-lg bg-muted/40 p-3">
                     <div className="min-w-0">
@@ -772,6 +787,38 @@ const FormEditor = () => {
                     </div>
                   </div>
 
+                  {type === 'registration' ? (
+                    <div className="flex items-center justify-between gap-3 rounded-lg bg-muted/40 p-3">
+                      <div className="min-w-0">
+                        <Label>{language === 'en' ? 'Confirmation mail' : 'Bestätigungsmail'}</Label>
+                        <p className="text-xs text-muted-foreground">
+                          {confirmationMessageHtml || confirmationSubject
+                            ? (language === 'en' ? 'Custom subject or message active for the registration confirmation mail.' : 'Eigener Betreff oder Text für die Registrierungs-Bestätigungsmail aktiv.')
+                            : (language === 'en' ? 'The standard welcome mail with the login link is used.' : 'Es wird die Standard-Begrüßungsmail mit dem Anmeldelink verwendet.')}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {(confirmationMessageHtml || confirmationSubject) && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              setConfirmationMessageHtml(null);
+                              setConfirmationSubject(null);
+                            }}
+                            title={language === 'en' ? 'Reset to the standard subject and message' : 'Auf Standard-Betreff und -text zurücksetzen'}
+                          >
+                            {language === 'en' ? 'Reset' : 'Zurücksetzen'}
+                          </Button>
+                        )}
+                        <Button type="button" variant="outline" size="sm" onClick={() => setMessageEditorTarget('confirmation')}>
+                          {language === 'en' ? 'Edit' : 'Anpassen'}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                  <>
                   <div className="flex items-center justify-between gap-3 rounded-lg bg-muted/40 p-3">
                     <div>
                       <Label htmlFor="send-confirmation-copy">{language === 'en' ? 'Send confirmation copy to the form submitter' : 'Bestätigungskopie an den Absender des Formulares senden'}</Label>
@@ -823,14 +870,20 @@ const FormEditor = () => {
                       </Button>
                     </div>
                   </div>
+                  </>
+                  )}
 
                   <div className="flex items-center justify-between gap-3 rounded-lg bg-muted/40 p-3">
                     <div>
                       <Label htmlFor="override-sender">{language === 'en' ? 'Override sender name' : 'Absender überschreiben'}</Label>
                       <p className="text-xs text-muted-foreground">
-                        {language === 'en'
-                          ? 'Replaces the standard sender name of notification e-mails for this form. The sender e-mail always stays the standard configured under Administration → Connections.'
-                          : 'Ersetzt den Standard-Absendernamen der Benachrichtigungs-E-Mails dieses Formulares. Die Absender-E-Mail bleibt immer der unter Verwaltung → Verbindungen konfigurierte Standard.'}
+                        {type === 'registration'
+                          ? (language === 'en'
+                            ? 'Replaces the standard sender name of the registration confirmation mail. The sender e-mail always stays the standard configured under Administration → Connections.'
+                            : 'Ersetzt den Standard-Absendernamen der Registrierungs-Bestätigungsmail. Die Absender-E-Mail bleibt immer der unter Verwaltung → Verbindungen konfigurierte Standard.')
+                          : (language === 'en'
+                            ? 'Replaces the standard sender name of notification e-mails for this form. The sender e-mail always stays the standard configured under Administration → Connections.'
+                            : 'Ersetzt den Standard-Absendernamen der Benachrichtigungs-E-Mails dieses Formulares. Die Absender-E-Mail bleibt immer der unter Verwaltung → Verbindungen konfigurierte Standard.')}
                       </p>
                     </div>
                     <Switch id="override-sender" checked={overrideSender} onCheckedChange={setOverrideSender} />
@@ -859,8 +912,11 @@ const FormEditor = () => {
                     {replyToEmailField && (
                       <Badge variant="secondary">{language === 'en' ? `Reply-To: ${replyToEmailField.name}` : `Reply-To: ${replyToEmailField.name}`}</Badge>
                     )}
-                    {sendConfirmation && (
+                    {type !== 'registration' && sendConfirmation && (
                       <Badge variant="secondary">{language === 'en' ? 'Confirmation copy enabled' : 'Bestätigungskopie aktiv'}</Badge>
+                    )}
+                    {type === 'registration' && (confirmationMessageHtml || confirmationSubject) && (
+                      <Badge variant="secondary">{language === 'en' ? 'Custom confirmation mail' : 'Eigene Bestätigungsmail'}</Badge>
                     )}
                     {overrideSender && customFromName.trim() && (
                       <Badge variant="outline">
@@ -869,7 +925,7 @@ const FormEditor = () => {
                         {customFromName.trim()}
                       </Badge>
                     )}
-                    {!notifyOwner && !notifyStaff && (
+                    {!notifyOwner && !notifyStaff && type !== 'registration' && (
                       <Badge variant="outline">{language === 'en' ? 'No e-mail notifications' : 'Keine E-Mail-Benachrichtigungen'}</Badge>
                     )}
                   </div>
@@ -1144,10 +1200,14 @@ const FormEditor = () => {
           if (!next) setMessageEditorTarget(null);
         }}
         title={messageEditorTarget === 'confirmation'
-          ? (language === 'en' ? 'Edit confirmation message' : 'Bestätigungstext anpassen')
+          ? (type === 'registration'
+            ? (language === 'en' ? 'Edit confirmation mail' : 'Bestätigungsmail anpassen')
+            : (language === 'en' ? 'Edit confirmation message' : 'Bestätigungstext anpassen'))
           : (language === 'en' ? 'Edit notification message' : 'Benachrichtigungstext anpassen')}
         description={messageEditorTarget === 'confirmation'
-          ? (language === 'en' ? 'Compose the confirmation copy that is sent to the form submitter. Use blocks for dynamic content such as the answer table or individual fields.' : 'Gestalte die Bestätigungskopie, die an den Absender des Formulares gesendet wird. Nutze Blöcke für dynamische Inhalte wie die Antworttabelle oder einzelne Formularfelder.')
+          ? (type === 'registration'
+            ? (language === 'en' ? 'Compose the confirmation mail that is sent to the registered person after the acceptance was completed. Use blocks for dynamic content such as individual form fields.' : 'Gestalte die Bestätigungsmail, die nach abgeschlossener Annahme an die registrierte Person versendet wird. Nutze Blöcke für dynamische Inhalte wie einzelne Formularfelder.')
+            : (language === 'en' ? 'Compose the confirmation copy that is sent to the form submitter. Use blocks for dynamic content such as the answer table or individual fields.' : 'Gestalte die Bestätigungskopie, die an den Absender des Formulares gesendet wird. Nutze Blöcke für dynamische Inhalte wie die Antworttabelle oder einzelne Formularfelder.'))
           : (language === 'en' ? 'Compose the notification e-mail for owner and staff recipients. Use blocks for dynamic content such as the answer table or individual fields.' : 'Gestalte die Benachrichtigungs-E-Mail für Besitzer und Mitarbeiter-Empfänger. Nutze Blöcke für dynamische Inhalte wie die Antworttabelle oder einzelne Formularfelder.')}
         initialHtml={messageEditorTarget === 'confirmation'
           ? (confirmationMessageHtml ?? (type === 'registration' ? DEFAULT_REGISTRATION_CONFIRMATION_TEMPLATE_HTML : DEFAULT_CONFIRMATION_TEMPLATE_HTML))

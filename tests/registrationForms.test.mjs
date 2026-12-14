@@ -114,6 +114,21 @@ test('FormEditor hides the type switch and share/API settings for registration f
   assert.match(editor, /REGISTRATION_TOKENS/);
 });
 
+test('FormEditor: the registration confirmation mail is editable without the submission-copy gates', async () => {
+  const editor = await read('src/pages/FormEditor.tsx');
+  // Dedicated always-enabled confirmation mail row for registration forms —
+  // the backend sends the registration confirmation unconditionally, so it
+  // must not be gated behind the submission-copy toggle/reply-to chain.
+  assert.match(editor, /type === 'registration' \? \(\s*<div className="flex items-center justify-between gap-3 rounded-lg bg-muted\/40 p-3">/);
+  assert.match(editor, /Bestätigungsmail anpassen/);
+  // Save-time reply-to validation is a standard-form concern only.
+  assert.match(editor, /type !== 'registration' && sendConfirmation && !replyToEmailField/);
+  // The submission-copy flag is never persisted for registration forms.
+  assert.match(editor, /send_confirmation_to_submitter: type === 'registration' \? false : sendConfirmation/);
+  // Submission-copy-specific controls are hidden for registration forms.
+  assert.match(editor, /type !== 'registration' && \(\s*<>\s*<div className="flex items-center justify-between gap-3 rounded-lg bg-muted\/40 p-3">\s*<div>\s*<Label>\{language === 'en' \? 'Delete answer after e-mail delivery'/);
+});
+
 test('notification editor supports mode-specific additional tokens', async () => {
   const editor = await read('src/components/forms/NotificationMessageEditor.tsx');
   assert.match(editor, /additionalTokens\?: TemplateTokenDescriptor\[\]/);

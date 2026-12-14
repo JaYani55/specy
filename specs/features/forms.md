@@ -407,6 +407,15 @@ registrant submits, and its notification settings define the mails sent on accep
   - *Admin/staff notification*: the standard form notification pipeline
     (`notify_owner` / `notify_staff` + recipients, **off by default**) with the
     `$submissions` answer table incl. file links.
+- **Editor surface**: in the Form Editor the notification card renders as
+  *Registrierungs-Mails* for registration forms — the *Bestätigungsmail* row is
+  always editable (no submission-copy toggle/reply-to gating, the mail is sent
+  unconditionally) and opens the same `NotificationMessageEditor` modal with the
+  registration default templates and tokens. The submission-copy-specific
+  controls (reply-to submitter, delete-answer-after-mail, confirmation-copy
+  toggle) are hidden; `send_confirmation_to_submitter` is never persisted for
+  registration forms; the `custom_from_name` sender override applies to the
+  confirmation mail.
 - **Lifecycle**: revoking a link **archives** its registration form (answers retained);
   `?purge=true` hard-deletes link + form (answers and mail jobs cascade) and requires
   the server-enforced double opt-in `confirm=<form name>` — the organization panel
