@@ -87,6 +87,21 @@ grant execute on function public.list_my_sub_tenant_memberships() to authenticat
 
 -- ─── 3. Plugin visibility override (super-admin-managed) ─────────────────────
 
+-- CHECK constraints cannot contain subqueries, so the per-element validation
+-- lives in an IMMUTABLE helper (user-defined immutable functions are allowed
+-- in CHECK constraints). Empty array = every authenticated account → valid by
+-- definition (bool_and over zero rows is NULL → coalesced to true).
+create or replace function public.valid_plugin_required_roles(roles text[])
+returns boolean
+language sql
+immutable
+as $$
+  select roles is null or (
+    select coalesce(bool_and(length(btrim(role)) between 1 and 64), true)
+    from unnest(roles) as u(role)
+  )
+$$;
+
 alter table public.plugins
   add column if not exists required_roles text[] null;
 
@@ -97,9 +112,6 @@ begin
   ) then
     alter table public.plugins
       add constraint plugins_required_roles_check
-      check (required_roles is null or required_roles = '{}'::text[] or (
-        jsonb_typeof(to_jsonb(required_roles)) = 'array'
-        and (select bool_and(length(btrim(role)) between 1 and 64) from unnest(required_roles) as u(role))
-      ));
+      check (public.valid_plugin_required_roles(required_roles));
   end if;
 end $$;
