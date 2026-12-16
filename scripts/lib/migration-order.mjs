@@ -284,6 +284,15 @@ export const MIGRATION_ORDER_CORE = [
   // forms.sql (form_type enum, forms table), forms_answers.sql (submitted_via
   // check) and 202612080002 (tenant_registration_links for the new column).
   '202612130001_registration_forms.sql',
+  // Legacy-archive tenancy close-out: mentorbooking_events_archive was missed
+  // by the multi-tenant pass (no tenant columns, no RLS) — Supabase linter
+  // flags it as exposed. Adds owner_user_id/tenant_id (+FKs, DEFAULTs),
+  // backfills from company → product → coach, and applies the post-cutover
+  // hard-tenancy policy template. Needs companies/mentorbooking_products
+  // (created earlier), the tenancy helpers (202605240001/002) and the
+  // hard-tenancy helper semantics (202612010007). Placed ABOVE the repair
+  // RPC tail entry (202610120001 must stay LAST).
+  '202612160001_events_archive_tenant_rls.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification

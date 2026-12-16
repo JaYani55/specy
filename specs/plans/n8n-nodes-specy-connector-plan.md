@@ -1,9 +1,13 @@
 # Plan: `n8n-nodes-specy` — n8n Connector Package for Specy
 
-> **Status:** Scaffold created (2026-11-25) · reviewed 2026-11-25 (scope decisions: see
-> §6/§7 — webhook subsystem **implemented** same day, account-type work descoped) ·
-> connector phases below are pending. Next release cycle ships the scaffold alongside the
-> webhook feature; the `specyTrigger` node (§6) is the following deliverable.
+> **Status:** Implemented — the connector shipped in full as `v0.2.0` (2026-11-27); see
+> [`../changes/2026-11-27-n8n-nodes-specy-full-connector.md`](../changes/2026-11-27-n8n-nodes-specy-full-connector.md)
+> and the agent-facing contract [`../agents/n8n-integration.md`](../agents/n8n-integration.md).
+> Scope history: scaffold created 2026-11-25; reviewed 2026-11-25 (webhook subsystem
+> **implemented** same day, account-type work descoped). Core adjustments §7: pagination and
+> the `updated_since` filter implemented 2026-11-25; `?include=data` and `status`/`object_type`
+> filters remain open. The `specyTrigger` node (§6) shipped with v0.2.0; Spec attachments
+> remain a deferred Phase-3 item.
 > **Repository:** `plugins/n8n-nodes-specy/` — **separate git repository**, gitignored by the
 > core repo (same convention as Specy plugins). Intended upstream home:
 > `github.com/pluracon/n8n-nodes-specy`.

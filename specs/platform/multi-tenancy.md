@@ -263,6 +263,8 @@ The migration adds ownership metadata to the following tables:
 - `mentor_groups.tenant_id`
 - `mentorbooking_events.owner_user_id`
 - `mentorbooking_events.tenant_id`
+- `mentorbooking_events_archive.owner_user_id`
+- `mentorbooking_events_archive.tenant_id`
 - `mentorbooking_notifications.tenant_id`
 - `mentorbooking_products.owner_user_id`
 - `mentorbooking_products.tenant_id`
@@ -405,6 +407,7 @@ This helper centralizes the common rule:
 - `employers`
 - `mentor_groups`
 - `mentorbooking_events`
+- `mentorbooking_events_archive` (close-out 2026-12-16 — missed by the first pass)
 - `mentorbooking_notifications`
 - `mentorbooking_products`
 - `page_schema_templates`
@@ -1310,6 +1313,7 @@ Recommended next steps:
 - `employers`
 - `mentor_groups`
 - `mentorbooking_events`
+- `mentorbooking_events_archive`
 - `mentorbooking_notifications`
 - `mentorbooking_products`
 - `page_schema_templates`

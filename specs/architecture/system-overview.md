@@ -166,7 +166,7 @@ All database tables are defined as plain SQL files under `migrations/`. They are
 | `mentorbooking_products.sql` | Booking products / pillars (`public.mentorbooking_products`). FK to `products`. |
 | `pages.sql` | Renames `products` → `pages`, adds `schema_id` FK to `page_schemas`, and renames the FK constraint on `mentorbooking_products`. **Must run after `mentorbooking_products.sql`** so the constraint to rename already exists. |
 | `mentorbooking_events.sql` | Event scheduling table. FKs to `employers` and `mentorbooking_products`. Uses `update_event_status` and `update_event_status_on_request` trigger functions. |
-| `mentorbooking_events_archive.sql` | Archived events table. Same FK requirements as `mentorbooking_events`. |
+| `mentorbooking_events_archive.sql` | Archived events table. Same FK requirements as `mentorbooking_events`. Tenancy columns + RLS land via `202612160001_events_archive_tenant_rls.sql`. |
 | `mentorbooking_notifications.sql` | Per-user event notifications. FK to `user_profile`. |
 | `agent_logs.sql` | Page-builder AI agent request/response log. FK to `page_schemas`. |
 | `agent_logs_hardening.sql` | Tightens `agent_logs` access so only `super-admin` can read/delete operational logs. |
@@ -182,6 +182,7 @@ All database tables are defined as plain SQL files under `migrations/`. They are
 | `202610040007_product_object_api_access.sql` | Adds source-owned API visibility preferences for generated Product Objects while preserving page publication and schema-registration gates. |
 | `202610050001_backfill_event_registration_capacity.sql` | Backfills typed Event registration/capacity fields from explicit, recognized legacy values and refreshes generated Product Objects via Event triggers. |
 | `202610050002_product_delete_with_events.sql` | Adds tenant/version-checked hard Product deletion with linked active Events, archived Event history, Event Pages, Product Page, and generated Object cleanup. |
+| `202612160001_events_archive_tenant_rls.sql` | Close-out: adds `owner_user_id`/`tenant_id` (+FKs, DEFAULTs), backfills from company → product → coach, and enables RLS on the legacy archive with the post-cutover hard-tenancy policy template. |
 | `202610050003_product_object_api_independent_from_pages.sql` | Makes generated Product Object API access follow Object settings independently from Page publication/schema registration. |
 | `objects.sql` | Arbitrarily-definable data objects (`public.objects`). Each row stores a schema JSONB (field definitions) and a data JSONB payload. Access controlled via `requires_auth` and `api_enabled`. Admin/super-admin can write; super-admin can delete. Uses `set_current_timestamp_updated_at` trigger. |
 | `system_config.sql` | Generic key/value store for non-sensitive runtime settings such as storage configuration and communication-log verbosity. |

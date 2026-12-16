@@ -1,6 +1,6 @@
 # Objects × Products integration plan
 
-**Status:** Baseline implemented. Migrations through `202610040005_product_object_projection.sql` have been deployed and tested per the current rollout report. Follow-up migration `202610040006_product_event_dynamic_data_contract.sql` adds the Page/Object delivery boundary and structured Event registration/capacity; it requires its own rollout.
+**Status:** Implemented (status refresh 2026-12-15). Migrations through `202610040005_product_object_projection.sql` have been deployed and tested per the current rollout report. Follow-up migration `202610040006_product_event_dynamic_data_contract.sql` (Page/Object delivery boundary, structured Event registration/capacity) and `202610040007_product_object_api_access.sql` are implemented and registered in the migration order, with `202610050001–004` building on them; only live-DB deployment confirmation (via `public.deployment_state` / `npm run state:recheck`) remains outstanding.
 **Owner:** Core CMS.  
 **Scope:** Product Objects are the dynamic read model for Product/Event operational data; Pages own editorial content and publication/revalidation transport. Product/Event rows remain operational sources of truth.
 

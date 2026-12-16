@@ -1,6 +1,6 @@
 # Event integration — focused implementation plan
 
-**Status:** Focused MVP and migrations through `202610040005_product_object_projection.sql` are reported deployed and tested. Follow-up migration `202610040006_product_event_dynamic_data_contract.sql` remains to be rolled out.
+**Status:** Implemented (status refresh 2026-12-15). Migrations through `202610040005_product_object_projection.sql` are reported deployed and tested. Follow-up migration `202610040006_product_event_dynamic_data_contract.sql` is implemented and registered in the migration order (change record `../changes/2026-10-04-product-event-dynamic-data-contract.md`), with `202610040007` and `202610050001–004` building on it; only live-DB deployment confirmation (via `public.deployment_state` / `npm run state:recheck`) remains outstanding.
 **Relationship to the broader plan:** This is a customer-focused slice of [`PRODUCT-INTEGRATION.md`](PRODUCT-INTEGRATION.md), not completion of its staff, CRM, event rebuild, or legacy-migration scope.
 
 ## 1. Goal and recommendation
