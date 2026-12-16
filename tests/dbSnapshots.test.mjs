@@ -10,7 +10,7 @@
 import { describe, it, after } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { existsSync, mkdtempSync, rmSync, readdirSync, readFileSync } from 'fs';
-import { join } from 'path';
+import { join, basename, dirname } from 'path';
 import { tmpdir } from 'os';
 
 import {
@@ -296,7 +296,12 @@ describe('createActionLog', () => {
   it('writes header, entries and final status to /data/logs', () => {
     const root = join(tempRoot, 'action-log');
     const startedLog = createActionLog('test-action', { root, meta: { project: 'ref_123' } });
-    assert.equal(startedLog.file, join(root, 'data', 'logs', `${timestampSlug()}_test-action.log`));
+    // Filename naming contract: <timestamp-slug>_test-action.log in the
+    // action's own root's /data/logs. The slug is 1-second-resolution and
+    // derived INSIDE createActionLog — recomputing timestampSlug() here would
+    // race the second boundary (flaky), so assert the shape instead.
+    assert.match(basename(startedLog.file), /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_test-action\.log$/);
+    assert.equal(dirname(startedLog.file), join(root, 'data', 'logs'));
     startedLog.entry('did something');
     startedLog.entry('did something else');
     startedLog.finish('applied', '2 steps');
