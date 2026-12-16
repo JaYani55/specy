@@ -179,7 +179,7 @@ Table `pluradash.workspace_repos` maps GitHub repositories to tenant workspaces:
 | `created_at` / `updated_at` | timestamptz | auto-managed |
 
 - Unique constraint on `(workspace_id, github_repo_id)`.
-- Backward-compatible view `pluradash.pluradash_workspace_repos`.
+- Backward-compatible view `pluradash.pluradash_workspace_repos` — defined with `security_invoker = true` (migration `035_workspace_repos_view_security_invoker.sql`), so it enforces the querying user's permissions and the table's RLS instead of the view owner's.
 
 RLS policies:
 
