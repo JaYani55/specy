@@ -15,6 +15,7 @@ export interface TenantOption {
 interface TenantMembershipRow {
   tenant_id: string;
   is_tenant_admin: boolean;
+  sub_tenant_id?: string | null;
 }
 
 interface TenantRow {
@@ -142,7 +143,7 @@ export const getTenantOptions = async (): Promise<TenantOption[]> => {
 
   const { data: memberships, error: membershipsError } = await supabase
     .from('tenant_users')
-    .select('tenant_id, is_tenant_admin')
+    .select('tenant_id, is_tenant_admin, sub_tenant_id')
     .eq('user_id', userId)
     .eq('status', 'active');
 
@@ -151,11 +152,15 @@ export const getTenantOptions = async (): Promise<TenantOption[]> => {
   }
 
   const membershipRows = (memberships ?? []) as TenantMembershipRow[];
+  // Chunk 1.7 (D40/CI-31): the console switcher lists ROOT memberships only.
+  // Sub-tenant-scoped memberships are SSO identities — they surface exclusively
+  // through the /onboarding overview cards, never as switchable workspaces.
+  const rootMemberships = membershipRows.filter((membership) => !membership.sub_tenant_id);
   const tenantMap = new Map(
     visibleTenants.map((tenant) => [tenant.id, tenant]),
   );
 
-  return membershipRows
+  return rootMemberships
     .map((membership) => {
       const tenant = tenantMap.get(membership.tenant_id);
       if (!tenant) {

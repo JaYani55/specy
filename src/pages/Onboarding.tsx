@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Building2, Link2, Loader2, Plus, RefreshCw } from 'lucide-react';
+import { Building2, ExternalLink, Link2, Loader2, Plus, RefreshCw } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,16 +10,24 @@ import { useActiveWorkspace } from '@/contexts/ActiveWorkspaceContext';
 import {
   createSelfWorkspace,
   fetchWorkspaceState,
+  switchActiveMembership,
   type WorkspaceState,
 } from '@/services/selfWorkspaceService';
 import { toast } from 'sonner';
+import { supabase } from '@/lib/supabase';
 
 /**
- * Onboarding screen for workspace-less users (Chunk 1.6 Phase C, CI-25):
- * shown when no active workspace membership resolves — e.g. after being
- * removed from a workspace. Offers the personal fallback workspace, self-
- * service workspace creation (when the super-admin option allows it) and
- * joining via invitation link. German UI (K22).
+ * Onboarding screen — two variants (Chunk 1.6 Phase C CI-25 + Chunk 1.7 §2.4,
+ * D34: one screen, two variants):
+ *
+ * - Claim-less recovery: the active workspace membership ended — personal
+ *   fallback workspace, self-service creation (flag-gated), invite link.
+ * - Sub-tenant workspace overview: a sub-tenant-scoped session (SSO identity)
+ *   has no console surface; this screen lists the sub-workspaces the account
+ *   is a member of (cross-tenant), lets it re-mint into one of them, create
+ *   an INDEPENDENT own workspace (no sub-tenant association, CI-37), or fall
+ *   back to the personal workspace. No content routes mount here (German UI,
+ *   K22).
  */
 export default function Onboarding() {
   const { user } = useAuth();
@@ -31,6 +39,7 @@ export default function Onboarding() {
   const [name, setName] = useState('');
   const [creating, setCreating] = useState(false);
   const [inviteLink, setInviteLink] = useState('');
+  const [switching, setSwitching] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -53,8 +62,31 @@ export default function Onboarding() {
     };
   }, [user?.id]);
 
-  const openPersonalWorkspace = () => {
+  /** Chunk 1.7 CI-38: switches the full (tenant, sub-tenant) pointer pair; the
+   *  claims re-mint on the forced session refresh. Sub-tenant targets keep the
+   *  console on this overview (an SSO identity has no content surface); root
+   *  targets open the console workspace. */
+  const openSubWorkspace = async (tenantId: string, subTenantId: string) => {
+    if (switching) return;
+    setSwitching(subTenantId);
+    try {
+      await switchActiveMembership(tenantId, subTenantId);
+      await supabase.auth.refreshSession();
+      await refresh();
+      toast.success('Zugang aktiviert.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Der Zugang konnte nicht aktiviert werden.');
+    } finally {
+      setSwitching(null);
+    }
+  };
+
+  const openPersonalWorkspace = async () => {
     if (!state?.personalWorkspaceId) return;
+    try {
+      await switchActiveMembership(state.personalWorkspaceId, null);
+      await supabase.auth.refreshSession();
+    } catch { /* pre-Chunk-1.7 deployments: the local switch still works */ }
     setActiveTenantId(state.personalWorkspaceId);
     navigate('/', { replace: true });
   };
@@ -92,9 +124,11 @@ export default function Onboarding() {
             Willkommen zurück
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            {state?.hasActiveMembership
-              ? 'Du bist Mitglied in einem Arbeitsbereich. Du kannst hier jederzeit einen eigenen Arbeitsbereich erstellen oder über einen Einladungslink beitreten.'
-              : 'Deine bisherige Arbeitsbereich-Mitgliedschaft ist nicht mehr aktiv. Richte deinen Arbeitsbereich ein oder tritt einem bestehenden bei.'}
+            {state?.hasSubTenantMemberships
+              ? 'Dieses Konto ist als externer Zugang für Arbeitsbereiche verbunden. Es hat keinen Console-Zugriff auf deren Inhalte.'
+              : state?.hasActiveMembership
+                ? 'Du bist Mitglied in einem Arbeitsbereich. Du kannst hier jederzeit einen eigenen Arbeitsbereich erstellen oder über einen Einladungslink beitreten.'
+                : 'Deine bisherige Arbeitsbereich-Mitgliedschaft ist nicht mehr aktiv. Richte deinen Arbeitsbereich ein oder tritt einem bestehenden bei.'}
           </p>
         </div>
 
@@ -106,6 +140,45 @@ export default function Onboarding() {
           </Card>
         ) : (
           <>
+            {state?.subTenantMemberships && state.subTenantMemberships.length > 0 && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-lg">Externe Zugänge</CardTitle>
+                  <CardDescription>
+                    Sub-Arbeitsbereiche, in denen dieses Konto als Zugang für externe Anwendungen hinterlegt ist. Die Auswahl aktiviert den Zugang (SSO); Inhalte bleiben über die Schnittstellen der jeweiligen Anwendung erreichbar.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-2">
+                  {state.subTenantMemberships.map((membership) => (
+                    <button
+                      key={membership.sub_tenant_id}
+                      type="button"
+                      className="w-full flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-left text-sm hover:bg-muted/60 disabled:opacity-60"
+                      disabled={switching !== null}
+                      onClick={() => void openSubWorkspace(membership.tenant_id, membership.sub_tenant_id)}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <ExternalLink className="h-4 w-4 shrink-0 text-muted-foreground" />
+                        <span className="truncate">
+                          <span className="font-medium">{membership.sub_tenant_name ?? membership.sub_tenant_id}</span>
+                          {membership.tenant_name && (
+                            <span className="block text-xs text-muted-foreground truncate">
+                              {membership.tenant_name}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      {switching === membership.sub_tenant_id ? (
+                        <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                      ) : (
+                        <span className="text-xs text-muted-foreground shrink-0">Aktivieren</span>
+                      )}
+                    </button>
+                  ))}
+                </CardContent>
+              </Card>
+            )}
+
             {state?.personalWorkspaceId && (
               <Card>
                 <CardHeader>

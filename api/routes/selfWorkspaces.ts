@@ -14,7 +14,15 @@
  * GET /api/workspace-state — onboarding state for the /onboarding screen
  *   (CI-25): whether an active membership exists, whether the stored
  *   active_tenant_id is orphaned (kicked-out scenario), the personal
- *   fallback workspace, and whether self-service creation is allowed.
+ *   fallback workspace, whether self-service creation is allowed, and —
+ *   Chunk 1.7 (§2.4/D41) — every active sub-tenant membership of the account
+ *   (cross-tenant, via the RLS-independent SECURITY DEFINER RPC
+ *   list_my_sub_tenant_memberships) for the overview cards + switcher footer.
+ *
+ * Audience exemption (Chunk 1.7 CI-41): this route (and POST /api/tenants/self)
+ * deliberately requires NO console audience entitlement — it is the onboarding
+ * surface's own plumbing and must serve sub-tenant-scoped sessions, whose
+ * tokens omit the console audience.
  */
 import { Hono } from 'hono';
 import { requireAuthSession } from '../lib/auth';
@@ -41,6 +49,39 @@ interface TenantRow {
   id: string;
   name: string | null;
   slug: string | null;
+}
+
+export interface SubTenantMembershipView {
+  tenant_id: string;
+  tenant_name: string | null;
+  sub_tenant_id: string;
+  sub_tenant_name: string | null;
+  created_at: string;
+}
+
+/**
+ * Loads every ACTIVE sub-tenant membership of the account — cross-tenant,
+ * including explicit (non-user-bound) sub-workspaces. Must use the USER
+ * client: the SECURITY DEFINER RPC resolves the caller via current_user_id(),
+ * which is NULL under an admin client.
+ */
+async function loadSubTenantMemberships(env: Env, authToken: string): Promise<SubTenantMembershipView[]> {
+  // `authToken` is always the verified/exchanged session (VerifiedAuthSession.token).
+  const userClient = await createSupabaseClient(env, authToken);
+  const { data, error } = await userClient.rpc('list_my_sub_tenant_memberships');
+  if (error) {
+    // Mid-window installs may not have the RPC yet — the overview degrades to
+    // an empty list instead of failing the whole workspace state.
+    console.error('list_my_sub_tenant_memberships failed:', error);
+    return [];
+  }
+  return ((data ?? []) as SubTenantMembershipView[]).map((row) => ({
+    tenant_id: row.tenant_id,
+    tenant_name: row.tenant_name,
+    sub_tenant_id: row.sub_tenant_id,
+    sub_tenant_name: row.sub_tenant_name,
+    created_at: row.created_at,
+  }));
 }
 
 async function loadWorkspaceState(env: Env, userId: string) {
@@ -105,11 +146,63 @@ selfWorkspaces.get('/workspace-state', async (c) => {
   if (!auth.userId) return c.json({ error: 'Authentication required.' }, 401);
 
   try {
-    const state = await loadWorkspaceState(c.env, auth.userId);
-    return c.json(state);
+    const [state, subTenantMemberships] = await Promise.all([
+      loadWorkspaceState(c.env, auth.userId),
+      auth.token ? loadSubTenantMemberships(c.env, auth.token) : Promise.resolve([] as SubTenantMembershipView[]),
+    ]);
+    // Chunk 1.7 (§2.4): sub-tenant-scoped sessions carry NO tenant claims in
+    // the token but DO hold active memberships — the membership-derived flag
+    // must consider them, or the overview screen would misread a
+    // sub-tenant-only account as workspace-less.
+    return c.json({
+      ...state,
+      subTenantMemberships,
+      hasSubTenantMemberships: subTenantMemberships.length > 0,
+      hasActiveMembership: state.hasActiveMembership || subTenantMemberships.length > 0,
+    });
   } catch (error) {
     console.error('workspace-state failed:', error);
     return c.json({ error: 'Arbeitsbereich-Status konnte nicht geladen werden.' }, 500);
+  }
+});
+
+// POST /api/workspace-state/switch — pair switch for the /onboarding
+// overview cards (Chunk 1.7 CI-38): switches (active_tenant_id,
+// active_sub_tenant_id) atomically via the sanctioned SECURITY DEFINER RPC.
+// Audience-exempt like the rest of the onboarding plumbing (CI-41) — the
+// RPC itself re-validates the membership pair at the DB layer.
+selfWorkspaces.post('/workspace-state/switch', async (c) => {
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+  if (!auth.userId) return c.json({ error: 'Authentication required.' }, 401);
+  if (!auth.token) return c.json({ error: 'Authentication required.' }, 401);
+
+  const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
+  const tenantId = typeof body?.tenantId === 'string' ? body.tenantId : '';
+  const subTenantId = typeof body?.subTenantId === 'string' && body.subTenantId ? body.subTenantId : null;
+  if (!/^[0-9a-f-]{36}$/i.test(tenantId)) {
+    return c.json({ error: 'Eine gültige Arbeitsbereich-ID ist erforderlich.' }, 400);
+  }
+  if (subTenantId && !/^[0-9a-f-]{36}$/i.test(subTenantId)) {
+    return c.json({ error: 'Eine gültige Sub-Arbeitsbereich-ID ist erforderlich.' }, 400);
+  }
+
+  try {
+    // The RPC resolves the caller via current_user_id() — admin clients carry
+    // no `sub`, so the USER client is required.
+    const userClient = await createSupabaseClient(c.env, auth.token);
+    const { error } = await userClient.rpc('switch_active_membership', {
+      p_tenant_id: tenantId,
+      p_sub_tenant_id: subTenantId,
+    });
+    if (error) {
+      console.error('switch_active_membership failed:', error);
+      return c.json({ error: 'Kein aktive Mitgliedschaft im Zielausmaß.' }, 403);
+    }
+    return c.json({ switched: true, tenantId, subTenantId });
+  } catch (error) {
+    console.error('workspace-state switch failed:', error);
+    return c.json({ error: 'Der Arbeitsbereich konnte nicht gewechselt werden.' }, 500);
   }
 });
 

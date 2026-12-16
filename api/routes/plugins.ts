@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
-import { createSupabaseClient, type Env } from '../lib/supabase';
+import { requireAnyJwtRole } from '../lib/auth';
+import { createSupabaseAdminClient, createSupabaseClient, type Env } from '../lib/supabase';
 import { getRegisteredPluginMetadata } from '../plugin-metadata';
 
 const plugins = new Hono<{ Bindings: Env }>();
@@ -17,6 +18,27 @@ interface PluginRow {
   installed_at: string | null;
   created_at: string;
   updated_at: string;
+  /**
+   * Chunk 1.7 (§2.7/D43): super-admin-managed visibility override. NULL =
+   * plugin-declared access.anyRole baseline; [] = every authenticated
+   * account; non-empty = any-of match against the JWT user_roles.
+   */
+  required_roles: string[] | null;
+}
+
+function normalizeRequiredRoles(value: unknown): { error?: string; roles?: string[] | null } {
+  if (value === null || value === undefined) return { roles: null };
+  if (!Array.isArray(value)) return { error: 'requiredRoles muss eine Liste von Rollennamen sein.' };
+  const roles: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string' || !entry.trim() || entry.trim().length > 64) {
+      return { error: 'Rollen müssen nicht-leere Strings mit maximal 64 Zeichen sein.' };
+    }
+    const trimmed = entry.trim();
+    if (roles.includes(trimmed)) continue;
+    roles.push(trimmed);
+  }
+  return { roles };
 }
 
 /**
@@ -31,7 +53,7 @@ plugins.get('/', async (c) => {
   const { data, error } = await supabase
     .from('plugins')
     .select(
-      'slug, name, version, description, author_name, author_url, license, repo_url, status, installed_at, created_at, updated_at'
+      'slug, name, version, description, author_name, author_url, license, repo_url, status, installed_at, created_at, updated_at, required_roles'
     )
     .order('name', { ascending: true });
 
@@ -58,6 +80,7 @@ plugins.get('/', async (c) => {
       installed_at: p.installed_at,
       created_at: p.created_at,
       updated_at: p.updated_at,
+      required_roles: p.required_roles ?? null,
     })),
     registry: metadata.map((entry) => ({
       pluginId: entry.pluginId,
@@ -70,6 +93,55 @@ plugins.get('/', async (c) => {
         : null,
       capabilities: entry.capabilities,
     })),
+  });
+});
+
+/**
+ * PATCH /api/plugins/:slug/visibility — super-admin only (Chunk 1.7 §2.7/D43).
+ *
+ * Sets the visibility override for one plugin: which `user_roles` admit (and
+ * make visible) the plugin in the console. Enforcement is CLAIM-based here —
+ * the existing `admin_update_plugins` RLS policy also admits `admin`, and
+ * Postgres column grants cannot distinguish super-admin sessions (they
+ * connect as the same `authenticated` PostgREST role); the route is the
+ * authority, writing ONLY `required_roles`.
+ *
+ * Body: { requiredRoles: string[] | null } — null resets to the plugin-
+ * declared baseline; an empty array makes the plugin visible to every
+ * authenticated account; a non-empty array is an any-of match.
+ *
+ * Boundary: visibility only — Worker route gates, RLS and hooks are never
+ * relaxed by this override (CI-45).
+ */
+plugins.patch('/:slug/visibility', async (c) => {
+  const auth = await requireAnyJwtRole(c, ['super-admin']);
+  if (auth instanceof Response) return auth;
+
+  const slug = c.req.param('slug');
+  const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
+  if (!body || !('requiredRoles' in body)) {
+    return c.json({ error: 'requiredRoles ist erforderlich (null = Plugin-Baseline).' }, 400);
+  }
+
+  const normalized = normalizeRequiredRoles(body.requiredRoles);
+  if (normalized.error) return c.json({ error: normalized.error }, 400);
+
+  const admin = await createSupabaseAdminClient(c.env);
+  const { data, error } = await admin
+    .from('plugins')
+    .update({ required_roles: normalized.roles ?? null })
+    .eq('slug', slug)
+    .select('slug, required_roles')
+    .single();
+
+  if (error || !data) {
+    console.error('[plugins] visibility update failed:', error);
+    return c.json({ error: 'Die Sichtbarkeit konnte nicht gespeichert werden.' }, error?.code === 'PGRST116' ? 404 : 500);
+  }
+
+  return c.json({
+    slug: (data as { slug: string }).slug,
+    required_roles: (data as { required_roles: string[] | null }).required_roles,
   });
 });
 

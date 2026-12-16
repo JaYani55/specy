@@ -618,12 +618,19 @@ export interface PluginRegistration {
   installed_at: string | null;
   created_at: string;
   updated_at: string;
+  /**
+   * Chunk 1.7 (§2.7/D43): super-admin-managed role-visibility override.
+   * null = plugin-declared `access.anyRole` baseline; [] = every
+   * authenticated account; non-empty = any-of match against `user_roles`.
+   */
+  required_roles: string[] | null;
 }
 
 /** Input type for registering a new plugin (INSERT). */
 export type PluginRegistrationInsert = Omit<
   PluginRegistration,
-  'id' | 'created_at' | 'updated_at' | 'installed_at' | 'status' | 'config' | 'config_schema' | 'error_message'
+  | 'id' | 'created_at' | 'updated_at' | 'installed_at' | 'status' | 'config' | 'config_schema' | 'error_message'
+  | 'required_roles'
 > & {
   status?: PluginRegistration['status'];
   config_schema?: PluginConfigFieldDefinition[];

@@ -5,6 +5,7 @@ import { fetchWorkspaceState } from "./services/selfWorkspaceService";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, useTheme } from "./contexts/ThemeContext";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { PluginVisibilityProvider, usePluginVisibility } from "./contexts/PluginVisibilityContext";
 import { ActiveWorkspaceProvider, useActiveWorkspace } from "./contexts/ActiveWorkspaceContext";
 import { DataProvider } from "./contexts/DataContext";
 import { FeatureFlagsProvider, useFeatureFlags } from "./contexts/FeatureFlagsContext";
@@ -76,6 +77,7 @@ import { getDefaultLandingPath, getStoredSetting, resolveDefaultLandingView } fr
 // Plugin loader — provides build-time routes from installed plugins
 import { getPluginPublicRoutes, getPluginRoutes } from "./plugins/loader";
 import type { PluginFeatureFlagState } from "./plugins/loader";
+import { readSessionScope, isSubTenantScopedScope } from '@/lib/sessionScope';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -170,32 +172,53 @@ const WorkspaceOnboardingGuard = () => {
   useEffect(() => {
     if (!user || loading) return;
 
-    // Self-heal: on /onboarding with a real workspace (or platform role), go back.
-    if (location.pathname === '/onboarding') {
-      if (!loadError && (options.length > 0 || isPlatformAdmin)) {
-        navigate('/', { replace: true });
-      }
-      return;
-    }
-
-    if (loadError || options.length > 0 || isPlatformAdmin) return;
-
-    // Client resolution says "no workspace" — confirm with the server before
-    // redirecting. Server unreachable → never trap the user.
-    if (checkingRef.current) return;
-    checkingRef.current = true;
-    fetchWorkspaceState()
-      .then((state) => {
-        if (!state.hasActiveMembership && !location.pathname.startsWith('/onboarding')) {
+    // Chunk 1.7 (CI-31): the gating keys on the ACTIVE membership's scope
+    // (the sub_tenant_id CLAIM — authoritative even for legacy tokens that
+    // still carry a stale specy-console audience), never on the account.
+    // A sub-tenant-scoped session has no console surface: the onboarding
+    // workspace-overview replaces the app shell. A user with a root
+    // membership elsewhere (personal workspace, own workspace, team) is
+    // exempt — the claim pair is per-session, not per-account.
+    let cancelled = false;
+    const evaluate = async () => {
+      const scope = await readSessionScope();
+      if (cancelled) return;
+      if (isSubTenantScopedScope(scope)) {
+        if (!location.pathname.startsWith('/onboarding')) {
           navigate('/onboarding', { replace: true });
         }
-      })
-      .catch(() => {
-        /* resolution failed — keep the user where they are */
-      })
-      .finally(() => {
-        checkingRef.current = false;
-      });
+        return;
+      }
+
+      // Self-heal: on /onboarding with a real workspace (or platform role), go back.
+      if (location.pathname === '/onboarding') {
+        if (!loadError && (options.length > 0 || isPlatformAdmin)) {
+          navigate('/', { replace: true });
+        }
+        return;
+      }
+
+      if (loadError || options.length > 0 || isPlatformAdmin) return;
+
+      // Client resolution says "no workspace" — confirm with the server before
+      // redirecting. Server unreachable → never trap the user.
+      if (checkingRef.current) return;
+      checkingRef.current = true;
+      fetchWorkspaceState()
+        .then((state) => {
+          if (!state.hasActiveMembership && !location.pathname.startsWith('/onboarding')) {
+            navigate('/onboarding', { replace: true });
+          }
+        })
+        .catch(() => {
+          /* resolution failed — keep the user where they are */
+        })
+        .finally(() => {
+          checkingRef.current = false;
+        });
+    };
+    void evaluate();
+    return () => { cancelled = true; };
   }, [user, loading, loadError, options.length, isPlatformAdmin, location.pathname, navigate]);
 
   return null;
@@ -206,6 +229,7 @@ const AppContent = () => {
   const { user, loading } = useAuth();
   const { flags } = useFeatureFlags();
   const pluginFeatureFlags = flags as PluginFeatureFlagState;
+  const pluginVisibility = usePluginVisibility();
 
   if (loading) {
     return <LoadingState fullHeight={true} />;
@@ -391,7 +415,7 @@ const AppContent = () => {
           <Route path="/plugins" element={<ProtectedRoute requiredRole="admin"><Plugins /></ProtectedRoute>} />
 
           {/* Dynamic plugin routes (build-time, from src/plugins/registry.ts) */}
-          {getPluginRoutes(user?.roles ?? [], pluginFeatureFlags).map((r) => (
+          {getPluginRoutes(user?.roles ?? [], pluginFeatureFlags, pluginVisibility.overrides).map((r) => (
             <Route
               key={r.path}
               path={r.path}
@@ -466,11 +490,13 @@ const App = () => {
         <FeatureFlagsProvider>
         <BrowserRouter>
           <AuthProvider>
+            <PluginVisibilityProvider>
             <ActiveWorkspaceProvider>
               <DataProvider>
                 <AppContent />
               </DataProvider>
             </ActiveWorkspaceProvider>
+            </PluginVisibilityProvider>
           </AuthProvider>
         </BrowserRouter>
         </FeatureFlagsProvider>

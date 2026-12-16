@@ -69,7 +69,17 @@ export interface LinkCreateInput {
   tenant_roles?: unknown;
   max_registrations?: unknown;
   expires_at?: unknown;
+  member_level?: unknown;
 }
+
+/**
+ * Permission level of a registration link (Chunk 1.7 §2.2 / D37): the level
+ * answers WHERE the accepted membership lives —
+ *   'benutzer' → user_bound sub-workspace (SSO identity, no console),
+ *   'team'     → workspace root scope (staff tier, console access).
+ * The link's tenant_roles answer WHAT the identity may do.
+ */
+export type LinkMemberLevel = 'benutzer' | 'team';
 
 export interface NormalizedLinkCreateInput {
   label: string;
@@ -77,6 +87,7 @@ export interface NormalizedLinkCreateInput {
   tenantRoles: string[];
   maxRegistrations: number | null;
   expiresAt: string | null;
+  memberLevel: LinkMemberLevel;
 }
 
 /**
@@ -135,6 +146,21 @@ export function validateLinkCreateInput(input: LinkCreateInput): { error: string
     expiresAt = new Date(input.expires_at).toISOString();
   }
 
+  // Permission level (D37). Default 'benutzer' = today's per-registration
+  // behavior (legacy links without a level behave identically). A fixed
+  // sub-tenant link can never confer workspace access — 'team' + sub_tenant_id
+  // is rejected here AND by the DB check constraint (CI-43).
+  let memberLevel: LinkMemberLevel = 'benutzer';
+  if (input.member_level !== undefined && input.member_level !== null) {
+    if (input.member_level !== 'benutzer' && input.member_level !== 'team') {
+      return { error: 'member_level muss "benutzer" oder "team" sein.' };
+    }
+    if (input.member_level === 'team' && subTenantId) {
+      return { error: 'Ein verknüpfter Sub-Arbeitsbereich kann nur als Benutzer-Zugang vergeben werden.' };
+    }
+    memberLevel = input.member_level;
+  }
+
   return {
     value: {
       label,
@@ -142,6 +168,7 @@ export function validateLinkCreateInput(input: LinkCreateInput): { error: string
       tenantRoles: roles,
       maxRegistrations,
       expiresAt,
+      memberLevel,
     },
   };
 }

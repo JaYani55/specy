@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   ShieldAlert,
   Globe,
+  Eye,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -54,6 +55,9 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { toast } from 'sonner';
 import { ImageUploader } from '@/components/pagebuilder/ImageUploader';
 import { usePermissions } from '@/hooks/usePermissions';
+import { updatePluginVisibility } from '@/services/pluginVisibilityService';
+import { usePluginVisibility } from '@/contexts/PluginVisibilityContext';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   buildPluginSecretName,
   fetchPlugins,
@@ -181,7 +185,8 @@ function toPublicConfigValues(plugin: PluginRegistration): Record<string, string
 // ─── Page ──────────────────────────────────────────────────────────────────────
 export default function Plugins() {
   const navigate = useNavigate();
-  const { canManagePlugins } = usePermissions();
+  const { canManagePlugins, isSuperAdmin } = usePermissions();
+  const { reload: reloadVisibility } = usePluginVisibility();
 
   const [plugins, setPlugins] = useState<PluginRegistration[]>([]);
   const [loading, setLoading] = useState(true);
@@ -263,6 +268,13 @@ export default function Plugins() {
   }, []);
 
   useEffect(() => { loadPlugins(); }, [loadPlugins]);
+
+  /** Re-fetches the plugin rows (updated `required_roles`) and the visibility
+   *  override map so sidebar/routing react immediately (Chunk 1.7 §2.7). */
+  const handleVisibilitySaved = useCallback(() => {
+    void loadPlugins();
+    void reloadVisibility();
+  }, [loadPlugins, reloadVisibility]);
 
   useEffect(() => {
     const loadTenantOptions = async () => {
@@ -631,10 +643,12 @@ export default function Plugins() {
               runtimePlugin={runtimePluginBySlug.get(plugin.slug) ?? null}
               tenantLabel={plugin.tenant_id ? (tenantNames[plugin.tenant_id] ?? null) : null}
               isActive={!isWebappRegistration(plugin) && runtimePlugins.some((r) => r.id === plugin.slug)}
+              isSuperAdmin={isSuperAdmin}
               onConfig={isWebappRegistration(plugin) ? undefined : () => openConfig(plugin)}
               onManageWebappTenant={isWebappRegistration(plugin) ? () => openWebappTenantDialog(plugin) : undefined}
               onToggle={() => handleToggleStatus(plugin)}
               onDelete={() => setDeleteTarget(plugin)}
+              onVisibilitySaved={handleVisibilitySaved}
             />
           ))}
         </div>
@@ -1090,13 +1104,124 @@ interface PluginCardProps {
   runtimePlugin: PluginDefinition | null;
   tenantLabel?: string | null;
   isActive: boolean;
+  isSuperAdmin: boolean;
   onConfig?: () => void;
   onManageWebappTenant?: () => void;
   onToggle: () => void;
   onDelete: () => void;
+  onVisibilitySaved: () => void;
 }
 
-function PluginCard({ plugin, runtimePlugin, tenantLabel, isActive, onConfig, onManageWebappTenant, onToggle, onDelete }: PluginCardProps) {
+const VISIBILITY_ROLE_OPTIONS = ['user', 'staff', 'admin', 'support', 'super-admin'] as const;
+const VISIBILITY_ROLE_LABELS: Record<string, string> = {
+  user: 'User',
+  staff: 'Staff',
+  admin: 'Admin',
+  support: 'Support',
+  'super-admin': 'Super-Admin',
+};
+
+/**
+ * Sichtbare Rollen (Chunk 1.7 §2.7/D43, CI-45): super-admin-managed role
+ * visibility override for one plugin. null = plugin-declared baseline,
+ * empty array = every authenticated account, non-empty = any-of match.
+ * Visibility only — Worker route gates and RLS are never relaxed.
+ */
+function PluginVisibilitySection({
+  plugin,
+  baseline,
+  onSaved,
+}: {
+  plugin: PluginRegistration;
+  baseline: string[] | null;
+  onSaved: () => void;
+}) {
+  const [mode, setMode] = useState<'baseline' | 'all' | 'roles'>(
+    plugin.required_roles === null ? 'baseline' : plugin.required_roles.length === 0 ? 'all' : 'roles',
+  );
+  const [roles, setRoles] = useState<string[]>(plugin.required_roles ?? []);
+  const [saving, setSaving] = useState(false);
+
+  const coherent =
+    mode !== 'roles' ||
+    baseline === null ||
+    baseline.length === 0 ||
+    roles.some((role) => baseline.includes(role));
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await updatePluginVisibility(plugin.slug, mode === 'baseline' ? null : mode === 'all' ? [] : roles);
+      toast.success('Sichtbarkeit gespeichert');
+      onSaved();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Die Sichtbarkeit konnte nicht gespeichert werden.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2 rounded-md border p-3">
+      <div className="flex items-center gap-2 text-sm font-medium">
+        <Eye className="h-4 w-4 text-primary" />
+        Sichtbare Rollen
+      </div>
+      <p className="text-xs text-muted-foreground">
+        Steuert, wer dieses Plugin in der Console sieht. Rein sichtbarkeitsbezogen — geschützte Endpunkte und Datenzugriffe des Plugins bleiben unverändert.
+      </p>
+      <Select
+        value={mode}
+        onValueChange={(value) => {
+          setMode(value as 'baseline' | 'all' | 'roles');
+          if (value === 'roles' && roles.length === 0) setRoles(baseline ? [...baseline] : ['user']);
+        }}
+      >
+        <SelectTrigger className="h-8">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="baseline">
+            Plugin-Standard{baseline?.length ? ` (${baseline.join(', ')})` : ' (keine Einschränkung)'}
+          </SelectItem>
+          <SelectItem value="all">Alle angemeldeten Konten</SelectItem>
+          <SelectItem value="roles">Ausgewählte Rollen</SelectItem>
+        </SelectContent>
+      </Select>
+      {mode === 'roles' && (
+        <div className="grid grid-cols-2 gap-1.5 pt-1">
+          {VISIBILITY_ROLE_OPTIONS.map((role) => (
+            <label key={role} className="flex items-center gap-2 text-xs">
+              <Checkbox
+                checked={roles.includes(role)}
+                onCheckedChange={(checked) => {
+                  setRoles((current) => checked ? [...current, role] : current.filter((r) => r !== role));
+                }}
+              />
+              {VISIBILITY_ROLE_LABELS[role]}
+            </label>
+          ))}
+        </div>
+      )}
+      {!coherent && (
+        <Alert className="py-2">
+          <AlertTriangle className="h-3.5 w-3.5" />
+          <AlertDescription className="text-xs">
+            Keine der ausgewählten Rollen wird von den Plugin-Seiten selbst unterstützt — sichtbare Nutzer könnten leere oder fehlerhafte Seiten treffen.
+          </AlertDescription>
+        </Alert>
+      )}
+      <div className="flex justify-end">
+        <Button size="sm" onClick={() => void save()} disabled={saving || (mode === 'roles' && roles.length === 0)}>
+          {saving && <Loader2 className="h-3.5 w-3.5 mr-2 animate-spin" />}
+          Speichern
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function PluginCard({ plugin, runtimePlugin, tenantLabel, isActive, isSuperAdmin, onConfig, onManageWebappTenant, onToggle, onDelete, onVisibilitySaved }: PluginCardProps) {
   const isWebapp = isWebappRegistration(plugin);
   const badge = STATUS_BADGE[plugin.status] ?? STATUS_BADGE.registered;
   const schemaFields = getPluginSchemaFields(plugin);
@@ -1168,6 +1293,14 @@ function PluginCard({ plugin, runtimePlugin, tenantLabel, isActive, onConfig, on
             <AlertTriangle className="h-4 w-4" />
             <AlertDescription className="text-xs">{plugin.error_message}</AlertDescription>
           </Alert>
+        )}
+
+        {isSuperAdmin && !isWebapp && (
+          <PluginVisibilitySection
+            plugin={plugin}
+            baseline={runtimePlugin?.access?.anyRole ?? null}
+            onSaved={onVisibilitySaved}
+          />
         )}
 
         {!isWebapp && runtimePlugin && apiRoutes.length > 0 && (

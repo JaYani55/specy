@@ -13,6 +13,17 @@ export interface WorkspaceState {
   createdWorkspaces: number;
   maxWorkspaces: number;
   canCreate: boolean;
+  /** Chunk 1.7 (§2.4/D41): every active sub-tenant membership (cross-tenant). */
+  subTenantMemberships?: SubTenantMembershipView[];
+  hasSubTenantMemberships?: boolean;
+}
+
+export interface SubTenantMembershipView {
+  tenant_id: string;
+  tenant_name: string | null;
+  sub_tenant_id: string;
+  sub_tenant_name: string | null;
+  created_at: string;
 }
 
 export interface SelfWorkspace {
@@ -46,6 +57,31 @@ export const fetchWorkspaceState = async (): Promise<WorkspaceState> => {
     throw await parseError(response, 'Arbeitsbereich-Status konnte nicht geladen werden.');
   }
   return await response.json() as WorkspaceState;
+};
+
+/**
+ * Chunk 1.7 (CI-38): switches the FULL membership pair atomically —
+ * (active_tenant_id, active_sub_tenant_id). A NULL sub-tenant id targets the
+ * workspace root and resets the sub-tenant pointer. Caller must force
+ * supabase.auth.refreshSession() afterwards (claims change at next mint).
+ */
+export const switchActiveMembership = async (
+  tenantId: string,
+  subTenantId: string | null,
+): Promise<void> => {
+  const token = await getAuthToken();
+  const response = await fetch(`${API_URL}/api/workspace-state/switch`, {
+    method: 'POST',
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ tenantId, subTenantId }),
+  });
+  if (!response.ok) {
+    throw await parseError(response, 'Der Arbeitsbereich konnte nicht gewechselt werden.');
+  }
 };
 
 export const createSelfWorkspace = async (name: string): Promise<SelfWorkspace> => {

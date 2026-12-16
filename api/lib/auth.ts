@@ -66,6 +66,19 @@ export interface VerifiedAuthSession {
 
 const ROLE_ORDER: AppRole[] = ['user', 'admin', 'super-admin'];
 
+/**
+ * Sub-Tenancy Rework 2 (Chunk 1.7): a sub-tenant-scoped session is an SSO
+ * identity — its active membership lives in a sub-workspace scope
+ * (sub_tenant_id claim present), so the console renders the onboarding
+ * workspace-overview instead of the app shell. Keyed on the CLAIM
+ * (authoritative) rather than the audience: legacy tokens minted before the
+ * audience cutover may still carry a stale `specy-console` — the claim pair
+ * is the truth (same tolerance pattern as the RBAC rework's `legacyClaims`).
+ */
+export function isSubTenantScopedSession(session: VerifiedAuthSession): boolean {
+  return session.subTenantId !== null;
+}
+
 export function parseBearerToken(value: string | undefined): string | undefined {
   if (!value) return undefined;
   const match = value.match(/^Bearer\s+(.+)$/i);

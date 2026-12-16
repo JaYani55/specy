@@ -68,7 +68,7 @@ const tenantRegistration = new Hono<{ Bindings: Env }>();
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const LINK_METADATA_COLUMNS =
-  'id, tenant_id, sub_tenant_id, registration_form_id, label, status, tenant_roles, max_registrations, registration_count, expires_at, created_by, created_at, updated_at';
+  'id, tenant_id, sub_tenant_id, registration_form_id, label, status, tenant_roles, member_level, max_registrations, registration_count, expires_at, created_by, created_at, updated_at';
 
 const CUSTOMER_APP_AUDIENCE = 'specy-customer-app';
 
@@ -81,6 +81,8 @@ interface LinkRow {
   label: string;
   status: string;
   tenant_roles: string[];
+  /** Chunk 1.7 (D37): 'benutzer' = user_bound sub-workspace (SSO), 'team' = root. */
+  member_level: 'benutzer' | 'team';
   max_registrations: number | null;
   registration_count: number;
   expires_at: string | null;
@@ -130,7 +132,7 @@ tenantRegistration.post('/tenants/:tenantId/registration-links', async (c) => {
 
   const input = validateLinkCreateInput(body);
   if ('error' in input) return c.json({ error: input.error }, 400);
-  const { label, subTenantId, tenantRoles, maxRegistrations, expiresAt } = input.value;
+  const { label, subTenantId, tenantRoles, maxRegistrations, expiresAt, memberLevel } = input.value;
 
   const client = await createSupabaseClient(c.env, auth.token);
 
@@ -212,6 +214,9 @@ tenantRegistration.post('/tenants/:tenantId/registration-links', async (c) => {
       // once at creation. The hash remains the validation path.
       token_raw: generated.raw,
       tenant_roles: tenantRoles,
+      // Chunk 1.7 (D37): benutzer = user_bound sub-workspace (SSO identity),
+      // team = root staff membership. Fixed-mode links stay 'benutzer'.
+      member_level: subTenantId ? 'benutzer' : memberLevel,
       max_registrations: maxRegistrations,
       expires_at: expiresAt,
       created_by: auth.userId,
@@ -504,7 +509,9 @@ async function runAcceptanceSteps(deps: {
   registrationForm: FormRow | null;
   registrationFields: FormFieldDefinition[];
   answers: Record<string, FormAnswerValue>;
-}): Promise<{ subTenantId: string; tenantRoles: string[] } | Response> {
+  /** Persona 1 session token — enables the sanctioned pointer-pair switch. */
+  userToken?: string;
+}): Promise<{ subTenantId: string | null; tenantRoles: string[] } | Response> {
   const { admin, link, tokenHash, userId, username, persona } = deps;
 
   // 1. Atomic consumption (over-acceptance guard). A null row means the link
@@ -516,8 +523,14 @@ async function runAcceptanceSteps(deps: {
     return jsonError('Der Registrierungs-Link ist nicht mehr gültig.', 410);
   }
 
-  // 2. Sub-tenant resolution (D15).
-  let subTenantId: string;
+  // 2. Sub-tenant resolution (D15 + Chunk 1.7 D37).
+  //    - Fixed mode (sub_tenant_id set): bind to that sub-workspace (level is
+  //      forced to 'benutzer' by the DB check / create validation).
+  //    - Per-registration + member_level 'team': NO sub-workspace — the
+  //      membership lands at workspace ROOT (staff tier).
+  //    - Per-registration + member_level 'benutzer' (default; legacy links
+  //      behave identically): provision a user_bound sub-workspace.
+  let subTenantId: string | null;
   if (link.sub_tenant_id) {
     const { data: subTenant } = await admin
       .from('sub_tenants')
@@ -528,6 +541,8 @@ async function runAcceptanceSteps(deps: {
       return jsonError('Der verknüpfte Sub-Arbeitsbereich ist nicht mehr verfügbar.', 410);
     }
     subTenantId = subTenant.id;
+  } else if (link.member_level === 'team') {
+    subTenantId = null;
   } else {
     // Per-registration mode (Chunk 1.6, D23/D24): the shared provisioning RPC
     // applies the <Username>-<Arbeitsbereichsname> naming convention and the
@@ -604,9 +619,12 @@ async function runAcceptanceSteps(deps: {
     );
   }
 
-  // 4. Active-tenant pointer (K13/P5) via the sanctioned definer RPC — first
-  //    login lands in the joined workspace, not the bootstrapped personal one.
-  await admin.rpc('switch_active_tenant', { p_tenant_id: link.tenant_id });
+  // 4. Active membership pointer (K13/P5 + Chunk 1.7 CI-38) via the sanctioned
+  //    definer RPC with the FULL scope pair — first login lands in the joined
+  //    scope, not the bootstrapped personal workspace. Requires the USER
+  //    client: the RPC resolves the caller via current_user_id(), which is
+  //    NULL under an admin client (Persona 2 has no session yet — the default
+  //    tenant ordering resolves their scope at first login; best-effort).
 
   // 5. Audit (best-effort — acceptance must not fail over the audit write).
   try {
@@ -623,6 +641,17 @@ async function runAcceptanceSteps(deps: {
     });
   } catch {
     /* best-effort */
+  }
+
+  if (deps.userToken) {
+    const userClient = await createSupabaseClient(deps.env, deps.userToken);
+    const { error: switchError } = await userClient.rpc('switch_active_membership', {
+      p_tenant_id: link.tenant_id,
+      p_sub_tenant_id: subTenantId,
+    });
+    if (switchError) {
+      console.error('[tenant-registration] switch_active_membership failed:', switchError);
+    }
   }
 
   // 6. Mails (best-effort inside the enqueue helper): the customizable
@@ -955,29 +984,84 @@ tenantRegistration.post('/tenant-registration/accept', async (c) => {
       admin.auth.admin.getUserById(auth.userId!),
     ]);
 
-    // Idempotent already-member path: no consumption, no membership touch.
-    const { data: existingMembership } = await admin
-      .from('tenant_users')
-      .select('id, tenant_id, sub_tenant_id, tenant_roles, status')
-      .eq('tenant_id', linkRow.tenant_id)
-      .eq('user_id', auth.userId!)
-      .maybeSingle();
+    // ── Persona-1 duplicate check — KEYED ON THE TARGET SCOPE, never on
+    // tenant_id alone (Chunk 1.7 §2.2 / CI-39): an existing sub-tenant
+    // ('benutzer') membership must not short-circuit a 'team' acceptance, and
+    // vice versa. The scope-keyed lookup also avoids .maybeSingle() blow-ups
+    // once an account legitimately holds BOTH scopes in one tenant.
+    // Fixed scope: 'team' targets workspace ROOT (sub_tenant_id IS NULL), a
+    // set link.sub_tenant_id targets that exact sub-workspace.
+    const fixedSubTenantId: string | null = linkRow.member_level === 'team'
+      ? null
+      : linkRow.sub_tenant_id;
 
-    if (existingMembership?.status === 'active') {
-      await admin.rpc('switch_active_tenant', { p_tenant_id: linkRow.tenant_id });
-      try {
-        await admin.from('tenant_registration_links_audit').insert({
-          link_id: linkRow.id,
-          action: 'accept',
-          actor_user_id: auth.userId,
-          details: { persona: 'existing_user_idempotent', membership_user_id: auth.userId },
+    if (linkRow.member_level === 'team' || linkRow.sub_tenant_id) {
+      // Exact-scope duplicate check.
+      let query = admin
+        .from('tenant_users')
+        .select('id, tenant_id, sub_tenant_id, tenant_roles, status')
+        .eq('tenant_id', linkRow.tenant_id)
+        .eq('user_id', auth.userId!);
+      query = fixedSubTenantId
+        ? query.eq('sub_tenant_id', fixedSubTenantId)
+        : query.is('sub_tenant_id', null);
+      const { data: scopedRows } = await query;
+      const scopedMembership = (scopedRows ?? []).find((row) => row.status === 'active') ?? null;
+
+      if (scopedMembership) {
+        // Idempotent: switch the pointer pair to this scope, no consumption.
+        const userClient = await createSupabaseClient(c.env, auth.token);
+        await userClient.rpc('switch_active_membership', {
+          p_tenant_id: linkRow.tenant_id,
+          p_sub_tenant_id: scopedMembership.sub_tenant_id,
         });
-      } catch { /* best-effort */ }
-      return c.json({ success: true, idempotent: true, membership: existingMembership });
-    }
+        try {
+          await admin.from('tenant_registration_links_audit').insert({
+            link_id: linkRow.id,
+            action: 'accept',
+            actor_user_id: auth.userId,
+            details: { persona: 'existing_user_idempotent', membership_user_id: auth.userId },
+          });
+        } catch { /* best-effort */ }
+        return c.json({ success: true, idempotent: true, membership: scopedMembership });
+      }
 
-    if (existingMembership) {
-      return c.json({ error: 'Deine bisherige Mitgliedschaft wurde gesperrt. Bitte kontaktiere den Workspace-Administrator.' }, 403);
+      const inactiveScoped = (scopedRows ?? []).find((row) => row.status !== 'active') ?? null;
+      if (inactiveScoped) {
+        return c.json({ error: 'Deine bisherige Mitgliedschaft wurde gesperrt. Bitte kontaktiere den Workspace-Administrator.' }, 403);
+      }
+    } else {
+      // Per-registration 'benutzer' link: the target sub-workspace does not
+      // exist yet — an ACTIVE user_bound membership of this user in this
+      // tenant means a previous acceptance. Re-provisioning would spawn a
+      // duplicate user_bound sub-workspace (creation-time snapshot, 1:1
+      // bound — unmergeable); switch the pair to the existing scope
+      // idempotently instead (Chunk 1.7 §2.2 note 6a).
+      const { data: existingSubMemberships } = await admin
+        .from('tenant_users')
+        .select('id, tenant_id, sub_tenant_id, tenant_roles, status')
+        .eq('tenant_id', linkRow.tenant_id)
+        .eq('user_id', auth.userId!)
+        .eq('status', 'active')
+        .not('sub_tenant_id', 'is', null);
+      const existingSub = (existingSubMemberships ?? []).at(0) ?? null;
+
+      if (existingSub) {
+        const userClient = await createSupabaseClient(c.env, auth.token);
+        await userClient.rpc('switch_active_membership', {
+          p_tenant_id: linkRow.tenant_id,
+          p_sub_tenant_id: existingSub.sub_tenant_id,
+        });
+        try {
+          await admin.from('tenant_registration_links_audit').insert({
+            link_id: linkRow.id,
+            action: 'accept',
+            actor_user_id: auth.userId,
+            details: { persona: 'existing_user_idempotent', membership_user_id: auth.userId },
+          });
+        } catch { /* best-effort */ }
+        return c.json({ success: true, idempotent: true, membership: existingSub });
+      }
     }
 
     const validationError = validateRegistrationAnswers();
@@ -997,6 +1081,7 @@ tenantRegistration.post('/tenant-registration/accept', async (c) => {
       registrationForm,
       registrationFields,
       answers: validatedAnswers,
+      userToken: auth.token,
     });
     if (steps instanceof Response) return steps;
 

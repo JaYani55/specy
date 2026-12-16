@@ -15,11 +15,15 @@
 | `sub_tenant_id` | sub-tenant scope; **absent/NULL = staff/root wildcard** (full workspace) |
 | `tenant_roles` | workspace-scoped roles of the active membership |
 | `is_tenant_admin` | derived from the active membership row |
-| `token_audiences` | entitled surfaces: `specy-console`, `specy-mcp`, `specy-objects-do`, `specy-customer-app` |
+| `token_audiences` | entitled surfaces: `specy-console`, `specy-mcp`, `specy-objects-do`, `specy-customer-app`. **Sub-Tenancy Rework 2 (2026-12-16):** sub-tenant-scoped memberships (non-NULL `sub_tenant_id`) mint **without** `specy-console` — they are SSO-only identities (see [`../plans/sub-tenancy-rework-2-sso-identity.md`](../plans/sub-tenancy-rework-2-sso-identity.md)); the strip applies after both resolution paths incl. pinned PAT intents |
 
 The standard `aud` claim stays `"authenticated"` — GoTrue validates it internally;
 it is **never** overridden. Audience entitlement is checked per surface via
 `token_audiences`.
+
+**Claim separation (Chunk 1.7, CI-33/34/35):** `user_roles` = platform feature
+access only; `tenant_roles` = workspace management + the SSO entitlement payload
+external applications read from the token. Neither can grant the other's domain.
 
 Users without an active membership emit **no tenant claims at all** (invariant CI-6).
 

@@ -41,18 +41,35 @@ function isFlagEnabled(
   return featureFlags[flag] === true;
 }
 
+/**
+ * Per-plugin role-visibility override (Chunk 1.7 §2.7/D43), keyed by plugin id:
+ * `null` value = plugin-declared `access.anyRole` baseline; `[]` (empty
+ * array) = visible to every authenticated account; non-empty = any-of match
+ * against `user_roles`. Managed by super-admins (PATCH
+ * /api/plugins/:slug/visibility).
+ */
+export type PluginVisibilityOverrides = Record<string, string[] | null>;
+
 export function isPluginAccessible(
   plugin: PluginDefinition,
   userRoles?: string[],
   tokenClaims?: Record<string, unknown> | null,
+  visibilityOverrides?: PluginVisibilityOverrides,
 ): boolean {
-  const requiredRoles = plugin.access?.anyRole;
+  // Operator override REPLACES the plugin-declared baseline (the operator's
+  // explicit choice wins; D43). null/undefined = no override → baseline;
+  // empty array = no role requirement (all authenticated); non-empty = any-of.
+  const override = visibilityOverrides?.[plugin.id];
+  const requiredRoles = override !== undefined && override !== null
+    ? override
+    : plugin.access?.anyRole;
   if (requiredRoles?.length) {
     if (!userRoles?.length || !requiredRoles.some((role) => userRoles.includes(role))) {
       return false;
     }
   }
 
+  // Claim matching stays plugin-declared — the override never relaxes it.
   const requiredClaims = plugin.access?.claims;
   if (requiredClaims && Object.keys(requiredClaims).length > 0) {
     if (!pluginClaimMatches(plugin.id, requiredClaims, tokenClaims)) return false;
@@ -65,9 +82,13 @@ export function isPluginAccessible(
  * Returns all page routes contributed by installed+registered plugins.
  * Used in App.tsx to render dynamic <Route> elements.
  */
-export function getPluginRoutes(userRoles?: string[], featureFlags?: PluginFeatureFlagState): PluginRoute[] {
+export function getPluginRoutes(
+  userRoles?: string[],
+  featureFlags?: PluginFeatureFlagState,
+  visibilityOverrides?: PluginVisibilityOverrides,
+): PluginRoute[] {
   return registeredPlugins
-    .filter((plugin) => isPluginAccessible(plugin, userRoles))
+    .filter((plugin) => isPluginAccessible(plugin, userRoles, null, visibilityOverrides))
     .flatMap((plugin) => plugin.routes)
     .filter((route) => isFlagEnabled(route.featureFlag, featureFlags));
 }
@@ -84,9 +105,14 @@ export function getPluginPublicRoutes(): PluginRoute[] {
  * Returns all sidebar items contributed by plugins, optionally filtered by group.
  * @param group  If provided, only returns items from that group.
  */
-export function getPluginSidebarItems(group?: 'main' | 'admin', userRoles?: string[], featureFlags?: PluginFeatureFlagState): PluginSidebarItem[] {
+export function getPluginSidebarItems(
+  group?: 'main' | 'admin',
+  userRoles?: string[],
+  featureFlags?: PluginFeatureFlagState,
+  visibilityOverrides?: PluginVisibilityOverrides,
+): PluginSidebarItem[] {
   const items = registeredPlugins
-    .filter((plugin) => isPluginAccessible(plugin, userRoles))
+    .filter((plugin) => isPluginAccessible(plugin, userRoles, null, visibilityOverrides))
     .flatMap((plugin) => plugin.sidebarItems)
     .filter((item) => isFlagEnabled(item.featureFlag, featureFlags));
 
@@ -94,8 +120,13 @@ export function getPluginSidebarItems(group?: 'main' | 'admin', userRoles?: stri
   return items;
 }
 
-export function getPluginSidebarTree(group?: 'main' | 'admin', userRoles?: string[], featureFlags?: PluginFeatureFlagState): PluginSidebarTreeItem[] {
-  const items = getPluginSidebarItems(group, userRoles, featureFlags);
+export function getPluginSidebarTree(
+  group?: 'main' | 'admin',
+  userRoles?: string[],
+  featureFlags?: PluginFeatureFlagState,
+  visibilityOverrides?: PluginVisibilityOverrides,
+): PluginSidebarTreeItem[] {
+  const items = getPluginSidebarItems(group, userRoles, featureFlags, visibilityOverrides);
   const itemMap = new Map<string, PluginSidebarTreeItem>();
   const roots: PluginSidebarTreeItem[] = [];
 

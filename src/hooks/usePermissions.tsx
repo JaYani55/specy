@@ -6,6 +6,8 @@ import { isEventInPast } from '@/utils/eventUtils';
 
 export interface Permissions {
   userRoles: string[];
+  /** Global super-admin flag (platform operator). */
+  isSuperAdmin: boolean;
 
   // Admin permissions
   canManageTraits: boolean;
@@ -95,6 +97,7 @@ export const usePermissions = (): Permissions => {
 
     return {
       userRoles,
+      isSuperAdmin,
 
       // Admin permissions
       canManageTraits: isAdmin,

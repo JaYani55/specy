@@ -293,6 +293,22 @@ export const MIGRATION_ORDER_CORE = [
   // hard-tenancy helper semantics (202612010007). Placed ABOVE the repair
   // RPC tail entry (202610120001 must stay LAST).
   '202612160001_events_archive_tenant_rls.sql',
+  // ─── Sub-Tenancy Rework 2 (Chunk 1.7, specs/plans/sub-tenancy-rework-2-
+  // sso-identity.md) — sub-tenants as SSO-only identities ───
+  // Hook v2 re-issue: sub-tenant-scoped memberships mint WITHOUT specy-console
+  // (strip applied after both resolution paths + pinned-intent intersection,
+  // CI-42); resolution consumes the (active_tenant_id, active_sub_tenant_id)
+  // pair. Pair guard trigger + switch_active_membership RPC (root wrapper
+  // switch_active_tenant preserved); removal hygiene clears the sub-tenant
+  // pointer. Needs user_profile/sub_tenants/tenant_users (Chunk 1/1.5/1.6
+  // migrations above) and the hook chain (202612010002/202612060001).
+  '202612160002_sub_tenant_sso_audiences.sql',
+  // Registration-link permission levels (member_level benutzer/team + fixed-
+  // mode constraint), cross-tenant overview-card RPC
+  // list_my_sub_tenant_memberships(), and the super-admin plugin visibility
+  // override column plugins.required_roles. Needs tenant_registration_links
+  // (202612080002), sub_tenants (202612010001), plugins (plugins.sql).
+  '202612160003_registration_link_levels_and_plugin_visibility.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification

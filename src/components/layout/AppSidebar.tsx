@@ -7,7 +7,9 @@ import { usePermissions } from "@/hooks/usePermissions"
 import { useEnabledWebapps } from "@/hooks/useEnabledWebapps"
 import { useActiveWorkspace } from "@/contexts/ActiveWorkspaceContext"
 import { useFeatureFlags } from "@/contexts/FeatureFlagsContext"
+import { usePluginVisibility } from "@/contexts/PluginVisibilityContext"
 import { getPluginSidebarTree } from "@/plugins/loader"
+import { fetchWorkspaceState, type WorkspaceState } from "@/services/selfWorkspaceService"
 import Logo from "@/components/shared/Logo"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import {
@@ -42,6 +44,20 @@ export function AppSidebar() {
   const { canAccessVerwaltung, canManagePlugins } = usePermissions()
   const { webapps } = useEnabledWebapps()
   const { options: workspaceOptions, activeTenant, activeTenantId, setActiveTenantId } = useActiveWorkspace()
+  const { overrides: pluginVisibilityOverrides } = usePluginVisibility()
+  // Chunk 1.7 (§2.4a): discovery link for sub-tenant memberships — the
+  // switcher lists root memberships only, so a root-session user needs this
+  // passive entry point to reach their "Externe Zugänge" again.
+  const [workspaceState, setWorkspaceState] = useState<WorkspaceState | null>(null)
+
+  useEffect(() => {
+    if (!user) return
+    let cancelled = false
+    fetchWorkspaceState()
+      .then((state) => { if (!cancelled) setWorkspaceState(state) })
+      .catch(() => { /* overview footer simply stays hidden */ })
+    return () => { cancelled = true }
+  }, [user, activeTenantId])
   const location = useLocation()
   const navigate = useNavigate()
   const [openPluginKey, setOpenPluginKey] = useState<string | null>(null)
@@ -132,23 +148,23 @@ export function AppSidebar() {
   const { flags: featureFlags } = useFeatureFlags()
   const pluginAdminItems = useMemo(
     () => canAccessVerwaltung
-      ? getPluginSidebarTree('admin', user?.roles ?? [], featureFlags).filter((item) => {
+      ? getPluginSidebarTree('admin', user?.roles ?? [], featureFlags, pluginVisibilityOverrides).filter((item) => {
           if (item.requiredRole === 'super-admin') return user?.roles?.includes('super-admin') ?? false;
           if (item.requiredRole === 'admin') return canManagePlugins;
           return true;
         })
       : [],
-    [canAccessVerwaltung, canManagePlugins, user?.roles, featureFlags]
+    [canAccessVerwaltung, canManagePlugins, user?.roles, featureFlags, pluginVisibilityOverrides]
   )
 
   // Dynamic sidebar items from installed plugins (main group — visible to all authenticated users)
   const pluginMainItems = useMemo(
-    () => getPluginSidebarTree('main', user?.roles ?? [], featureFlags).filter((item) => {
+    () => getPluginSidebarTree('main', user?.roles ?? [], featureFlags, pluginVisibilityOverrides).filter((item) => {
       if (item.requiredRole === 'super-admin') return user?.roles?.includes('super-admin') ?? false;
       if (item.requiredRole === 'admin') return canManagePlugins;
       return true;
     }),
-    [canManagePlugins, user?.roles, featureFlags]
+    [canManagePlugins, user?.roles, featureFlags, pluginVisibilityOverrides]
   )
   const webappItems = webapps
 
@@ -434,6 +450,14 @@ export function AppSidebar() {
                       <span>{language === 'en' ? 'Organization' : 'Organisation'}</span>
                     </Link>
                   </DropdownMenuItem>
+                  {workspaceState?.hasSubTenantMemberships && (
+                    <DropdownMenuItem asChild>
+                      <Link to="/onboarding" className="flex items-center gap-2 w-full">
+                        <Users className="h-4 w-4" />
+                        <span>{language === 'en' ? 'External accesses' : 'Externe Zugänge'}</span>
+                      </Link>
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuSeparator />
                 </>
               )}
