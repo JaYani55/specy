@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { usePermissions } from "./hooks/usePermissions";
 import { fetchWorkspaceState } from "./services/selfWorkspaceService";
@@ -13,65 +13,80 @@ import { Toaster } from "./components/ui/sonner";
 import { LoadingState } from "./components/ui/LoadingState";
 
 
-// Import your pages
-import Login from "./pages/Login";
-import Register from "./pages/Register";
-import RegisterLink from "./pages/RegisterLink";
-import Onboarding from "./pages/Onboarding";
-import OAuthConsent from "./pages/OAuthConsent";
-import OAuthCallback from "./pages/OAuthCallback";
-import Events from "./pages/Events";
-import Calendar from "./pages/Calendar";
-import EventList from "./pages/List";
-import CreateEvent from "./pages/CreateEvent";
-import EventDetail from "./pages/EventDetail";
-import EditEvent from "./pages/EditEvent";
-import Profile from "./pages/Profile";
-import Settings from "./pages/Settings";
-import Me from "./pages/Me";
-import ProductDetail from "./pages/ProductDetail";
-import ProductCatalogue from "./pages/ProductCatalogue";
-import NotFound from "./pages/NotFound";
-import TestLoader from "./pages/TestLoader";
-import Info from "./pages/Info";
-import PageBuilderPage from "./features/page-builder/PageBuilderPage";
-import Pages from "./pages/Pages";
-import PagesSchemaDetail from "./pages/PagesSchemaDetail";
-import SchemaEditorPage from "./features/schema-editor/SchemaEditorPage";
-import Forms from "./pages/Forms";
-import FormEditor from "./pages/FormEditor";
-import FormAnswers from "./pages/FormAnswers";
-import FormSharePage from "./pages/FormSharePage";
-import PollResultsPage from "./pages/PollResultsPage";
-import Objects from "./pages/Objects";
-import ObjectDatastreams from "./pages/ObjectDatastreams";
-import ObjectEditor from "./pages/ObjectEditor";
-import ObjectSharePage from "./pages/ObjectSharePage";
-import Specs from "./pages/Specs";
-import McpPromptSpecs from "./pages/McpPromptSpecs";
-import SpecEditor from "./pages/SpecEditor";
+//
+// Route-level code splitting: every page is a lazy chunk. The main chunk only
+// carries the auth shell, layout and shared UI — page code (incl. the heavy
+// page-builder / schema-editor / Tiptap / dnd-kit clusters) loads on demand.
+// Enforced by tests/frontendBundleBudget.test.mjs.
+//
+const Login = lazy(() => import("./pages/Login"));
+const Register = lazy(() => import("./pages/Register"));
+const RegisterLink = lazy(() => import("./pages/RegisterLink"));
+const Onboarding = lazy(() => import("./pages/Onboarding"));
+const OAuthConsent = lazy(() => import("./pages/OAuthConsent"));
+const OAuthCallback = lazy(() => import("./pages/OAuthCallback"));
+const Events = lazy(() => import("./pages/Events"));
+const Calendar = lazy(() => import("./pages/Calendar"));
+const EventList = lazy(() => import("./pages/List"));
+const CreateEvent = lazy(() => import("./pages/CreateEvent"));
+const EventDetail = lazy(() => import("./pages/EventDetail"));
+const EditEvent = lazy(() => import("./pages/EditEvent"));
+const Profile = lazy(() => import("./pages/Profile"));
+const Settings = lazy(() => import("./pages/Settings"));
+const Me = lazy(() => import("./pages/Me"));
+const ProductDetail = lazy(() => import("./pages/ProductDetail"));
+const ProductCatalogue = lazy(() => import("./pages/ProductCatalogue"));
+const Info = lazy(() => import("./pages/Info"));
+const PageBuilderPage = lazy(() => import("./features/page-builder/PageBuilderPage"));
+const Pages = lazy(() => import("./pages/Pages"));
+const PagesSchemaDetail = lazy(() => import("./pages/PagesSchemaDetail"));
+const SchemaEditorPage = lazy(() => import("./features/schema-editor/SchemaEditorPage"));
+const Forms = lazy(() => import("./pages/Forms"));
+const FormEditor = lazy(() => import("./pages/FormEditor"));
+const FormAnswers = lazy(() => import("./pages/FormAnswers"));
+const FormSharePage = lazy(() => import("./pages/FormSharePage"));
+const PollResultsPage = lazy(() => import("./pages/PollResultsPage"));
+const Objects = lazy(() => import("./pages/Objects"));
+const ObjectDatastreams = lazy(() => import("./pages/ObjectDatastreams"));
+const ObjectEditor = lazy(() => import("./pages/ObjectEditor"));
+const ObjectSharePage = lazy(() => import("./pages/ObjectSharePage"));
+const Specs = lazy(() => import("./pages/Specs"));
+const McpPromptSpecs = lazy(() => import("./pages/McpPromptSpecs"));
+const SpecEditor = lazy(() => import("./pages/SpecEditor"));
 
-// Import components
+// Import components (used on every route — stay eager)
 import Layout from "./components/layout/Layout";
 import ProtectedRoute from "./components/auth/ProtectedRoute";
 import { FloatingBugButton } from "./components/bugreporting/FloatingBugButton";
 import { FloatingFeedbackButton } from "./components/feedback/FloatingFeedbackButton";
+import NotFound from "./pages/NotFound";
 
 // Import Verwaltung components
-import Verwaltung from "./pages/Verwaltung";
-import VerwaltungAddMentor from "./pages/VerwaltungAddMentor";
-import VerwaltungAllMentors from "./pages/VerwaltungAllMentors";
-import VerwaltungAllProducts from "./pages/VerwaltungAllProducts";
-import VerwaltungCreateProduct from "./pages/VerwaltungCreateProduct";
-import VerwaltungMentorGroups from "./pages/VerwaltungMentorGroups";
-import VerwaltungMentorGiveTraits from "./pages/VerwaltungMentorGiveTraits";
-import VerwaltungAccounts from "./pages/VerwaltungAccounts";
-import VerwaltungMail from "./pages/VerwaltungMail";
-import VerwaltungWebhooks from "./pages/VerwaltungWebhooks";
-import VerwaltungConnections from "./pages/VerwaltungConnections";
-import VerwaltungApi from "./pages/VerwaltungApi";
-import VerwaltungBranding from "./pages/VerwaltungBranding";
-import Plugins from "./pages/Plugins";
+const Verwaltung = lazy(() => import("./pages/Verwaltung"));
+const VerwaltungAddMentor = lazy(() => import("./pages/VerwaltungAddMentor"));
+const VerwaltungAllMentors = lazy(() => import("./pages/VerwaltungAllMentors"));
+const VerwaltungAllProducts = lazy(() => import("./pages/VerwaltungAllProducts"));
+const VerwaltungCreateProduct = lazy(() => import("./pages/VerwaltungCreateProduct"));
+const VerwaltungMentorGroups = lazy(() => import("./pages/VerwaltungMentorGroups"));
+const VerwaltungMentorGiveTraits = lazy(() => import("./pages/VerwaltungMentorGiveTraits"));
+const VerwaltungAccounts = lazy(() => import("./pages/VerwaltungAccounts"));
+const VerwaltungMail = lazy(() => import("./pages/VerwaltungMail"));
+const VerwaltungWebhooks = lazy(() => import("./pages/VerwaltungWebhooks"));
+const VerwaltungConnections = lazy(() => import("./pages/VerwaltungConnections"));
+const VerwaltungApi = lazy(() => import("./pages/VerwaltungApi"));
+const VerwaltungBranding = lazy(() => import("./pages/VerwaltungBranding"));
+const Plugins = lazy(() => import("./pages/Plugins"));
+
+/**
+ * Suspense boundary for lazy route chunks outside ProtectedRoute (public
+ * pages). Protected routes get their Suspense inside ProtectedRoute so the
+ * surrounding Layout stays mounted while a page chunk loads.
+ */
+const LazyPage = ({ Page }: { Page: React.ComponentType }) => (
+  <Suspense fallback={<LoadingState fullHeight={true} />}>
+    <Page />
+  </Suspense>
+);
 import { getDefaultLandingPath, getStoredSetting, resolveDefaultLandingView } from './services/defaultLandingService';
 
 // Plugin loader — provides build-time routes from installed plugins
@@ -239,12 +254,12 @@ const AppContent = () => {
     <>
       <DocumentLanguageUpdater />
       <Routes>
-        <Route path="/login" element={<Login />} />
-        <Route path="/register" element={<Register />} />
-        <Route path="/register/:token" element={<RegisterLink />} />
+        <Route path="/login" element={<LazyPage Page={Login} />} />
+        <Route path="/register" element={<LazyPage Page={Register} />} />
+        <Route path="/register/:token" element={<LazyPage Page={RegisterLink} />} />
         <Route path="/onboarding" element={<ProtectedRoute><Onboarding /></ProtectedRoute>} />
-        <Route path="/oauth/consent" element={<OAuthConsent />} />
-        <Route path="/oauth/callback" element={<OAuthCallback />} />
+        <Route path="/oauth/consent" element={<LazyPage Page={OAuthConsent} />} />
+        <Route path="/oauth/callback" element={<LazyPage Page={OAuthCallback} />} />
         <Route path="/" element={<RootRoute />} />
         
         {/* Wrap all protected routes with Layout */}
@@ -427,18 +442,17 @@ const AppContent = () => {
             />
           ))}
 
-          <Route path="/test-loader" element={<ProtectedRoute><TestLoader /></ProtectedRoute>} />
         </Route>
         
         {/* Long Share Routes (for backward compatibility) */}
-        <Route path="/forms/share/:tenantName/:formShareSlug" element={<FormSharePage />} />
-        <Route path="/forms/share/:tenantName/:formShareSlug/results" element={<PollResultsPage />} />
-        <Route path="/objects/share/:tenantName/:objectShareSlug" element={<ObjectSharePage />} />
+        <Route path="/forms/share/:tenantName/:formShareSlug" element={<LazyPage Page={FormSharePage} />} />
+        <Route path="/forms/share/:tenantName/:formShareSlug/results" element={<LazyPage Page={PollResultsPage} />} />
+        <Route path="/objects/share/:tenantName/:objectShareSlug" element={<LazyPage Page={ObjectSharePage} />} />
         
         {/* Short Share Routes (New Default) */}
-        <Route path="/s/:tenantName/:formShareSlug" element={<FormSharePage />} />
-        <Route path="/s/:tenantName/:formShareSlug/results" element={<PollResultsPage />} />
-        <Route path="/o/:tenantName/:objectShareSlug" element={<ObjectSharePage />} />
+        <Route path="/s/:tenantName/:formShareSlug" element={<LazyPage Page={FormSharePage} />} />
+        <Route path="/s/:tenantName/:formShareSlug/results" element={<LazyPage Page={PollResultsPage} />} />
+        <Route path="/o/:tenantName/:objectShareSlug" element={<LazyPage Page={ObjectSharePage} />} />
 
         {/* Public plugin routes (no auth gate, e.g. workspace invitation acceptance) */}
         {getPluginPublicRoutes().map((r) => (

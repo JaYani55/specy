@@ -1,0 +1,127 @@
+/**
+ * frontendBundleBudget.test.mjs — static bundle budgets + code-splitting
+ * contract (specs/plans/frontend-performance-testing.md §5).
+ *
+ * Phase 1 of the frontend performance plan: catches bundle regressions that
+ * previously shipped unnoticed (the dashboard once built a single ~3.6 MB JS
+ * chunk because every page was statically imported in src/App.tsx).
+ *
+ * Budget policy — RATCHET, don't fork: these are ceilings, not targets.
+ * When a change reduces a real number below the budget, lower the budget to
+ * the new measured value + ~3% headroom in the same commit. A budget that
+ * fails without a real regression must be fixed in the build, never raised.
+ *
+ * Skips (with a hint) when dist/ has not been built, so `npm test` stays
+ * green in a fresh clone.
+ */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const assetsDir = path.join(repoRoot, 'dist', 'assets');
+const hasBuild = existsSync(assetsDir);
+
+// --- Budgets (bytes, raw). Measured 2026-12-19 after route-level splitting. ---
+const BUDGETS = {
+  /** Total JS across all chunks. Measured: 3,584 KB. Ratchet target: ≤ 1.5 MB. */
+  totalJs: 3_700_000,
+  /** Largest single eager chunk (index-*.js = main/auth shell + shared UI + plugin registry contribution). Measured: 1,049 KB. */
+  mainChunk: 1_150_000,
+  /** Largest lazy chunk. Measured: PageBuilderPage 559 KB (Tiptap/dnd-kit cluster). */
+  largestLazyChunk: 650_000,
+  /** Minimum number of JS chunks — proves route-level splitting is active. */
+  minChunks: 20,
+};
+
+const appTsx = hasBuild
+  ? readFileSync(path.join(repoRoot, 'src', 'App.tsx'), 'utf8')
+  : '';
+
+// node:test skip options accept a boolean condition or a string reason.
+const skipWithoutBuild = !hasBuild && 'dist/assets missing — run `npm run build` first';
+
+describe('frontend bundle budget (Phase 1, needs `npm run build` first)', () => {
+  const jsChunks = hasBuild
+    ? readdirSync(assetsDir)
+        .filter((f) => f.endsWith('.js'))
+        .map((f) => ({ name: f, size: statSync(path.join(assetsDir, f)).size }))
+    : [];
+
+  it('produces route-level code splitting (many chunks, not one monolith)', { skip: skipWithoutBuild }, () => {
+    assert.ok(
+      jsChunks.length >= BUDGETS.minChunks,
+      `expected ≥ ${BUDGETS.minChunks} JS chunks, got ${jsChunks.length} — ` +
+      'App.tsx route imports must stay lazy()',
+    );
+  });
+
+  it(`total JS stays within budget (${(BUDGETS.totalJs / 1024).toFixed(0)} KB)`, { skip: skipWithoutBuild }, () => {
+    const total = jsChunks.reduce((sum, c) => sum + c.size, 0);
+    assert.ok(
+      total <= BUDGETS.totalJs,
+      `total JS ${total} bytes exceeds budget ${BUDGETS.totalJs} — ` +
+      'check for a new heavy dependency or a lost code-split boundary',
+    );
+  });
+
+  it('main (eager) chunk stays within budget — it blocks first paint', { skip: skipWithoutBuild }, () => {
+    const main = jsChunks
+      .filter((c) => c.name.startsWith('index-'))
+      .sort((a, b) => b.size - a.size)[0];
+    assert.ok(main, 'no index-*.js main chunk found');
+    assert.ok(
+      main.size <= BUDGETS.mainChunk,
+      `main chunk ${main.name} is ${(main.size / 1024).toFixed(0)} KB, ` +
+      `budget ${(BUDGETS.mainChunk / 1024).toFixed(0)} KB — ` +
+      'something new was pulled into the eager chunk',
+    );
+  });
+
+  it('largest lazy chunk stays within budget', { skip: skipWithoutBuild }, () => {
+    const lazyChunks = jsChunks.filter((c) => !c.name.startsWith('index-'));
+    const largest = lazyChunks.sort((a, b) => b.size - a.size)[0];
+    assert.ok(largest, 'no lazy chunks found — splitting vanished');
+    assert.ok(
+      largest.size <= BUDGETS.largestLazyChunk,
+      `lazy chunk ${largest.name} is ${(largest.size / 1024).toFixed(0)} KB, ` +
+      `budget ${(BUDGETS.largestLazyChunk / 1024).toFixed(0)} KB — ` +
+      'split the page or move heavy deps into manualChunks',
+    );
+  });
+
+  it('App.tsx routes stay lazy: no static page imports besides NotFound', { skip: skipWithoutBuild }, () => {
+    // Wiring contract: static imports from ./pages/ or the heavy feature
+    // clusters would silently rebuild the monolith chunk.
+    const staticPageImports = [...appTsx.matchAll(/import\s+\w+\s+from\s+['"](\.\/pages\/[^'"]+)['"]/g)]
+      .map((m) => m[1]);
+    assert.deepEqual(
+      staticPageImports,
+      ['./pages/NotFound'],
+      `App.tsx must not statically import pages (found: ${staticPageImports.join(', ')}) — ` +
+      'use lazy(() => import(...)); NotFound stays eager by design (tiny, catch-all route)',
+    );
+    assert.doesNotMatch(
+      appTsx,
+      /import\s+\w+\s+from\s+['"]\.\/features\/page-builder\//,
+      'page-builder must be lazy-loaded — it is the heaviest cluster',
+    );
+    assert.doesNotMatch(
+      appTsx,
+      /import\s+\w+\s+from\s+['"]\.\/features\/schema-editor\//,
+      'schema-editor must be lazy-loaded',
+    );
+  });
+
+  it('test/dev-only pages are not shipped (TestLoader was removed 2026-12-19)', { skip: skipWithoutBuild }, () => {
+    assert.equal(
+      existsSync(path.join(repoRoot, 'src', 'pages', 'TestLoader.tsx')),
+      false,
+      'TestLoader.tsx must not return to src/pages/',
+    );
+    assert.doesNotMatch(appTsx, /test-loader|TestLoader/);
+  });
+});

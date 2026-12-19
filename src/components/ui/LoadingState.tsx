@@ -95,7 +95,7 @@ export const LoadingState = ({
         color="#3bb1c0"      // <-- Change color here
         speed="1.5s"        // <-- Change rotation speed here (smaller = faster)
       />
-      <p className="mt-4 text-sm text-muted-foreground animate-pulse">
+      <p role="status" aria-live="polite" className="mt-4 text-sm text-muted-foreground animate-pulse">
         {message}
       </p>
       {showFact && factIndex !== null && (

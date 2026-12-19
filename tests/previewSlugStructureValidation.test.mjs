@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 
 import { validateSchemaFrontendTargetInputs } from '../api/lib/schemaRegistration.ts';
 import { parseSchemaDefinitionPatch } from '../api/lib/schemaDefinition.ts';
-import { readFileSync } from 'node:fs';
 
 const requirements = {
   required_slug_structure: '/veranstaltungen/:slug',
@@ -113,16 +112,5 @@ describe('separate preview slug structure', () => {
       integration_requirements: { preview_slug_structure: '/preview/:slug' },
     });
     assert.equal(good.ok, true);
-  });
-});
-
-describe('preview slug structure migration contract', () => {
-  const migration = readFileSync(new URL('../migrations/202610060002_separate_preview_slug_structure.sql', import.meta.url), 'utf8');
-
-  it('relaxes the single-detail-target rule to unique host_paths and bumps revision on integration_requirements', () => {
-    assert.match(migration, /drop index if exists schema_frontend_targets_detail_unique/);
-    assert.match(migration, /schema_frontend_targets_detail_host_unique[\s\S]*\(schema_id, host_path\)[\s\S]*where enabled and kind = 'detail-page'/);
-    assert.match(migration, /new\.integration_requirements is distinct from old\.integration_requirements/);
-    assert.match(migration, /definition_revision := old\.definition_revision \+ 1/);
   });
 });

@@ -38,6 +38,12 @@ check for undefined identifiers first.
 
 - `prebuild` regenerates the plugin registries (`ensure-registry.mjs`), then
   typecheck runs, then `vite build`. Must succeed end to end.
+- After building, `npm test` also runs the bundle-budget gates
+  (`tests/frontendBundleBudget.test.mjs`): total/main/lazy-chunk ceilings,
+  chunk-count floor, and the "App.tsx routes stay lazy" wiring contract.
+  **Budget policy — ratchet, don't fork:** when a real number drops below a
+  budget, lower the budget in the same commit; never raise a budget without
+  measuring why it grew.
 
 ### 4. Migration order — when touching migrations
 
@@ -56,6 +62,13 @@ check for undefined identifiers first.
   disable the test.
 
 ## When to add tests
+
+**Behavior, not file text:** tests must import the real source and assert
+behavior. Regex assertions against source/migration file text are only
+acceptable as cross-file *wiring contracts* that no runtime harness covers,
+and must carry a comment naming the locked behavior (e.g.
+`tests/frontendTargetReplacement.test.mjs`). Frontend components go under
+`tests/ui/` (vitest) instead — see "Component tests" below.
 
 Add tests to `tests/*.test.mjs` (Node `node:test` + `node:assert/strict`) for:
 
@@ -79,12 +92,35 @@ Do not add tests for trivial JSX/markup, generated files
 
 ## If the page you touched renders in a browser
 
+### Component tests — `npm run test:ui`
+
+- Runs vitest + jsdom + Testing Library over `tests/ui/**/*.test.{ts,tsx}`
+  (config: `vitest.config.ts`, Radix stubs in `tests/ui/setup.ts`).
+- **Add a component test for any leaf component you change** with testable
+  interaction/render behavior (import the real component; mock providers at
+  the boundary — see `tests/ui/timePicker.test.tsx` for the pattern).
+- New pages must stay lazy: never add static page imports to `src/App.tsx`
+  (enforced by the bundle-budget test).
+
+### Browser smoke test
+
 Beyond the automated gates, smoke-test the affected flow with `npm run dev`
 (frontend) / `npm run dev:api` (API): open the page, perform the primary action
 (open modals, save forms, submit), and check the browser console for uncaught
 errors. The build does **not** execute your code — runtime errors such as
 referenced-but-undeclared variables, bad imports or hook-order violations only
-surface here.
+surface here. Watch the Network tab: a lazy route chunk should load only when
+its route is opened.
+
+### Performance budgets — `npm run test:perf`
+
+- Playwright against the prod build (`vite preview`, API stubbed, 4× CPU
+  throttle); asserts FCP/LCP/JS-transfer/long-task budgets
+  (`tests/perf/frontendPerfBudgets.spec.ts`). Requires `npm run build` first
+  and `npx playwright install chromium` once.
+- Run it when you add a heavy dependency, a new page, or touch the app shell —
+  nightly/pre-release cadence otherwise. Same ratchet policy as the bundle
+  budgets.
 
 ## If you changed the API or edge functions
 
@@ -104,10 +140,12 @@ surface here.
 ## Handoff checklist
 
 1. `npm run typecheck` → exit 0
-2. `npm test` → all green
+2. `npm test` → all green (after `npm run build`, this includes the bundle-budget gates)
 3. `npm run build` → succeeds
-4. Dev smoke test of every user-visible flow you touched
-5. Change documented in `specs/changes/YYYY-MM-DD-<description>.md`; feature
+4. `npm run test:ui` → all green; component tests added for touched components
+5. Dev smoke test of every user-visible flow you touched
+6. `npm run test:perf` when the bundle or the app shell was touched
+7. Change documented in `specs/changes/YYYY-MM-DD-<description>.md`; feature
    docs updated in the matching `specs/` folder
-6. Report honestly in the handoff which gates you ran and what you could not
+8. Report honestly in the handoff which gates you ran and what you could not
    verify (e.g. live mail delivery, provider-dependent behavior)

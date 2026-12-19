@@ -128,6 +128,7 @@ export function TimePicker({
             variant="ghost"
             size="sm"
             disabled={disabled}
+            aria-label="Uhrzeit-Auswahl öffnen"
             className="absolute right-0 top-0 h-full px-3 hover:bg-transparent"
             onClick={() => setIsOpen(!isOpen)}
           >
@@ -147,6 +148,7 @@ export function TimePicker({
                 type="button"
                 variant="ghost"
                 size="sm"
+                aria-label="Stunde erhöhen"
                 className="h-8 w-8 p-0"
                 onClick={() => adjustTime('hour', 'up')}
               >
@@ -159,6 +161,7 @@ export function TimePicker({
                 type="button"
                 variant="ghost"
                 size="sm"
+                aria-label="Stunde verringern"
                 className="h-8 w-8 p-0"
                 onClick={() => adjustTime('hour', 'down')}
               >
@@ -173,6 +176,7 @@ export function TimePicker({
                 type="button"
                 variant="ghost"
                 size="sm"
+                aria-label="Minute erhöhen"
                 className="h-8 w-8 p-0"
                 onClick={() => adjustTime('minute', 'up')}
               >
@@ -185,6 +189,7 @@ export function TimePicker({
                 type="button"
                 variant="ghost"
                 size="sm"
+                aria-label="Minute verringern"
                 className="h-8 w-8 p-0"
                 onClick={() => adjustTime('minute', 'down')}
               >

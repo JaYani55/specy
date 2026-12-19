@@ -1,8 +1,9 @@
-import { useEffect } from 'react';
+import { Suspense, useEffect } from 'react';
 import { Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { usePermissions } from '@/hooks/usePermissions';
 import type { AppRole } from '@/types/auth';
+import { LoadingState } from '@/components/ui/LoadingState';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -49,8 +50,10 @@ const ProtectedRoute = ({ children, requiredRole }: ProtectedRouteProps) => {
     return <Navigate to="/events" replace />;
   }
   
-  // Render children if authenticated and authorized
-  return <>{children}</>;
+  // Render children if authenticated and authorized. The Suspense boundary
+  // covers route-level lazy page chunks: while a page loads, the surrounding
+  // Layout stays mounted and only the outlet area shows the loading state.
+  return <Suspense fallback={<LoadingState fullHeight={true} />}>{children}</Suspense>;
 };
 
 export default ProtectedRoute;

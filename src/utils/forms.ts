@@ -15,7 +15,6 @@ export const RESERVED_FORM_SHARE_SLUGS = new Set([
   'plugins',
   'profile',
   'settings',
-  'test-loader',
 ]);
 
 const VALID_FORM_FIELD_TYPES = new Set<FormFieldType>([
