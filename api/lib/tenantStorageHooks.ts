@@ -64,5 +64,24 @@ export interface TenantStorageSourcesContext {
   sources: TenantStorageSourceInfo[];
 }
 
+/**
+ * Core hook target: `storage.tenant.policy`
+ * Scope: api · Kind: transform · Status: wired
+ * Dispatch: api/lib/tenantStorageMgt.ts ← api/routes/media.ts
+ * Context: TenantStoragePolicyContext — { auth, tenant, scope: 'media' | 'files' | 'apps', summary }
+ *
+ * Enables or adjusts tenant-scoped managed storage. Handlers may mutate the
+ * policy summary for the requested scope.
+ */
 export const TENANT_STORAGE_POLICY_HOOK = 'storage.tenant.policy';
+
+/**
+ * Core hook target: `storage.tenant.sources`
+ * Scope: api · Kind: transform · Status: wired
+ * Dispatch: api/lib/tenantStorageMgt.ts → filterTenantStorageSources() ← api/routes/media.ts
+ * Context: TenantStorageSourcesContext — { auth, sources: TenantStorageSourceInfo[] } ({ id, label, type: 'supabase' | 'r2' | 's3', configured, isDefault })
+ *
+ * Restricts and orders the storage sources visible to a tenant. Handlers
+ * receive the configured source list and return the filtered/ordered result.
+ */
 export const TENANT_STORAGE_SOURCES_HOOK = 'storage.tenant.sources';

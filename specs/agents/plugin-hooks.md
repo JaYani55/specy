@@ -10,6 +10,14 @@ consuming service modules in `src/services/` / `src/utils/` (UI scope).
 The `hook_metadata` array in a plugin's `plugin.json` is **descriptive only** —
 executable handlers are wired at build time via the generated registries.
 
+> **Runtime tiers (Tier 1/2):** targets marked `tier1_slot`/`tier1_action`/`tier2_bridge` in the registry are additionally exposed to tenant builders and the MCP coding agent (`get_runtime_plugin_schema`, `GET /api/runtime-hooks/manifest`) — sanitized, tenant-filtered, internal paths stripped. Contract: [`../plans/hook-registry-runtime-tiers.md`](../plans/hook-registry-runtime-tiers.md).
+>
+> **Machine-readable registry:** every target in the §2 dispatch table is also
+> registered as an annotated constant in code and projected into the
+> `public.core_hooks` database table (`npm run hooks:sync`). The
+> predev/prebuild lint rejects unregistered dispatch literals and dead
+> "wired" targets. Contract: [`../platform/core-hooks-registry.md`](../platform/core-hooks-registry.md).
+
 ---
 
 ## 1. Architecture
@@ -102,6 +110,7 @@ live dispatch point** (see §3) · ❌ core collector exists but never invoked
 | `queue.message` | **observer** (event-driven) | `api/index.ts` `queue()` handler | `QueueMessageHookContext` — `{ message: unknown, env, ctx: ExecutionContext }`; one dispatch per queue message, per-message error isolation, batch `ackAll()` | ✅ |
 | `authz.session.enrich` | transform | `api/lib/authzHooks.ts` → `runAuthzSessionEnrich(auth)` (call sites attach the enrichment to plugin-facing request contexts) | `AuthzSessionEnrichContext` — `{ userId, roles, tenantId, subTenantId, tenantRoles, isTenantAdmin, enrichment }`; plugins attach plugin-scoped flags consumed by their own routes. **Core never consumes the enrichment.** Handler returns the context with a populated `enrichment` object; failures are logged and the enrichment stays empty (fail-closed) | ✅ |
 | `authz.access.decide` | transform | `api/lib/authzHooks.ts` → `runAuthzAccessDecide(context)` (dispatched from the shared guards) | `AuthzAccessDecideContext` — `{ surface, action: 'read'\|'write'\|'admin', tenantId, resource: { kind, id? }, allowed }`. **Boundary rule:** plugins contribute decisions only for surfaces they own (`plugin:<plugin-id>:<surface>`); plugin decisions on core surfaces are ignored (warn + no-op), and a plugin grant can never override a core denial | ✅ |
+| `runtime.action.invoke` | transform (chain breaks on `handled`) | `api/lib/runtimeActionHooks.ts` → `invokeRuntimeActionWithTimeout()` ← `api/routes/runtimeActions.ts` (core Runtime Action Router) | `RuntimeActionInvokeContext` — `{ env, installationId, provider, target, input, session, supabase (user-scoped RLS client), handled, result?, error? }`; executes tenant-invokable Tier 1 actions. ALL boundary enforcement happens in the router (`api/lib/runtimeActionGuards.ts`: root scope, manifest allowlist, contract schema, entitlement K10, quota) before dispatch; 5s hard timeout | ✅ |
 | `knowledgeBase.sync.sources` | transform | — collector `collectKnowledgeBaseSyncSources()` exists in `api/lib/knowledgeBaseHooks.ts`, **no call site** | `KnowledgeBaseSyncSourcesHookContext` — `{ auth, tenantId, sources }`; intended: core data sources a plugin mirrors into its KB | ❌ |
 | `knowledgeBase.prompt.context` | transform | — collector `collectKnowledgeBasePromptSections()` exists, **no call site** | `KnowledgeBasePromptContextHookContext` — `{ auth, tenantId, sections }`; intended: prompt context sections describing KB layout | ❌ |
 | `knowledgeBase.settings.sections` | transform | — collector `collectKnowledgeBaseSettings()` exists, **no call site** | `KnowledgeBaseSettingsHookContext` — `{ auth, tenantId, sections, defaults }`; intended: KB configuration sections | ❌ |

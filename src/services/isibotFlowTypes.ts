@@ -9,6 +9,16 @@
 
 import type { PluginHookContribution } from '@/types/plugin';
 
+/**
+ * Core hook target: `isibot.flow.types`
+ * Scope: ui · Kind: transform · Status: wired
+ * Dispatch: src/services/isibotFlowTypes.ts → loadIsibotFlowTypeDescriptors()
+ * Context: IsibotFlowTypesHookContext — { descriptors } (type, label, iconName, color, description, defaultFields, schemaSummary)
+ *
+ * Contributes flow-builder node-type descriptors. Handlers append descriptor
+ * entries; the aggregated array feeds the flow builder. A handler may return
+ * the context or a plain descriptor array.
+ */
 export const ISIBOT_FLOW_TYPES_HOOK = 'isibot.flow.types';
 
 export interface IsibotFlowTypeDescriptor {

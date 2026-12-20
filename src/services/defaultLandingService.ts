@@ -25,8 +25,39 @@ export interface DefaultLandingPathHookContext {
   userRoles: string[];
 }
 
+/**
+ * Core hook target: `settings.defaultLanding.options`
+ * Scope: ui · Kind: transform · Status: wired
+ * Dispatch: src/services/defaultLandingService.ts → getLandingOptionHooks()
+ * Context: DefaultLandingOptionsHookContext — { options: Array<{ value, label: { en, de }> } }
+ *
+ * Enriches the default-landing selector with plugin-provided view options.
+ * Handlers receive the accumulated options list and return the extended
+ * context; duplicate option values are removed by the core.
+ */
 export const DEFAULT_LANDING_OPTIONS_HOOK = 'settings.defaultLanding.options';
+
+/**
+ * Core hook target: `settings.defaultLanding.resolve`
+ * Scope: ui · Kind: transform · Status: wired
+ * Dispatch: src/services/defaultLandingService.ts → resolveDefaultLandingView()
+ * Context: DefaultLandingResolveHookContext — { storedView, resolvedView, fallbackView, availableValues }
+ *
+ * Resolves the user's preferred landing view. Handlers may override the
+ * stored view with a plugin-provided preference; the core falls back to the
+ * fallback view when no handler resolves a usable view.
+ */
 export const DEFAULT_LANDING_RESOLVE_HOOK = 'settings.defaultLanding.resolve';
+
+/**
+ * Core hook target: `settings.defaultLanding.path`
+ * Scope: ui · Kind: transform · Status: wired
+ * Dispatch: src/services/defaultLandingService.ts → resolveDefaultLandingPath()
+ * Context: DefaultLandingPathHookContext — { view, resolvedPath? }
+ *
+ * Maps a landing-view key to its route path. Handlers translate
+ * plugin-registered landing views into navigable routes.
+ */
 export const DEFAULT_LANDING_PATH_HOOK = 'settings.defaultLanding.path';
 
 const STORAGE_KEY_PREFIX = 'mentor_app_settings_';

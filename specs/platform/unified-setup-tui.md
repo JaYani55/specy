@@ -25,6 +25,7 @@ with overlapping responsibilities and duplicated helpers:
 | `npm run snapshots` | `scripts/snapshots.mjs` | database snapshots: dump all DB content to `/data/snapshots` / fully restore a local snapshot |
 | `npm run bindings:provision` / `:check` | `scripts/provision-bindings.mjs` | cloud resource provisioning / drift |
 | `npm run auth:check` | `scripts/auth-diagnostics.mjs` | auth-hook diagnostics |
+| `npm run hooks:sync` (+ `--check` / `--lint`) | `scripts/sync-core-hooks.mjs` | Core Hooks Registry: backfill (`public.core_hooks`), consistency check, dispatch lint (also runs on `predev`/`prebuild`) |
 | `predev`/`prebuild` | `scripts/ensure-registry.mjs` | registry rebuild + plugin npm deps |
 
 An operator had to know which of these to run, in which order, after which
@@ -74,7 +75,7 @@ script (one implementation per operation):
 | Apply core migrations | `scripts/migrate.mjs` |
 | DB Snapshots (create / restore) | `scripts/snapshots.mjs` (TUI opens the snapshot submenu: Create Snapshot / Restore Snapshot / List — reads local snapshots from `/data/snapshots`) |
 | Deploy | `scripts/deploy.mjs` |
-| Auth diagnostics | `scripts/auth-diagnostics.mjs` |
+| Hook management | `scripts/auth-diagnostics.mjs` + `scripts/sync-core-hooks.mjs` — runs in sequence: 1) auth hook (Supabase `custom_access_token_hook`) diagnostics, 2) Core Hooks Registry backfill from the annotated constants in `src/` + `api/` + `plugins/*` (`public.core_hooks`), 3) registry consistency check (`--check`: missing/stale rows, field drift, contract breaking-change guard). Direct CLI equivalents: `npm run auth:check` / `npm run hooks:sync` / `npm run hooks:sync -- --check` |
 | Reconfigure | `runFirstTimeSetup()` |
 
 ### New modules

@@ -4,6 +4,16 @@ import type { VerifiedAuthSession } from './auth';
 import { getRegisteredApiPluginHooks } from '../plugin-hooks';
 import type { Env } from './supabase';
 
+/**
+ * Core hook target: `mcp.tools`
+ * Scope: api · Kind: transform · Status: wired
+ * Dispatch: api/lib/mcpHooks.ts → registerPluginMcpTools() ← api/routes/mcp.ts
+ * Context: McpToolsHookContext — { env, server: McpServer, baseUrl, auth: VerifiedAuthSession | null, includeClosed, registeredToolNames: Set }
+ *
+ * Lets plugins register MCP tools on the shared server. Handlers receive the
+ * MCP server, the verified auth session and the already-registered tool
+ * names, and register their own tools with their own auth gating.
+ */
 export const MCP_TOOLS_HOOK = 'mcp.tools';
 
 export interface McpToolsHookContext {

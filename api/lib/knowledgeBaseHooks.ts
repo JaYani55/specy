@@ -83,11 +83,66 @@ export interface KnowledgeBaseAfterCreateHookContext {
   tenantId?: string | null;
 }
 
+/**
+ * Core hook target: `knowledgeBase.sync.sources`
+ * Scope: api · Kind: transform · Status: unwired
+ * Dispatch: — collector collectKnowledgeBaseSyncSources() exists here, no core call site
+ * Context: KnowledgeBaseSyncSourcesHookContext — { auth, tenantId, sources }
+ *
+ * Intended: lets plugins declare core data sources they mirror into their
+ * knowledge base. Collector exists, no core call site yet.
+ */
 export const KNOWLEDGE_BASE_SYNC_SOURCES_HOOK = 'knowledgeBase.sync.sources';
+
+/**
+ * Core hook target: `knowledgeBase.prompt.context`
+ * Scope: api · Kind: transform · Status: unwired
+ * Dispatch: — collector collectKnowledgeBasePromptSections() exists here, no core call site
+ * Context: KnowledgeBasePromptContextHookContext — { auth, tenantId, sections }
+ *
+ * Intended: lets plugins append prompt context sections describing the
+ * knowledge-base layout. Collector exists, no core call site yet.
+ */
 export const KNOWLEDGE_BASE_PROMPT_CONTEXT_HOOK = 'knowledgeBase.prompt.context';
+
+/**
+ * Core hook target: `knowledgeBase.settings.sections`
+ * Scope: api · Kind: transform · Status: unwired
+ * Dispatch: — collector collectKnowledgeBaseSettings() exists here, no core call site
+ * Context: KnowledgeBaseSettingsHookContext — { auth, tenantId, sections, defaults }
+ *
+ * Intended: lets plugins contribute knowledge-base configuration sections.
+ * Collector exists, no core call site yet.
+ */
 export const KNOWLEDGE_BASE_SETTINGS_HOOK = 'knowledgeBase.settings.sections';
+
+/**
+ * Core hook target: `knowledgeBase.settings.visibility`
+ * Scope: api · Kind: transform · Status: unwired
+ * Dispatch: — collector checkKnowledgeBaseVisibility() exists here, no core call site
+ * Context: KnowledgeBaseVisibilityHookContext — { auth, tenantId, visible }
+ *
+ * Intended: lets plugins veto knowledge-base visibility. Collector exists,
+ * no core call site yet.
+ */
 export const KNOWLEDGE_BASE_VISIBILITY_HOOK = 'knowledgeBase.settings.visibility';
+
+/**
+ * Core hook target: `knowledgeBase.sync.invoke`
+ * Scope: api · Kind: transform (chain breaks on `handled`) · Status: wired
+ * Dispatch: api/routes/knowledgeBase.ts (filters registered hooks manually)
+ * Context: KnowledgeBaseSyncInvokeHookContext — { auth, sourceTable, sourceRecordId, tenantId?, handled, result?, error? }
+ *
+ * Claims a knowledge-base sync event. The first handler that sets
+ * `handled: true` wins and the chain breaks; result/error are carried back
+ * to the caller.
+ */
 export const KNOWLEDGE_BASE_SYNC_INVOKE_HOOK = 'knowledgeBase.sync.invoke';
+
+// knowledgeBase.entity.actions / knowledgeBase.entity.afterCreate are
+// UI-scope targets — their annotated definitions live in
+// src/lib/coreHookTargets.ts. These duplicates stay unannotated so the
+// registry keeps exactly one definition per target.
 export const KNOWLEDGE_BASE_ENTITY_ACTIONS_HOOK = 'knowledgeBase.entity.actions';
 export const KNOWLEDGE_BASE_AFTER_CREATE_HOOK = 'knowledgeBase.entity.afterCreate';
 

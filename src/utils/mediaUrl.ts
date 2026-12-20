@@ -16,6 +16,16 @@ export interface MediaUrlResolveHookContext {
   userRoles: string[];
 }
 
+/**
+ * Core hook target: `media.url.resolve`
+ * Scope: ui · Kind: transform · Status: wired
+ * Dispatch: src/utils/mediaUrl.ts → resolveMediaUrlWithHooks()
+ * Context: MediaUrlResolveHookContext — { originalUrl, resolvedUrl, publicBucket, storageObjectKey }
+ *
+ * Rewrites plugin-owned media keys onto delivery URLs. Handlers receive the
+ * original URL plus the extracted public-storage reference and return the
+ * resolved URL.
+ */
 export const MEDIA_URL_RESOLVE_HOOK = 'media.url.resolve';
 
 const DEFAULT_HOOK_ORDER = 100;

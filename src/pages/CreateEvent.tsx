@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { KNOWLEDGE_BASE_AFTER_CREATE_HOOK } from '@/lib/coreHookTargets';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuth } from '../contexts/AuthContext';
@@ -182,7 +183,7 @@ const CreateEvent = () => {
       if (createdRecord?.id) {
         try {
           const { getPluginHooks } = await import('@/plugins/loader');
-          const hooks = getPluginHooks('knowledgeBase.entity.afterCreate', user?.roles || []);
+          const hooks = getPluginHooks(KNOWLEDGE_BASE_AFTER_CREATE_HOOK, user?.roles || []);
           const context = {
             entityType: 'event',
             entityId: createdRecord.id,

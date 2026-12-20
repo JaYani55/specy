@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { KNOWLEDGE_BASE_AFTER_CREATE_HOOK } from '@/lib/coreHookTargets';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -1446,7 +1447,7 @@ const ObjectEditor: React.FC = () => {
         if (created?.id) {
           try {
             const { getPluginHooks } = await import('@/plugins/loader');
-            const hooks = getPluginHooks('knowledgeBase.entity.afterCreate', user?.roles || []);
+            const hooks = getPluginHooks(KNOWLEDGE_BASE_AFTER_CREATE_HOOK, user?.roles || []);
             const context = {
               entityType: 'object',
               entityId: created.id,

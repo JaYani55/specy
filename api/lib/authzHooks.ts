@@ -25,7 +25,29 @@ import type { VerifiedAuthSession } from './auth';
  *     core surfaces are decided by core alone and plugin denials for them are
  *     ignored.
  */
+/**
+ * Core hook target: `authz.session.enrich`
+ * Scope: api · Kind: transform · Status: wired
+ * Dispatch: api/lib/authzHooks.ts → runAuthzSessionEnrich() (call sites attach the enrichment to plugin-facing request contexts)
+ * Context: AuthzSessionEnrichContext — { userId, roles, tenantId, subTenantId, tenantRoles, isTenantAdmin, enrichment }
+ *
+ * Lets plugins attach plugin-scoped flags to a verified auth session. Core
+ * never consumes the enrichment — plugins read it in their own routes.
+ * Failures fail closed (empty enrichment) and are logged.
+ */
 export const AUTHZ_SESSION_ENRICH_HOOK = 'authz.session.enrich';
+
+/**
+ * Core hook target: `authz.access.decide`
+ * Scope: api · Kind: transform · Status: wired
+ * Dispatch: api/lib/authzHooks.ts → runAuthzAccessDecide() (dispatched from the shared guards)
+ * Context: AuthzAccessDecideContext — { surface, action: 'read' | 'write' | 'admin', tenantId, resource: { kind, id? }, allowed }
+ *
+ * Lets plugins contribute access decisions for surfaces they own
+ * (`plugin:<plugin-id>:<surface>`). Plugin decisions on core surfaces are
+ * ignored (warn + no-op), and a plugin grant can never override a core
+ * denial.
+ */
 export const AUTHZ_ACCESS_DECIDE_HOOK = 'authz.access.decide';
 
 export interface AuthzSessionEnrichContext {

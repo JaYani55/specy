@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { KNOWLEDGE_BASE_AFTER_CREATE_HOOK } from '@/lib/coreHookTargets';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, Bell, CheckCircle2, ClipboardList, Copy, Check, Loader2, Save, Users, Wand2, Clock, BarChart4, Plus } from 'lucide-react';
 import { toast } from 'sonner';
@@ -353,7 +354,7 @@ const FormEditor = () => {
       if (!formId && savedForm.id) {
         try {
           const { getPluginHooks } = await import('@/plugins/loader');
-          const hooks = getPluginHooks('knowledgeBase.entity.afterCreate', user?.roles || []);
+          const hooks = getPluginHooks(KNOWLEDGE_BASE_AFTER_CREATE_HOOK, user?.roles || []);
           const context = {
             entityType: 'form',
             entityId: savedForm.id,

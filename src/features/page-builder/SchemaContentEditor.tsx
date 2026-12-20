@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useEffect } from 'react';
+import { KNOWLEDGE_BASE_AFTER_CREATE_HOOK } from '@/lib/coreHookTargets';
 import {
   DndContext,
   closestCenter,
@@ -1003,7 +1004,7 @@ export const SchemaContentEditor: React.FC<SchemaContentEditorProps> = ({
       if (!pageId && result.id) {
         try {
           const { getPluginHooks } = await import('@/plugins/loader');
-          const hooks = getPluginHooks('knowledgeBase.entity.afterCreate', user?.roles || []);
+          const hooks = getPluginHooks(KNOWLEDGE_BASE_AFTER_CREATE_HOOK, user?.roles || []);
           const context = {
             entityType: 'page',
             entityId: result.id,

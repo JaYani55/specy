@@ -329,6 +329,21 @@ async function applyPendingMigrations(plan, projectRef, pat, head) {
       warn(`Auth hook registration check failed: ${error.message}`);
     }
   }
+
+  // Core Hooks Registry backfill (specs/platform/core-hooks-registry.md),
+  // run on EVERY update — not only when migrations were applied, because a
+  // pure annotation change (no migration) still changes the registry. Best-
+  // effort (same policy as the setup TUI): a failure is reported, never
+  // aborts the update.
+  syncCoreHooksRegistry();
+}
+
+function syncCoreHooksRegistry() {
+  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const result = spawnSync(npmCmd, ['run', 'hooks:sync', '--silent'], { cwd: ROOT, stdio: 'inherit', shell: true });
+  if (result.status !== 0) {
+    warn('Core hook registry not synced cleanly — run: npm run hooks:sync (then npm run hooks:sync -- --check).');
+  }
 }
 
 async function applyPendingFunctions(plan, projectRef, pat, head) {

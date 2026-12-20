@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { requireAuthSession } from '../lib/auth';
 import type { Env } from '../lib/supabase';
 import { getRegisteredApiPluginHooks } from '../plugin-hooks';
+import { KNOWLEDGE_BASE_SYNC_INVOKE_HOOK } from '../lib/knowledgeBaseHooks';
 
 const knowledgeBase = new Hono<{ Bindings: Env }>();
 
@@ -25,7 +26,7 @@ knowledgeBase.post('/sync', async (c) => {
   }
 
   // Trigger KB sync invoke hooks
-  const hooks = getRegisteredApiPluginHooks().filter((hook) => hook.target === 'knowledgeBase.sync.invoke');
+  const hooks = getRegisteredApiPluginHooks().filter((hook) => hook.target === KNOWLEDGE_BASE_SYNC_INVOKE_HOOK);
   const sorted = [...hooks].sort((left, right) => (left.order ?? 100) - (right.order ?? 100));
 
   const hookContext = {

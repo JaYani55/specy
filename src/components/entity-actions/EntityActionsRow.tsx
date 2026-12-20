@@ -3,6 +3,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { Loader2, Brain } from 'lucide-react';
+import { KNOWLEDGE_BASE_ENTITY_ACTIONS_HOOK } from '@/lib/coreHookTargets';
 
 interface EntityActionsRowProps {
   entityType: 'page' | 'form' | 'object';
@@ -30,7 +31,7 @@ export default function EntityActionsRow({ entityType, entityId, tenantId }: Ent
 
       try {
         const { getPluginHooks } = await import('@/plugins/loader');
-        const hooks = getPluginHooks('knowledgeBase.entity.actions', user.roles);
+        const hooks = getPluginHooks(KNOWLEDGE_BASE_ENTITY_ACTIONS_HOOK, user.roles);
 
         let context = {
           entityType,

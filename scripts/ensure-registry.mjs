@@ -22,6 +22,31 @@ const PLUGIN_DEPS_FILE   = join(ROOT, 'plugin-deps.json');
 rebuildWorkspacePluginArtifacts();
 console.log('i  Rebuilt plugin registry artifacts from /plugins');
 
+// ─── Core hook dispatch lint (Core Hooks Registry) ────────────────────────
+// No database dependency: verifies namespace ownership (plugin targets MUST
+// be '<plugin>.*'-prefixed; core never hijacks a plugin namespace), that every
+// dispatched hook target is annotated/registered, every wired target is
+// dispatched within its provider's own tree, runtime-exposed targets are
+// declarative slot/action kinds with a JSON Schema contract, and contract
+// schemas are safe (no forbidden keys, bounded nesting). Violations abort the
+// build, mirroring the binding-intent validation policy.
+try {
+  const { parseCoreHookDefinitions, lintCoreHooks, readAllHookSources } = await import('./lib/core-hooks.mjs');
+  const sources = readAllHookSources();
+  const { definitions, errors } = parseCoreHookDefinitions(sources);
+  const issues = lintCoreHooks(sources, definitions);
+  if (errors.length > 0 || issues.length > 0) {
+    for (const error of errors) console.error(`✗ ${error.file}: ${error.target} — ${error.message}`);
+    for (const issue of issues) console.error(`✗ ${issue.file} [${issue.rule}] ${issue.message}`);
+    console.error('✗ Core hook registry inconsistent — run: npm run hooks:sync -- --lint');
+    process.exit(1);
+  }
+  console.log(`i  Core hook registry lint passed (${definitions.length} target(s) registered in code).`);
+} catch (error) {
+  console.error('✗ Core hook registry lint crashed:', error?.message ?? error);
+  process.exit(1);
+}
+
 // ─── Reinstall plugin npm packages (from gitignored plugin-deps.json) ─────────
 if (existsSync(PLUGIN_DEPS_FILE)) {
   let deps;

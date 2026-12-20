@@ -59,7 +59,28 @@ export interface FormFileNotificationHookContext {
   fileLinks: FormFileNotificationLink[];
 }
 
+/**
+ * Core hook target: `forms.fileUpload.upload`
+ * Scope: api · Kind: transform (chain breaks on `handled`) · Status: wired
+ * Dispatch: api/lib/formFileUploadHooks.ts ← api/routes/forms.ts upload flow
+ * Context: FormFileUploadHookContext — { env, requestUrl, form, field, file: File, submissionId, handled, fileValue, error }
+ *
+ * Claims storage of an uploaded form file. The first handler that sets
+ * `handled: true` together with a `fileValue` wins; core storage is skipped
+ * for the claimed file.
+ */
 export const FORM_FILE_UPLOAD_HOOK = 'forms.fileUpload.upload';
+
+/**
+ * Core hook target: `forms.fileUpload.notification`
+ * Scope: api · Kind: transform · Status: wired
+ * Dispatch: api/lib/formFileUploadHooks.ts ← api/routes/forms.ts notification enqueueing
+ * Context: FormFileNotificationHookContext — { requestUrl, form, answerId, answers, fields, fileLinks: FormFileNotificationLink[] }
+ *
+ * Appends download links to form notification e-mails. Handlers receive the
+ * answers, fields and the accumulated file links and return the extended
+ * context.
+ */
 export const FORM_FILE_NOTIFICATION_HOOK = 'forms.fileUpload.notification';
 
 const DEFAULT_HOOK_ORDER = 100;

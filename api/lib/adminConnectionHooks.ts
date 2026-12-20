@@ -20,6 +20,16 @@ import type { PluginHookContribution } from '@/types/plugin';
 // ─── Hook Target ─────────────────────────────────────────────────────────────
 
 /** Hook target for plugins to declare admin connection sections. */
+/**
+ * Core hook target: `admin.connections.sections`
+ * Scope: api · Kind: transform · Status: unwired
+ * Dispatch: — collector collectAdminConnectionSections() exists here, no core call site
+ * Context: AdminConnectionsSectionContext — { sections: AdminConnectionsSectionDescriptor[] } ({ pluginId, sectionId, visible, order })
+ *
+ * Intended: admin Connections page sections contributed by plugins. The
+ * collector exists but is never invoked; PluraDash declares its section via
+ * the PluginDefinition.adminSections manifest instead.
+ */
 export const ADMIN_CONNECTIONS_SECTIONS_HOOK = 'admin.connections.sections';
 
 // ─── Context ─────────────────────────────────────────────────────────────────

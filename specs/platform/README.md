@@ -11,6 +11,7 @@ Cross-cutting platform concerns: hosting, tenancy, core extensions.
 | [`email-delivery-queue.md`](email-delivery-queue.md) | Mail delivery queue: hybrid instant send + queue fallback, retry/backoff contract, pg_cron scheduling, tenant mail log |
 | [`webhooks.md`](webhooks.md) | Outbound webhook subsystem: tenant-scoped subscriptions, signed deliveries (HMAC-SHA256), DB-backed delivery queue with mail-style retry contract, deliver_webhooks edge function |
 | [`binding-management.md`](binding-management.md) | Binding Intent & Provisioning System (BIPS): per-environment plugin binding instances, resolution, provisioner, ledger, deployment paths |
+| [`core-hooks-registry.md`](core-hooks-registry.md) | Core Hooks Registry: annotated hook-target constants in code (source of truth), `public.core_hooks` database projection, `npm run hooks:sync` backfill/--check/--lint, predev/prebuild dispatch lint, `GET /api/core-hooks`, `/admin/ui-hooks` admin page |
 | [`db-snapshots.md`](db-snapshots.md) | Database snapshots (`/data/snapshots`) and critical action logs (`/data/logs`): snapshot/restore contract, setup TUI `DB Snapshots` menu |
 | [`unified-setup-tui.md`](unified-setup-tui.md) | Unified `npm run setup` TUI: phase-aware dispatcher, integrity gate, installation/deployment state model |
 | [`logging-and-retention.md`](logging-and-retention.md) | Request/sync logging pipeline: config & schema caches, batched log writes, `agent_logs`/`sync_logs` retention cron, mail-queue cron noise reduction |

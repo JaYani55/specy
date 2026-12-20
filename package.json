@@ -36,6 +36,7 @@
     "bindings:provision": "node scripts/provision-bindings.mjs",
     "bindings:check": "node scripts/provision-bindings.mjs --check-remote",
     "state:recheck": "node scripts/state-recheck.mjs",
+    "hooks:sync": "node scripts/sync-core-hooks.mjs",
     "pemkey": "node scripts/pemkeyworkersecret.mjs",
     "predev": "node scripts/ensure-registry.mjs",
     "prebuild": "node scripts/ensure-registry.mjs"

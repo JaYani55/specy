@@ -102,6 +102,28 @@ All changes are **strictly bound** between Core Changes and Plugin Changes:
 - **If a new Hook or API is created**, it must be documented in the appropriate `/specs/` topical folder with its contract (target name, scope, context shape, and usage guidance).
 - **Every new plugin hook target must be documented in [`specs/agents/plugin-hooks.md`](specs/agents/plugin-hooks.md)** — the authoritative hook target registry (§2 dispatch table: target, scope, kind, dispatch point, context shape, status). Undocumented hooks are treated as incomplete. Declared-but-unwired targets (in `hook_metadata` without core dispatch) must be flagged there with a ⚠️ status.
 
+### Core Hooks Registry (code annotations + database)
+
+Every core hook target is registered centrally — in code, in the database and in the docs. Full contract: [`specs/platform/core-hooks-registry.md`](specs/platform/core-hooks-registry.md).
+
+- **Define before dispatch.** Every core hook target must be declared as an annotated constant — `export const …_HOOK = '<target>'` preceded by the structured `Core hook target:` comment block (target, `Scope: ui|api · Kind: transform|observer · Status: wired|unwired|declared`, `Dispatch:`, `Context:` + free-text description). Dispatch call sites reference the constant, **never a raw string literal**.
+- **Backfill + check.** `npm run hooks:sync` upserts all annotated targets into `public.core_hooks` (idempotent); `npm run hooks:sync -- --check` verifies code ↔ database consistency and `-- --lint` verifies dispatch-site consistency (no unregistered literals, wired ⇒ dispatched, no unannotated hook constants).
+- **Build-time gate.** The lint step runs on every `predev`/`prebuild` via `ensure-registry.mjs` and **aborts on violations** — a new hook that is dispatched but not annotated fails the build.
+- **Setup integration.** `scripts/setup.mjs` backfills the registry automatically after applying core migrations.
+- **Docs stay in sync.** When adding or changing a target, update the annotation in code, run the backfill, and keep the §2 dispatch table in [`specs/agents/plugin-hooks.md`](specs/agents/plugin-hooks.md) consistent with the registry.
+
+### Hook Registry — Provider Ownership & Runtime Tiers
+
+Full contract: [`specs/plans/hook-registry-runtime-tiers.md`](specs/plans/hook-registry-runtime-tiers.md) (**implemented 2026-12-20** — registry/linter in core, runtime dispatch primitives (`<RuntimeSlot />`, action router) in core, tenant/MCP manifest + `get_runtime_plugin_schema` tool, PluraDash pilot in the plugin workspace).
+
+- **Runtime execution is core-owned.** Build-time plugins never roll their own runtime execution loop: Tier 1/2 content mounts exclusively through the core `<RuntimeSlot />` guardrail engine (fail-closed manifest gating, contract-based context whitelisting, ErrorBoundary + render budget) and actions exclusively through `POST /api/runtime-plugins/:installationId/hook-action` (root scope, manifest allowlist, schema validation, entitlement K10, daily quota, user-scoped RLS client, 5s timeout).
+
+- **Strict namespace ownership.** Core owns unprefixed / `core.*` targets. A build-time plugin with ID `<plugin>` may only declare targets prefixed `<plugin>.*` (e.g. `pluradash.organization.overview.slot`). No plugin can register, shadow, or overwrite another provider's targets — the predev/prebuild lint aborts on violations in both directions.
+- **Explicit tier separation.** Imperative TypeScript hooks (`transform` / `observer`) stay build-time-only. Only targets marked `tier1_slot`, `tier1_action` or `tier2_bridge` — backed by a strict JSON Schema (`Schema:` line → `contract_schema` jsonb) — are exposed to runtime builders and the MCP coding agent. Exposing an imperative kind to runtime tiers is a lint error.
+- **Contract versioning.** Changing a runtime `contract_schema` without bumping `contract_version` fails `npm run hooks:sync -- --check` (breaking-change guard) — tenant Tier 1/2 plugins depend on stable contracts.
+- **Safe schemas only.** Runtime contract schemas must not contain executable-content keys (`rawHtml`, `script`, `jwt`, `authorization`, …) or exceed the nesting-depth cap.
+- **Per-provider pruning.** `hooks:sync` only prunes rows owned by providers present in the current build — syncing one plugin never wipes another provider's registry rows. Uninstalling a plugin must clean up its own rows (same discipline as migration claims).
+
 ### General Rules
 
 - Follow existing folder structure and naming conventions.

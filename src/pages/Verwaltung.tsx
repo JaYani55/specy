@@ -14,6 +14,7 @@ import {
   Unplug,
   Waypoints,
   Image as ImageIcon,
+  Blocks,
   Mail
 } from 'lucide-react';
 import { AdminCard } from '@/components/admin/ui/AdminCard'; // Add this import
@@ -126,6 +127,17 @@ const Verwaltung = () => {
       href: '/admin/api',
       permission: 'canAccessVerwaltung',
       color: 'from-cyan-600 to-slate-800',
+    },
+    {
+      title: language === 'de' ? 'Hook-Registry' : 'Hook Registry',
+      description: language === 'de'
+        ? 'Zentrale Registry aller Core-Hook-Ziele: Dispatch-Punkte, Kontexttypen und Anbindungsstatus der Plugin-Schnittstellen.'
+        : 'Central registry of all core hook targets: dispatch points, context types and wiring status of the plugin interfaces.',
+      icon: Blocks,
+      href: '/admin/ui-hooks',
+      permission: 'canAccessVerwaltung',
+      isSuperAdmin: true,
+      color: 'from-violet-600 to-slate-800',
     },
     {
       title: language === 'de' ? 'E-Mail-Verlauf' : 'Mail',

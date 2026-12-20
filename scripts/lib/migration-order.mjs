@@ -309,6 +309,23 @@ export const MIGRATION_ORDER_CORE = [
   // override column plugins.required_roles. Needs tenant_registration_links
   // (202612080002), sub_tenants (202612010001), plugins (plugins.sql).
   '202612160003_registration_link_levels_and_plugin_visibility.sql',
+  // Core Hooks Registry (specs/platform/core-hooks-registry.md): database
+  // projection of all core hook targets, backfilled by scripts/
+  // sync-core-hooks.mjs from the annotated constants in src/ + api/.
+  // Standalone table (references only the preamble updated_at trigger).
+  '202612200001_core_hooks.sql',
+  // Hook registry provider ownership + runtime tiers (specs/plans/
+  // hook-registry-runtime-tiers.md, Phase 1): provider/runtime_tiers/
+  // contract_version/contract_schema/required_entitlement/deprecated_since
+  // columns, kind CHECK extended with 'slot'/'action', tier + runtime-schema
+  // CHECKs, partial runtime-manifest index. Must follow 202612200001.
+  '202612200002_hook_registry_providers.sql',
+  // Tenant runtime plugins (specs/plans/hook-registry-runtime-tiers.md,
+  // Phase 2): per-tenant enablement + least-privilege manifest for runtime
+  // Tier 1/Tier 2 plugins, plus the runtime_action_log audit/quota ledger.
+  // Both reference public.tenants (202605240001). Service-role only (RLS, no
+  // policies) — consumed exclusively through the core runtime routes.
+  '202612200003_tenant_runtime_plugins.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification

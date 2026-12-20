@@ -264,6 +264,22 @@ async function runMigrationsWithGuards() {
     }
   }
   nodeScript('migrate.mjs');
+  syncCoreHooksRegistry();
+}
+
+/**
+ * Backfill the Core Hooks Registry (public.core_hooks) from the annotated
+ * hook constants in src/ + api/ (specs/platform/core-hooks-registry.md).
+ * Best-effort: a missing PAT or a drifted registry is reported but does not
+ * abort the setup flow — fix with `npm run hooks:sync` and re-check with
+ * `npm run hooks:sync -- --check`.
+ */
+function syncCoreHooksRegistry() {
+  p.log.step('Core Hooks Registry — backfill from code annotations');
+  const ok = nodeScript('sync-core-hooks.mjs');
+  if (!ok) {
+    p.log.warning('Core hook registry not synced cleanly — run `npm run hooks:sync -- --check` after setup.');
+  }
 }
 
 // ─── Maintenance menu ────────────────────────────────────────────────────────
@@ -281,7 +297,7 @@ const MENU = [
   { value: 'migrations', label: 'Apply pending core migrations', hint: 'npm run migrations' },
   { value: 'snapshots', label: 'DB Snapshots', hint: 'create / restore database snapshots (/data/snapshots)' },
   { value: 'deploy', label: 'Deploy to Cloudflare', hint: 'npm run deploy' },
-  { value: 'auth', label: 'Diagnose auth hook', hint: 'npm run auth:check' },
+  { value: 'hooks', label: 'Hook management', hint: 'Auth-Hook-Diagnose + Core-Hooks-Registry (UI hooks) sync & check' },
   { value: 'resetup', label: 'Re-run first-time setup (reconfigure)', hint: 'rewrites wrangler.jsonc' },
   { value: 'quit', label: 'Quit', hint: undefined },
 ];
@@ -389,8 +405,17 @@ async function runMaintenanceTui() {
       case 'deploy':
         nodeScript('deploy.mjs');
         break;
-      case 'auth':
+      case 'hooks':
+        // Hook management: everything hook-related in one place —
+        //  1. auth hook (Supabase custom_access_token_hook) diagnostics,
+        //  2. Core Hooks Registry backfill from the annotated constants,
+        //  3. registry consistency check (code <-> database).
+        p.log.info('1/3 · Auth hook diagnostics');
         nodeScript('auth-diagnostics.mjs');
+        p.log.info('2/3 · Core Hooks Registry — sync from code annotations');
+        nodeScript('sync-core-hooks.mjs');
+        p.log.info('3/3 · Core Hooks Registry — consistency check');
+        nodeScript('sync-core-hooks.mjs', ['--check']);
         break;
       case 'resetup':
         await runFirstTimeSetup();

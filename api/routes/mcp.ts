@@ -4,6 +4,7 @@ import { StreamableHTTPTransport } from '@hono/mcp';
 import { z } from 'zod';
 import { createSupabaseClient, type Env } from '../lib/supabase';
 import { createSupabaseAdminClient } from '../lib/supabase';
+import { buildBuilderDiscovery, type RawCoreHookRow, type RawInstallationRow } from '../lib/runtimeManifest';
 import { createPendingSchema } from '../lib/schemaCreation';
 import {
   buildRevalidationSecretName,
@@ -125,6 +126,7 @@ const AUTHENTICATED_MCP_TOOLS = new Set([
   'specy_products_list', 'specy_products_create', 'specy_products_get', 'specy_products_update', 'specy_products_publish', 'specy_products_archive', 'specy_products_delete',
   'specy_products_reassign_schema',
   'agent_tokens_create', 'agent_tokens_list', 'agent_tokens_revoke',
+  'get_runtime_plugin_schema',
 ]);
 
 function generateRegistrationCode(): string {
@@ -385,6 +387,60 @@ async function createMcpServerWithTools(
   );
 
   if (isAuthenticated) {
+    server.tool(
+      'get_runtime_plugin_schema',
+      '[runtime-plugins] Tenant-safe manifest of runtime-exposed UI slots (tier1_slot) and actions (tier1_action/tier2_bridge) available to your workspace: hook contracts with JSON Schema, installations and their declared capabilities. Read-only; internal source paths are never exposed. Runtime actions are invoked via the core runtime action router, not through MCP.',
+      {},
+      async () => {
+        if (!authSession) return mcpToolFailure('Authentication required.', 401);
+        if (authSession.subTenantId !== null) {
+          return mcpToolFailure('Runtime plugins require a root-scoped workspace session.', 403, { code: 'sub_scope_forbidden' });
+        }
+        const admin = await createSupabaseAdminClient(env);
+        let installationRows: RawInstallationRow[] = [];
+        if (authSession.tenantId) {
+          const { data, error } = await admin
+            .from('tenant_runtime_plugins')
+            .select('id, plugin_slug, enabled, allowed_roles, manifest, daily_action_quota')
+            .eq('tenant_id', authSession.tenantId);
+          if (error) return mcpToolFailure(error.message, 500);
+          installationRows = (data ?? []) as RawInstallationRow[];
+        }
+        // Builder discovery: provider visibility from the tenant's build-time
+        // plugin registry — NOT from existing installations (a tenant without
+        // any installation must still be able to author one).
+        const { data: pluginRows, error: pluginError } = await admin
+          .from('plugins')
+          .select('slug, required_roles')
+          .eq('status', 'enabled');
+        if (pluginError) return mcpToolFailure(pluginError.message, 500);
+        const enabledProviders = (pluginRows ?? [])
+          .filter((row) => {
+            const required = (row as { required_roles?: string[] | null }).required_roles;
+            return !required || required.length === 0 || required.some((role) => (authSession?.roles ?? []).includes(role));
+          })
+          .map((row) => (row as { slug: string }).slug);
+        const { data: hookRows, error: hookError } = await admin
+          .from('core_hooks')
+          .select('target, scope, kind, status, description, provider, runtime_tiers, contract_version, contract_schema, required_entitlement, deprecated_since');
+        if (hookError) return mcpToolFailure(hookError.message, 500);
+        const manifest = buildBuilderDiscovery({
+          hookRows: (hookRows ?? []) as RawCoreHookRow[],
+          installations: installationRows,
+          callerTenantRoles: authSession.tenantRoles ?? [],
+          enabledProviders,
+        });
+        return {
+          content: [{
+            type: 'text' as const,
+            text: JSON.stringify({
+              ...manifest,
+              note: 'Builder discovery view: every wired runtime-tier target of a visible provider, regardless of existing installations. `blocks` are the core Tier 1 primitives installable in a slot_config (validated against propsSchema). Slots are mounted by build-time plugin UI via <RuntimeSlot target=...>; actions are invoked through POST /api/runtime-plugins/:installationId/hook-action (specy-console session, root scope).',
+            }, null, 2),
+          }],
+        };
+      },
+    );
     server.tool(
       'specy_products_list',
       '[specy-products] List active service-product aggregates in one explicitly selected workspace.',

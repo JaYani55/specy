@@ -14,6 +14,16 @@ export interface FormFileUploadBuilderContext {
   uploadFolderTemplate: string;
 }
 
+/**
+ * Core hook target: `forms.fileUpload.builder`
+ * Scope: ui · Kind: transform · Status: wired
+ * Dispatch: src/services/formFileUploadHooks.ts → loadFormUploadProvider()
+ * Context: FormFileUploadBuilderContext — { enabledPluginSlugs, available, providerLabel, warning, uploadProvider, uploadFolderTemplate, language }
+ *
+ * Declares the upload provider shown in the forms builder. Handlers mark
+ * upload availability, provider label, warning and folder template for the
+ * form editor.
+ */
 export const FORM_FILE_UPLOAD_BUILDER_HOOK = 'forms.fileUpload.builder';
 
 const DEFAULT_HOOK_ORDER = 100;
