@@ -29,6 +29,14 @@ export interface ApiEndpointDefinition {
   mountsAt: string;
   sourceFile: string;
   logging: 'agentLogger' | 'internal' | 'none';
+  /**
+   * Exact set of `user_roles` claims that may call this endpoint (mirrors the
+   * route-level `requireAppRole`/`requireAnyJwtRole` gate). Undefined means
+   * every authenticated session (or an unauthenticated/secret-based path)
+   * can reach it. Used to keep role-restricted endpoints out of UI lists
+   * (e.g. the /admin/api verbosity settings) for callers without the role.
+   */
+  requiredRoles?: string[];
   parameters?: ApiParameterDefinition[];
   requestExample?: string;
   responseExamples: ApiResponseDefinition[];
@@ -402,6 +410,7 @@ export const CORE_API_CATALOG: ApiEndpointDefinition[] = [
     tag: 'Schemas',
     method: 'DELETE',
     path: '/api/schemas/:slug',
+    requiredRoles: ['super-admin'],
     summary: 'Permanently delete an unused schema',
     description: 'Super-admin deletion of a page schema that is no longer used. Refuses default schemas and schemas with attached pages (delete those pages first — a product/event page delete removes its aggregate with it). Removes the schema, its frontend targets, schema specs and content templates; clears its managed revalidation secret. The page-domain registry row is kept so a later registration preserves ownership and display name.',
     auth: 'bearer-required',
@@ -472,6 +481,7 @@ export const CORE_API_CATALOG: ApiEndpointDefinition[] = [
     tag: 'Schemas',
     method: 'GET',
     path: '/api/schemas/admin/domains',
+    requiredRoles: ['super-admin'],
     summary: 'List page domains (TLDs) with ownership and naming data',
     description: 'Super-admin registry view over public.page_domains: every registered frontend origin with its owning tenant, arbitrary display name, schema usage, an ownership_consistent flag (true when all schemas on the domain belong to the owning tenant) and the migration-scope preview (page_count, product_count, event_count, company_count, blocking_company_names, blocking_product_names) that powers the dashboard move dialog.',
     auth: 'bearer-required',
@@ -507,6 +517,7 @@ export const CORE_API_CATALOG: ApiEndpointDefinition[] = [
     tag: 'Schemas',
     method: 'PATCH',
     path: '/api/schemas/admin/domains/:id',
+    requiredRoles: ['super-admin'],
     summary: 'Move page-domain ownership or rename a TLD',
     description: 'Super-admin management of a single page domain. tenant_id triggers the atomic, cascading reassignment RPC (schemas, pages, frontend targets, content templates, tenant-locked aggregates and the registry row all move in one transaction). display_name sets an arbitrary label that is independent of the domain URL; empty string or null resets to the domain URL as the shown name.',
     auth: 'bearer-required',
@@ -1395,6 +1406,7 @@ export const CORE_API_CATALOG: ApiEndpointDefinition[] = [
     tag: 'Configuration',
     method: 'GET',
     path: '/api/config/storage',
+    requiredRoles: ['super-admin'],
     summary: 'Read storage runtime configuration',
     description: 'Returns the current non-sensitive storage settings persisted in system_config for the Connections admin UI.',
     auth: 'bearer-required',
@@ -1422,6 +1434,7 @@ export const CORE_API_CATALOG: ApiEndpointDefinition[] = [
     tag: 'Configuration',
     method: 'PUT',
     path: '/api/config/storage',
+    requiredRoles: ['super-admin'],
     summary: 'Update storage runtime configuration',
     description: 'Persists non-sensitive media storage settings in system_config without routing them through the secrets store.',
     auth: 'bearer-required',
@@ -1482,6 +1495,7 @@ export const CORE_API_CATALOG: ApiEndpointDefinition[] = [
     tag: 'Configuration',
     method: 'PUT',
     path: '/api/config/logging',
+    requiredRoles: ['support', 'super-admin'],
     summary: 'Update communication log verbosity settings',
     description: 'Stores a per-endpoint allowlist for agentLogger-backed routes in system_config without creating a dedicated settings table. The POST /mcp key enables or disables logging for the whole MCP transport, not individual tool names.',
     auth: 'bearer-required',
@@ -1518,6 +1532,7 @@ export const CORE_API_CATALOG: ApiEndpointDefinition[] = [
     tag: 'Configuration',
     method: 'GET',
     path: '/api/config/mail',
+    requiredRoles: ['super-admin'],
     summary: 'Read outbound mail configuration',
     description: 'Returns non-secret mail transport settings plus presence flags for the write-only managed secrets.',
     auth: 'bearer-required',
@@ -1553,6 +1568,7 @@ export const CORE_API_CATALOG: ApiEndpointDefinition[] = [
     tag: 'Configuration',
     method: 'PUT',
     path: '/api/config/mail',
+    requiredRoles: ['super-admin'],
     summary: 'Update outbound mail configuration',
     description: 'Writes non-secret mail transport settings to system_config and optionally rotates write-only provider secrets in managed_secrets.',
     auth: 'bearer-required',
@@ -1601,6 +1617,7 @@ export const CORE_API_CATALOG: ApiEndpointDefinition[] = [
     tag: 'Configuration',
     method: 'POST',
     path: '/api/config/mail/test',
+    requiredRoles: ['super-admin'],
     summary: 'Run outbound mail connectivity test',
     description: 'Invokes the send_email edge function in test mode and returns provider-specific connectivity diagnostics.',
     auth: 'bearer-required',
@@ -2000,10 +2017,19 @@ export function getApiCatalog(userRoles?: string[]): ApiEndpointDefinition[] {
   ];
 }
 
+/**
+ * agentLogger-covered endpoints for the /admin/api verbosity settings: only
+ * shows endpoints the caller's roles can actually reach — role-restricted
+ * entries (`requiredRoles`) are hidden when the caller holds none of them, so
+ * e.g. a support account does not get toggles for super-admin-only routes it
+ * could never invoke (see `ApiEndpointDefinition.requiredRoles`).
+ */
 export function getAgentLoggerEndpoints(userRoles?: string[]): ApiEndpointDefinition[] {
-  return getApiCatalog(userRoles).filter(
-    (endpoint) => endpoint.logging === 'agentLogger' && endpoint.path.startsWith('/'),
-  );
+  return getApiCatalog(userRoles).filter((endpoint) => {
+    if (endpoint.logging !== 'agentLogger' || !endpoint.path.startsWith('/')) return false;
+    if (!endpoint.requiredRoles || endpoint.requiredRoles.length === 0) return true;
+    return endpoint.requiredRoles.some((role) => userRoles?.includes(role));
+  });
 }
 
 export function getApiTags(userRoles?: string[]): string[] {

@@ -10,26 +10,36 @@ Pages console for everyone. This was the follow-up explicitly deferred in
 `202610200001_agent_logs_support_rls.sql` ("Tenancy for logging is a deliberate
 follow-up — agent_logs has no tenant attribution yet").
 
-New model (aligns with `specs/platform/multi-tenancy.md`):
+New model:
 
 - **Attribution at write time** — `agent_logs` gains a `tenant_id`. Schema-scoped
   requests (`/api/schemas/:slug`, MCP tools with a schema identifier) inherit the
   touched `page_schemas.tenant_id`; all other requests fall back to the verified
   caller's workspace via the same `current_tenant_id()` helper the content tables
   use for their `tenant_id` insert defaults (active workspace switch, else the
-  user's default workspace).
-- **Reads scoped by RLS, not route code** — one select policy unions
-  super-admin (all rows), active tenant members (rows of their workspace(s),
-  via the expiry-enforcing `is_tenant_member()`), and support (own rows).
-  Unattributed rows remain super-admin/support-own only.
-- **Log endpoints open to any authenticated session** — list, stats and download
-  rely on RLS for scoping, so each workspace sees exactly its own API/MCP
-  traffic (stats and export are per-workspace aggregates now, no longer
-  super-admin-only). Destructive endpoints (bulk delete, single delete) stay
-  support/super-admin only.
-- **UI cleanup** — the AgentLogs panel on the Pages console now works for
-  regular users (tenant-scoped); per-row delete and "Alle löschen" are only
-  rendered for support/super-admin (`canManageLogging`).
+  user's default workspace). Attribution aids super-admin cross-tenant filtering
+  (optional `tenant_id` query filter on the list endpoint); it does **not** widen
+  read access.
+- **Reads require the support claim (paid tier)** — consistent with the
+  `/admin/api` note that detailed logging control is part of a paid tier, log
+  visibility requires the `support` or `super-admin` role. One RLS select policy
+  unions super-admin (all rows) and support (own rows, `user_id = auth.uid()`);
+  other roles have no select policy at all — workspace membership alone never
+  grants log visibility.
+- **Endpoints** — list, stats and download keep the support/super-admin gate
+  (clean 403 instead of an empty RLS result for other roles); row visibility is
+  RLS-scoped within that. Deletes stay support (own rows) / super-admin (any).
+- **UI cleanup** — the AgentLogs panel on the Pages console renders only for
+  support/super-admin (`canManageLogging`); per-row delete and "Alle löschen"
+  follow the same permission.
+- **Verbosity settings relevance** — `ApiEndpointDefinition` gains an optional
+  `requiredRoles` set (mirroring the route-level role gate); the `/admin/api`
+  verbosity list (`getAgentLoggerEndpoints(userRoles)`) hides entries the caller
+  could never invoke — e.g. a support account no longer sees toggles for
+  super-admin-only routes (`/api/schemas/admin/domains*`, `DELETE
+  /api/schemas/:slug`, `/api/config/storage*`, `/api/config/mail*`), while
+  `PUT /api/config/logging` is annotated `['support', 'super-admin']`. Plugin
+  routes were already role-filtered via `getPluginApiRoutes(userRoles)`.
 
 ## Files Added
 
@@ -51,14 +61,19 @@ New model (aligns with `specs/platform/multi-tenancy.md`):
   `page_schemas.id, tenant_id`); new cached `resolveUserTenantId` (calls the
   `current_tenant_id()` RPC with the verified session token, 5-minute
   per-user cache, best-effort); the buffered row carries `tenant_id`.
-- `api/routes/logs.ts` — list/stats/download switched from role gates to
-  `requireAuthSession` (RLS scopes rows); optional super-admin
-  `tenant_id` query filter on the list endpoint; delete endpoints keep the
-  support/super-admin gate but drop the now-redundant route-level `user_id`
+- `api/routes/logs.ts` — list/stats/download keep the support/super-admin gate
+  (`requireAnyJwtRole`); optional super-admin `tenant_id` query filter on the
+  list endpoint; delete endpoints drop the now-redundant route-level `user_id`
   filters (RLS enforces support-own deletion).
+- `src/lib/apiCatalog.ts` — `ApiEndpointDefinition.requiredRoles?: string[]`
+  plus annotations for the role-gated agentLogger endpoints
+  (`page-domains-admin-list/update`, `schema-delete`, `config-storage-*`,
+  `config-mail-*`, `config-logging-put`); `getAgentLoggerEndpoints(userRoles)`
+  filters entries the caller's roles cannot reach.
 - `src/types/pagebuilder.ts` — `AgentLog.tenant_id`.
-- `src/components/pagebuilder/AgentLogs.tsx` — destructive actions gated behind
-  `canManageLogging`; description updated to the workspace-scoped wording.
+- `src/components/pagebuilder/AgentLogs.tsx` — whole panel rendered only for
+  `canManageLogging` (after all hooks, to keep hook order stable); destructive
+  actions follow the same permission; description updated.
 - `specs/platform/logging-and-retention.md` — tenancy section added.
 
 ## Impact Analysis
@@ -76,12 +91,11 @@ New model (aligns with `specs/platform/multi-tenancy.md`):
   schema-scoped traffic reuses the existing cached lookup (one round-trip,
   now returning `tenant_id` as well). Attribution failures leave the row
   unattributed — never break the request.
-- **API surface:** `GET /api/schemas/logs`, `/stats` and `/download` now accept
-  any authenticated session (previously support/super-admin only) and return
-  RLS-scoped data; the list endpoint accepts an optional `tenant_id` filter.
-  Delete endpoints unchanged in authorization posture.
-- **Privacy:** rows are visible across a workspace (workspace members share
-  their workspace's logs, including user emails of the callers within that
-  workspace). Cross-workspace visibility remains super-admin-only.
+- **API surface:** unchanged authorization posture for the log endpoints
+  (support/super-admin), plus an optional `tenant_id` filter on the list
+  endpoint. The `/admin/api` verbosity list becomes role-filtered — a purely
+  presentational change driven by the new `requiredRoles` metadata.
+- **Privacy:** no cross-workspace exposure — support sees only its own rows,
+  super-admin sees everything (unchanged from the pre-tenancy model).
 - **Tests:** 19 assertions across 5 contracts in the new test file pass;
   `coreMigrations` dependency-ordering test passes with the new entry.

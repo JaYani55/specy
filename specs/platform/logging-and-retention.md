@@ -33,14 +33,20 @@ resolved by the middleware at write time:
    workspace) — the same helper content tables use for their `tenant_id`
    insert defaults. Cached per user for 5 minutes; best-effort.
 
-Reads are scoped by one RLS policy (`tenant_scoped_select_agent_logs`):
-super-admin sees all rows, active tenant members see their workspace's rows
-(`is_tenant_member()`), support sees own rows (`user_id = auth.uid()`).
-Unattributed rows are super-admin/support-own only. Accordingly, the log
-endpoints (`GET /api/schemas/logs`, `/stats`, `/download`) accept any
-authenticated session and let RLS do the scoping — stats and exports are
-per-workspace aggregates. Deletes stay support (own rows) / super-admin (any),
-and the dashboard hides the destructive actions behind `canManageLogging`.
+Reads require the support claim (paid tier): one RLS policy
+(`support_claim_select_agent_logs`) unions super-admin (all rows) and support
+(own rows, `user_id = auth.uid()`); other roles have no select policy —
+workspace membership alone never grants log visibility. The log endpoints
+(`GET /api/schemas/logs`, `/stats`, `/download`) keep the support/super-admin
+gate so unauthorized callers get a clean 403. Deletes stay support (own rows) /
+super-admin (any), and the dashboard renders the log panel and its destructive
+actions only for `canManageLogging` accounts.
+
+The `/admin/api` verbosity settings list only agentLogger endpoints the caller
+can actually reach: `ApiEndpointDefinition.requiredRoles` mirrors the
+route-level role gate for restricted entries, and `getAgentLoggerEndpoints`
+hides entries whose roles the caller does not hold (plugin routes were already
+filtered via `getPluginApiRoutes(userRoles)`).
 
 ## Log buffer primitive
 

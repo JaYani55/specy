@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { requireAnyJwtRole, requireAuthSession } from '../lib/auth';
+import { requireAnyJwtRole } from '../lib/auth';
 import { createSupabaseClient, type Env } from '../lib/supabase';
 
 const logs = new Hono<{ Bindings: Env }>();
@@ -8,19 +8,18 @@ interface IpAddressRow {
   ip_address: string | null;
 }
 
-// Tenancy model (202612200004_agent_logs_tenancy.sql): every agent_logs row
-// carries a tenant_id and RLS scopes reads — super-admin sees all rows,
-// active tenant members see their workspace's rows, support sees own rows.
-// The list/stats/download endpoints are therefore open to any authenticated
-// session and rely on RLS for scoping; no route-level tenant filter is
-// needed (and none must be added — the user token's RLS context is the
-// source of truth). Destructive endpoints stay support/super-admin only.
+// Tenancy + RBAC model (202612200004_agent_logs_tenancy.sql): every
+// agent_logs row carries a tenant_id, and agent logging is a paid-tier
+// feature — reading logs requires the support or super-admin claim (mirrored
+// by RLS: super-admin sees all rows, support sees own rows, other roles have
+// no select policy at all). The route gates exist so unauthorized callers
+// get a clean 403 instead of an empty RLS result.
 
 // GET /api/schemas/logs — List log entries (paginated, filterable).
-// Row visibility is RLS-scoped per workspace; super-admin may narrow the
-// result cross-tenant via the optional tenant_id query filter.
+// Row visibility is RLS-scoped; super-admin may narrow the result
+// cross-tenant via the optional tenant_id query filter.
 logs.get('/', async (c) => {
-  const auth = await requireAuthSession(c);
+  const auth = await requireAnyJwtRole(c, ['support', 'super-admin']);
   if (auth instanceof Response) return auth;
 
   const supabase = await createSupabaseClient(c.env, auth.token);
@@ -65,10 +64,10 @@ logs.get('/', async (c) => {
 });
 
 // GET /api/schemas/logs/stats — Aggregate stats for dashboard.
-// Counts are RLS-scoped: super-admin gets platform-wide aggregates, tenant
-// members get their workspace's numbers.
+// Counts are RLS-scoped: super-admin gets platform-wide aggregates, support
+// gets aggregates over its own entries.
 logs.get('/stats', async (c) => {
-  const auth = await requireAuthSession(c);
+  const auth = await requireAnyJwtRole(c, ['support', 'super-admin']);
   if (auth instanceof Response) return auth;
 
   const supabase = await createSupabaseClient(c.env, auth.token);
@@ -115,7 +114,7 @@ logs.get('/stats', async (c) => {
 // RLS-scoped like the list endpoint; the exported rows are exactly the rows
 // the caller may read.
 logs.get('/download', async (c) => {
-  const auth = await requireAuthSession(c);
+  const auth = await requireAnyJwtRole(c, ['support', 'super-admin']);
   if (auth instanceof Response) return auth;
 
   const supabase = await createSupabaseClient(c.env, auth.token);

@@ -311,6 +311,11 @@ const AgentLogs: React.FC<AgentLogsProps> = ({ language, schemas }) => {
     setFilterErrors(false);
   };
 
+  // Agent logging is a paid-tier feature (support / super-admin) — the API
+  // rejects other roles with 403, so the panel is not rendered at all.
+  // Returned after all hooks to keep the hook order stable.
+  if (!canManageLogging) return null;
+
   return (
     <Card>
       <CardHeader className="pb-4">
@@ -323,8 +328,8 @@ const AgentLogs: React.FC<AgentLogsProps> = ({ language, schemas }) => {
               </CardTitle>
               <CardDescription>
                 {language === 'en'
-                  ? 'Agent requests to the CMS API — scoped to your workspaces'
-                  : 'Agent-Anfragen an die CMS-API – auf deine Workspaces beschränkt'}
+                  ? 'Agent requests to the CMS API — scoped to your own calls'
+                  : 'Agent-Anfragen an die CMS-API – auf deine eigenen Aufrufe beschränkt'}
               </CardDescription>
             </div>
           </div>
