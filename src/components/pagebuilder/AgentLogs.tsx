@@ -29,6 +29,7 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
 import { toast } from 'sonner';
+import { usePermissions } from '@/hooks/usePermissions';
 import type { AgentLog, AgentLogStats, PageSchema } from '@/types/pagebuilder';
 import {
   fetchLogs,
@@ -82,7 +83,8 @@ const LogRow: React.FC<{
   log: AgentLog;
   language: string;
   onDelete: (id: string) => void;
-}> = ({ log, language, onDelete }) => {
+  canDelete: boolean;
+}> = ({ log, language, onDelete, canDelete }) => {
   const [expanded, setExpanded] = useState(false);
 
   return (
@@ -176,17 +178,19 @@ const LogRow: React.FC<{
             </div>
           )}
 
-          <div className="flex justify-end">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 text-xs text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/30"
-              onClick={(e) => { e.stopPropagation(); onDelete(log.id); }}
-            >
-              <Trash2 className="h-3 w-3 mr-1" />
-              {language === 'en' ? 'Delete' : 'Löschen'}
-            </Button>
-          </div>
+          {canDelete && (
+            <div className="flex justify-end">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 text-xs text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/30"
+                onClick={(e) => { e.stopPropagation(); onDelete(log.id); }}
+              >
+                <Trash2 className="h-3 w-3 mr-1" />
+                {language === 'en' ? 'Delete' : 'Löschen'}
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -227,6 +231,7 @@ const StatsCards: React.FC<{ stats: AgentLogStats; language: string }> = ({ stat
 // ─── Main Component ────────────────────────────────────────────────
 
 const AgentLogs: React.FC<AgentLogsProps> = ({ language, schemas }) => {
+  const { canManageLogging } = usePermissions();
   const [logs, setLogs] = useState<AgentLog[]>([]);
   const [stats, setStats] = useState<AgentLogStats | null>(null);
   const [pagination, setPagination] = useState({ page: 1, limit: 30, total: 0, pages: 0 });
@@ -318,8 +323,8 @@ const AgentLogs: React.FC<AgentLogsProps> = ({ language, schemas }) => {
               </CardTitle>
               <CardDescription>
                 {language === 'en'
-                  ? 'All requests from frontend agents to the CMS API'
-                  : 'Alle Anfragen von Frontend-Agents an die CMS-API'}
+                  ? 'Agent requests to the CMS API — scoped to your workspaces'
+                  : 'Agent-Anfragen an die CMS-API – auf deine Workspaces beschränkt'}
               </CardDescription>
             </div>
           </div>
@@ -332,6 +337,7 @@ const AgentLogs: React.FC<AgentLogsProps> = ({ language, schemas }) => {
               <Download className="h-3.5 w-3.5 mr-1.5" />
               {language === 'en' ? 'Download' : 'Herunterladen'}
             </Button>
+            {canManageLogging && (
             <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
               <DialogTrigger asChild>
                 <Button variant="outline" size="sm" className="text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/30">
@@ -361,6 +367,7 @@ const AgentLogs: React.FC<AgentLogsProps> = ({ language, schemas }) => {
                 </DialogFooter>
               </DialogContent>
             </Dialog>
+            )}
           </div>
         </div>
       </CardHeader>
@@ -449,7 +456,7 @@ const AgentLogs: React.FC<AgentLogsProps> = ({ language, schemas }) => {
             </div>
           ) : (
             logs.map((log) => (
-              <LogRow key={log.id} log={log} language={language} onDelete={handleDeleteEntry} />
+              <LogRow key={log.id} log={log} language={language} onDelete={handleDeleteEntry} canDelete={canManageLogging} />
             ))
           )}
         </div>

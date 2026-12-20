@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { requireAppRole, requireAnyJwtRole } from '../lib/auth';
+import { requireAnyJwtRole, requireAuthSession } from '../lib/auth';
 import { createSupabaseClient, type Env } from '../lib/supabase';
 
 const logs = new Hono<{ Bindings: Env }>();
@@ -8,16 +8,22 @@ interface IpAddressRow {
   ip_address: string | null;
 }
 
+// Tenancy model (202612200004_agent_logs_tenancy.sql): every agent_logs row
+// carries a tenant_id and RLS scopes reads — super-admin sees all rows,
+// active tenant members see their workspace's rows, support sees own rows.
+// The list/stats/download endpoints are therefore open to any authenticated
+// session and rely on RLS for scoping; no route-level tenant filter is
+// needed (and none must be added — the user token's RLS context is the
+// source of truth). Destructive endpoints stay support/super-admin only.
+
 // GET /api/schemas/logs — List log entries (paginated, filterable).
-// Super-admin sees all entries; support sees only their own (RLS-mirrored
-// user_id filter). Cross-tenant aggregate views (stats/download) remain
-// super-admin-only.
+// Row visibility is RLS-scoped per workspace; super-admin may narrow the
+// result cross-tenant via the optional tenant_id query filter.
 logs.get('/', async (c) => {
-  const auth = await requireAnyJwtRole(c, ['support', 'super-admin']);
+  const auth = await requireAuthSession(c);
   if (auth instanceof Response) return auth;
 
   const supabase = await createSupabaseClient(c.env, auth.token);
-  const isSupportOnly = !auth.roles.includes('super-admin');
 
   const page = parseInt(c.req.query('page') || '1', 10);
   const limit = Math.min(parseInt(c.req.query('limit') || '50', 10), 200);
@@ -26,6 +32,7 @@ logs.get('/', async (c) => {
   const minStatus = c.req.query('min_status') ? parseInt(c.req.query('min_status')!, 10) : null;
   const from = c.req.query('from') || null; // ISO date
   const to = c.req.query('to') || null;
+  const tenantId = c.req.query('tenant_id') || null;
 
   let query = supabase
     .from('agent_logs')
@@ -38,7 +45,7 @@ logs.get('/', async (c) => {
   if (minStatus) query = query.gte('status_code', minStatus);
   if (from) query = query.gte('created_at', from);
   if (to) query = query.lte('created_at', to);
-  if (isSupportOnly && auth.userId) query = query.eq('user_id', auth.userId);
+  if (tenantId) query = query.eq('tenant_id', tenantId);
 
   const { data, error, count } = await query;
 
@@ -57,9 +64,11 @@ logs.get('/', async (c) => {
   });
 });
 
-// GET /api/schemas/logs/stats — Aggregate stats for dashboard
+// GET /api/schemas/logs/stats — Aggregate stats for dashboard.
+// Counts are RLS-scoped: super-admin gets platform-wide aggregates, tenant
+// members get their workspace's numbers.
 logs.get('/stats', async (c) => {
-  const auth = await requireAppRole(c, 'super-admin');
+  const auth = await requireAuthSession(c);
   if (auth instanceof Response) return auth;
 
   const supabase = await createSupabaseClient(c.env, auth.token);
@@ -102,9 +111,11 @@ logs.get('/stats', async (c) => {
   });
 });
 
-// GET /api/schemas/logs/download — Download logs as JSON file
+// GET /api/schemas/logs/download — Download logs as JSON file.
+// RLS-scoped like the list endpoint; the exported rows are exactly the rows
+// the caller may read.
 logs.get('/download', async (c) => {
-  const auth = await requireAppRole(c, 'super-admin');
+  const auth = await requireAuthSession(c);
   if (auth instanceof Response) return auth;
 
   const supabase = await createSupabaseClient(c.env, auth.token);
@@ -140,14 +151,13 @@ logs.get('/download', async (c) => {
 });
 
 // DELETE /api/schemas/logs — Clear all logs (or by filter).
-// Super-admin may delete any filtered set; support may only delete their own
-// entries (forced user_id filter, mirroring the RLS policy).
+// Support/super-admin only. Row-level scoping is enforced by RLS
+// (support deletes only own entries, super-admin any filtered set).
 logs.delete('/', async (c) => {
   const auth = await requireAnyJwtRole(c, ['support', 'super-admin']);
   if (auth instanceof Response) return auth;
 
   const supabase = await createSupabaseClient(c.env, auth.token);
-  const isSupportOnly = !auth.roles.includes('super-admin');
   const schemaSlug = c.req.query('schema_slug') || null;
   const before = c.req.query('before') || null; // ISO date — delete logs older than this
 
@@ -166,10 +176,6 @@ logs.delete('/', async (c) => {
     query = query.neq('id', '00000000-0000-0000-0000-000000000000'); // match all
   }
 
-  if (isSupportOnly && auth.userId) {
-    query = query.eq('user_id', auth.userId);
-  }
-
   const { error } = await query;
 
   if (error) {
@@ -180,7 +186,7 @@ logs.delete('/', async (c) => {
 });
 
 // DELETE /api/schemas/logs/:id — Delete a single log entry.
-// Super-admin may delete any entry; support only their own (RLS-backed).
+// Support/super-admin only; RLS scopes support to their own entries.
 logs.delete('/:id', async (c) => {
   const id = c.req.param('id');
   const auth = await requireAnyJwtRole(c, ['support', 'super-admin']);
@@ -188,14 +194,10 @@ logs.delete('/:id', async (c) => {
 
   const supabase = await createSupabaseClient(c.env, auth.token);
 
-  let deleteQuery = supabase
+  const deleteQuery = supabase
     .from('agent_logs')
     .delete()
     .eq('id', id);
-
-  if (!auth.roles.includes('super-admin') && auth.userId) {
-    deleteQuery = deleteQuery.eq('user_id', auth.userId);
-  }
 
   const { error } = await deleteQuery;
 

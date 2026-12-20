@@ -20,6 +20,28 @@ Trade-off: rows buffered in an isolate that dies inside the coalescing window
 are lost, and freshly logged requests may take up to ~1 s to appear in the
 log viewer. Both are accepted — logging is best-effort by design.
 
+## Tenancy (workspace attribution)
+
+`agent_logs` rows carry a `tenant_id` (`202612200004_agent_logs_tenancy.sql`),
+resolved by the middleware at write time:
+
+1. **Schema-scoped requests** (`/api/schemas/:slug`, MCP tools with a schema
+   identifier) inherit the touched `page_schemas.tenant_id` — the schema
+   lookup returns `{ schemaId, tenantId }` from the same cached round-trip.
+2. **All other requests** fall back to the verified caller's workspace via the
+   `current_tenant_id()` RPC (active workspace switch, else the user's default
+   workspace) — the same helper content tables use for their `tenant_id`
+   insert defaults. Cached per user for 5 minutes; best-effort.
+
+Reads are scoped by one RLS policy (`tenant_scoped_select_agent_logs`):
+super-admin sees all rows, active tenant members see their workspace's rows
+(`is_tenant_member()`), support sees own rows (`user_id = auth.uid()`).
+Unattributed rows are super-admin/support-own only. Accordingly, the log
+endpoints (`GET /api/schemas/logs`, `/stats`, `/download`) accept any
+authenticated session and let RLS do the scoping — stats and exports are
+per-workspace aggregates. Deletes stay support (own rows) / super-admin (any),
+and the dashboard hides the destructive actions behind `canManageLogging`.
+
 ## Log buffer primitive
 
 `api/lib/logBuffer.ts` exposes a generic `createLogBuffer<Row, Ctx>` used by

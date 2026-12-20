@@ -348,6 +348,7 @@ export interface AgentLog {
   id: string;
   schema_id: string | null;
   schema_slug: string | null;
+  tenant_id: string | null;
   method: string;
   path: string;
   status_code: number | null;

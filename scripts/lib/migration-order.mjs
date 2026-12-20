@@ -326,6 +326,14 @@ export const MIGRATION_ORDER_CORE = [
   // Both reference public.tenants (202605240001). Service-role only (RLS, no
   // policies) — consumed exclusively through the core runtime routes.
   '202612200003_tenant_runtime_plugins.sql',
+  // Tenant attribution for agent_logs (follow-up promised by
+  // 202610200001_agent_logs_support_rls.sql): tenant_id column + backfill
+  // (schema → slug → user default workspace) and a workspace-scoped select
+  // policy (super-admin all, active tenant members their workspace, support
+  // own rows). References public.tenants (202605240001), page_schemas and
+  // the helper functions (default_tenant_for_user, is_tenant_member,
+  // is_support).
+  '202612200004_agent_logs_tenancy.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification

@@ -46,57 +46,112 @@ export function isMonitoringPath(pathname: string): boolean {
   return MONITORING_PATH_PATTERN.test(pathname);
 }
 
-// ─── Schema slug → id cache ─────────────────────────────────────────────────────
+// ─── Schema slug → attribution cache ───────────────────────────────────────────
 
 const SCHEMA_ID_CACHE_TTL_MS = 300_000;
 
-let schemaIdCache: { expiresAt: number; byKey: Map<string, string | null> } | null = null;
+/** Log attribution for a schema-scoped request: row linkage + workspace. */
+interface SchemaAttribution {
+  schemaId: string | null;
+  tenantId: string | null;
+}
+
+let schemaIdCache: { expiresAt: number; byKey: Map<string, SchemaAttribution> } | null = null;
 
 export function invalidateSchemaIdCache(): void {
   schemaIdCache = null;
 }
 
+const NULL_ATTRIBUTION: SchemaAttribution = { schemaId: null, tenantId: null };
+
 /**
- * Resolves a schema slug (api_slug or slug) to its id, cached per isolate for
- * 5 minutes. Without the cache every logged request cost one or two extra
- * Supabase REST lookups — and therefore extra edge-log entries — just for log
- * attribution. Staleness is bounded by the TTL (attribution is best-effort
- * anyway); the cache is scoped by caller kind because the lookup honours RLS.
+ * Resolves a schema slug (api_slug or slug) to its id and owning tenant,
+ * cached per isolate for 5 minutes. Without the cache every logged request
+ * cost one or two extra Supabase REST lookups — and therefore extra edge-log
+ * entries — just for log attribution. Staleness is bounded by the TTL
+ * (attribution is best-effort anyway); the cache is scoped by caller kind
+ * because the lookup honours RLS.
  */
-async function resolveSchemaId(
+async function resolveSchemaAttribution(
   env: Env,
   schemaSlug: string,
   lookupClient: Awaited<ReturnType<typeof createSupabaseClient>>,
   callerScope: 'user' | 'anon',
-): Promise<string | null> {
+): Promise<SchemaAttribution> {
   const now = Date.now();
   if (!schemaIdCache || schemaIdCache.expiresAt <= now) {
     schemaIdCache = { expiresAt: now + SCHEMA_ID_CACHE_TTL_MS, byKey: new Map() };
   }
   const cacheKey = `${callerScope}:${schemaSlug}`;
   if (schemaIdCache.byKey.has(cacheKey)) {
-    return schemaIdCache.byKey.get(cacheKey) ?? null;
+    return schemaIdCache.byKey.get(cacheKey) ?? NULL_ATTRIBUTION;
   }
 
-  let schemaId: string | null = null;
+  let attribution: SchemaAttribution = NULL_ATTRIBUTION;
   const { data: apiMatch } = await lookupClient
     .from('page_schemas')
-    .select('id')
+    .select('id, tenant_id')
     .eq('api_slug', schemaSlug)
     .maybeSingle();
   if (apiMatch) {
-    schemaId = apiMatch.id;
+    attribution = { schemaId: apiMatch.id, tenantId: apiMatch.tenant_id ?? null };
   } else {
     const { data: localMatches } = await lookupClient
       .from('page_schemas')
-      .select('id')
+      .select('id, tenant_id')
       .eq('slug', schemaSlug)
       .limit(2);
-    if (localMatches?.length === 1) schemaId = localMatches[0].id;
+    if (localMatches?.length === 1) {
+      attribution = { schemaId: localMatches[0].id, tenantId: localMatches[0].tenant_id ?? null };
+    }
   }
 
-  schemaIdCache.byKey.set(cacheKey, schemaId);
-  return schemaId;
+  schemaIdCache.byKey.set(cacheKey, attribution);
+  return attribution;
+}
+
+// ─── Verified caller → workspace cache ─────────────────────────────────────────
+
+const USER_TENANT_CACHE_TTL_MS = 300_000;
+
+let userTenantIdCache: { expiresAt: number; byUser: Map<string, string | null> } | null = null;
+
+export function invalidateUserTenantIdCache(): void {
+  userTenantIdCache = null;
+}
+
+/**
+ * Resolves the workspace (tenant) of a verified caller via the
+ * `current_tenant_id()` database helper — the exact same resolution the
+ * content tables use for their tenant_id insert defaults (active workspace
+ * switch, else the user's default workspace). Cached per isolate for 5
+ * minutes; best-effort (failures simply leave the row unattributed, which
+ * RLS treats as super-admin/support-own only).
+ */
+async function resolveUserTenantId(
+  env: Env,
+  userId: string,
+  verifiedToken: string,
+): Promise<string | null> {
+  const now = Date.now();
+  if (!userTenantIdCache || userTenantIdCache.expiresAt <= now) {
+    userTenantIdCache = { expiresAt: now + USER_TENANT_CACHE_TTL_MS, byUser: new Map() };
+  }
+  if (userTenantIdCache.byUser.has(userId)) {
+    return userTenantIdCache.byUser.get(userId) ?? null;
+  }
+
+  let tenantId: string | null = null;
+  try {
+    const client = await createSupabaseClient(env, verifiedToken);
+    const { data } = await client.rpc('current_tenant_id');
+    if (typeof data === 'string') tenantId = data;
+  } catch {
+    // Attribution is best-effort — never let it break the log row.
+  }
+
+  userTenantIdCache.byUser.set(userId, tenantId);
+  return tenantId;
 }
 
 function escapeRegex(value: string): string {
@@ -152,6 +207,7 @@ type SupabaseClient = Awaited<ReturnType<typeof createSupabaseClient>>;
 interface AgentLogInsertRow {
   schema_id: string | null;
   schema_slug: string | null;
+  tenant_id: string | null;
   operation_name: string | null;
   user_id: string | null;
   user_email: string | null;
@@ -352,19 +408,31 @@ export const agentLogger: MiddlewareHandler<{ Bindings: Env }> = async (c, next)
     }
   }
 
-  // Resolve schema_id via the in-isolate cache (one REST lookup per uncached
-  // slug instead of per request), using the verified caller's RLS context for
-  // MCP traffic when available.
+  // Workspace attribution: schema-scoped requests inherit the touched
+  // schema's tenant; everything else falls back to the verified caller's
+  // active/default workspace. Unattributed rows are only visible to
+  // super-admin (and support for their own rows) — never to other tenants.
+  let tenantId: string | null = null;
+
+  // Resolve schema_id + tenant via the in-isolate cache (one REST lookup per
+  // uncached slug instead of per request), using the verified caller's RLS
+  // context for MCP traffic when available.
   let schemaId: string | null = null;
   if (schemaSlug) {
     try {
       const lookupClient: SupabaseClient = verifiedToken
         ? await createSupabaseClient(c.env, verifiedToken)
         : await createSupabaseClient(c.env);
-      schemaId = await resolveSchemaId(c.env, schemaSlug, lookupClient, userId ? 'user' : 'anon');
+      const attribution = await resolveSchemaAttribution(c.env, schemaSlug, lookupClient, userId ? 'user' : 'anon');
+      schemaId = attribution.schemaId;
+      tenantId = attribution.tenantId;
     } catch {
       // Attribution is best-effort — never let it break the log row or the request.
     }
+  }
+
+  if (!tenantId && userId && verifiedToken) {
+    tenantId = await resolveUserTenantId(c.env, userId, verifiedToken);
   }
 
   // Buffer the row; the buffer flushes it as part of a batched insert.
@@ -373,6 +441,7 @@ export const agentLogger: MiddlewareHandler<{ Bindings: Env }> = async (c, next)
       {
         schema_id: schemaId,
         schema_slug: schemaSlug,
+        tenant_id: tenantId,
         operation_name: mcpMetadata?.operationName ?? null,
         user_id: userId,
         user_email: userEmail,
