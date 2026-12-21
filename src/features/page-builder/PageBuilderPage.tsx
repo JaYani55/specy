@@ -9,6 +9,7 @@ import { getPage, getSchema } from '@/services/pageService';
 import { getServiceProductByPage, type ServiceProduct } from '@/services/productService';
 import { getEventPageAggregateByPage, type EventPageAggregate } from '@/services/events/eventPageService';
 import { getSchemaConsolePath } from '@/utils/schemaPaths';
+import { pageMatchesSchemaTenant } from '@/utils/schemaTenantAccess';
 import { isCatalogueSchema } from '@/utils/schemaKinds';
 import type { PageBuilderData, PageRecord, PageSchema } from '@/types/pagebuilder';
 import { LegacyProductContentEditor } from './LegacyProductContentEditor';
@@ -66,8 +67,10 @@ const PageBuilderPage: React.FC = () => {
 
           if (isEditRoute && pageId) {
             const loadedPage = await getPage(pageId);
+            // Global default schemas are tenant-agnostic containers — see
+            // pageMatchesSchemaTenant for the full rule.
             if (loadedPage.schema_id !== loadedSchema.id
-              || (loadedPage.tenant_id ?? null) !== (loadedSchema.tenant_id ?? null)) {
+              || !pageMatchesSchemaTenant(loadedSchema.tenant_id, loadedPage.tenant_id)) {
               throw new Error(languageRef.current === 'en'
                 ? 'This page does not belong to the selected schema and workspace.'
                 : 'Diese Seite gehört nicht zum ausgewählten Schema und Workspace.');

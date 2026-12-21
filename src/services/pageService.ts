@@ -13,6 +13,7 @@ import {
 } from '@/types/pagebuilder';
 
 import { API_URL } from '@/lib/apiUrl';
+import { pageMatchesSchemaTenant } from '@/utils/schemaTenantAccess';
 
 export interface RevalidationTargetDiagnostic {
   target_key: string;
@@ -590,7 +591,9 @@ export const savePage = async (
   if (schema.entity_kind && schema.entity_kind !== 'page') {
     throw new Error(`This ${schema.entity_kind} schema requires an entity-aware save operation.`);
   }
-  if (tenantId !== undefined && (tenantId || null) !== (schema.tenant_id || null)) {
+  // Only tenant-bound schemas pin the tenant. Global default schemas
+  // (tenant_id null) are shared resources — see pageMatchesSchemaTenant.
+  if (tenantId !== undefined && schema.tenant_id && tenantId !== schema.tenant_id) {
     throw new Error('Page tenant must match the owning schema workspace.');
   }
 
@@ -604,17 +607,20 @@ export const savePage = async (
       .eq('id', pageId)
       .single();
     if (currentError || !current) throw new Error(currentError?.message || 'Page not found.');
-    if (current.schema_id !== schemaId || (current.tenant_id || null) !== normalizedTenantId) {
+    if (current.schema_id !== schemaId
+      || !pageMatchesSchemaTenant(normalizedTenantId, current.tenant_id)) {
       throw new Error('The page does not belong to the selected schema and workspace.');
     }
 
+    // Keep the page's own tenant: for global schemas it is the creator's
+    // workspace stamp, not the schema's null tenant.
     let updateQuery = supabase
       .from('pages')
       .update({ content, slug, name: pageName })
       .eq('id', pageId)
       .eq('schema_id', schemaId);
-    updateQuery = normalizedTenantId
-      ? updateQuery.eq('tenant_id', normalizedTenantId)
+    updateQuery = current.tenant_id
+      ? updateQuery.eq('tenant_id', current.tenant_id)
       : updateQuery.is('tenant_id', null);
     const { data, error } = await updateQuery.select('id, slug').single();
 
@@ -630,7 +636,9 @@ export const savePage = async (
       content,
       status: 'draft',
       schema_id: schemaId,
-      tenant_id: normalizedTenantId,
+      // Global schemas: omit tenant_id so the DB default (current_tenant_id)
+      // stamps the creator's active workspace — consistent with the API path.
+      ...(normalizedTenantId ? { tenant_id: normalizedTenantId } : {}),
     })
     .select('id, slug')
     .single();
