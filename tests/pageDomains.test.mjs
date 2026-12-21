@@ -92,7 +92,9 @@ test('The dashboard exposes super-admin TLD management on the /pages cards', () 
   assert.match(pageService, /export const getAdminPageDomains/);
   assert.match(pageService, /export const updateAdminPageDomain/);
   assert.match(pageService, /groupSchemasByTLD = \(\s*schemas: PageSchema\[\],\s*registryByDomain\?: Map<string, TLDRegistryEntry>/);
-  assert.match(pages, /const \{ canViewAdminData \} = usePermissions\(\)/);
+  // super-admin gating for TLD management (isSuperAdmin also drives the
+  // global-default-schema console scoping)
+  assert.match(pages, /const \{ canViewAdminData, isSuperAdmin \} = usePermissions\(\)/);
   assert.match(pages, /getAdminPageDomains\(\), getVisibleTenants\(\)/);
   assert.match(pages, /onValueChange=\{handleOwnerChange\}/);
   assert.match(pages, /onUpdateDomain\(registry\.id, \{\s*tenant_id: moveTarget\.id,[\s\S]*?additional_domain_ids: \[\.\.\.moveInclude\]/);

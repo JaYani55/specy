@@ -1263,7 +1263,7 @@ const Pages: React.FC = () => {
   const navigate = useNavigate();
   const { language } = useTheme();
   const { activeTenantId } = useActiveWorkspace();
-  const { canViewAdminData } = usePermissions();
+  const { canViewAdminData, isSuperAdmin } = usePermissions();
   const [schemas, setSchemas] = useState<PageSchema[]>([]);
   const [tldGroups, setTldGroups] = useState<TLDGroup[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -1275,7 +1275,7 @@ const Pages: React.FC = () => {
   const fetchAndGroup = useCallback(async () => {
     try {
       setIsLoading(true);
-      const data = await getSchemas(activeTenantId);
+      const data = await getSchemas(activeTenantId, { hideUnusedGlobalDefaults: true, isSuperAdmin });
       setSchemas(data);
 
       // Tenant name resolution is best-effort — don't let it block schema rendering
@@ -1330,7 +1330,7 @@ const Pages: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [activeTenantId, canViewAdminData]);
+  }, [activeTenantId, canViewAdminData, isSuperAdmin]);
 
   // Super-admin TLD management: move ownership to another tenant and/or set
   // an arbitrary display name. Errors propagate to the caller (the move dialog
@@ -1364,7 +1364,9 @@ const Pages: React.FC = () => {
     );
   }
 
-  // ── Empty state: no registered TLD → show onboarding (default schemas always exist)
+  // ── Empty state: no registered TLD → show onboarding (unused global default
+  // schemas are hidden for non-super-admins, so a workspace without own
+  // schemas legitimately sees the setup screen)
   const hasRegisteredTLD = tldGroups.some(g => g.domain !== null);
   if (!hasRegisteredTLD) {
     return (

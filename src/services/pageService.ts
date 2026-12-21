@@ -162,7 +162,19 @@ const generateRegistrationCode = (): string => {
 
 // --- Schema CRUD ---
 
-export const getSchemas = async (tenantId?: string | null): Promise<PageSchema[]> => {
+export interface GetSchemasOptions {
+  /**
+   * Hide global default schemas (seeded 'blog', 'service-product', …) that the
+   * viewer's workspace does not actively use (no pages under them). Super
+   * admins always see every schema. Used by the Pages console so unrelated
+   * workspaces are not confronted with platform-level default schemas;
+   * workflows that need the full registry (e.g. event creation) omit this.
+   */
+  hideUnusedGlobalDefaults?: boolean;
+  isSuperAdmin?: boolean;
+}
+
+export const getSchemas = async (tenantId?: string | null, options?: GetSchemasOptions): Promise<PageSchema[]> => {
   let query = supabase
     .from('page_schemas')
     .select('*, tenants:tenant_id(slug), schema_frontend_targets(id, schema_id, tenant_id, target_key, kind, host_path, placement_key, supports_preview, is_primary, sort_order, enabled)')
@@ -173,7 +185,27 @@ export const getSchemas = async (tenantId?: string | null): Promise<PageSchema[]
   const { data, error } = await query;
 
   if (error) throw new Error(error.message);
-  return (data ?? []).map((row) => {
+  let rows = (data ?? []) as PageSchema[];
+
+  if (options?.hideUnusedGlobalDefaults && !options.isSuperAdmin) {
+    const globalRows = rows.filter((row) => !row.tenant_id);
+    if (globalRows.length > 0 && tenantId) {
+      // Keep only global defaults the workspace actively uses (has pages under).
+      const { data: used, error: usedError } = await supabase
+        .from('pages')
+        .select('schema_id')
+        .eq('tenant_id', tenantId)
+        .in('schema_id', globalRows.map((row) => row.id));
+      if (usedError) throw new Error(usedError.message);
+      const usedIds = new Set((used ?? []).map((entry) => entry.schema_id as string));
+      rows = rows.filter((row) => row.tenant_id || usedIds.has(row.id));
+    } else if (globalRows.length > 0) {
+      // No workspace context: global defaults are platform resources.
+      rows = rows.filter((row) => row.tenant_id);
+    }
+  }
+
+  return rows.map((row) => {
     const schema = row as PageSchema & {
       tenants?: { slug?: string } | Array<{ slug?: string }> | null;
       schema_frontend_targets?: SchemaFrontendTarget[] | null;

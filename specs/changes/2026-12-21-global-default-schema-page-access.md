@@ -34,6 +34,16 @@ listed. `getSchema`'s `page_count` had the same leak.
 - `src/utils/schemaTenantAccess.ts` — `pageMatchesSchemaTenant` rule.
 - `tests/schemaTenantAccess.test.mjs`
 
+## Follow-up: Console Schema List Scoped (2026-12-21, later)
+
+Workspace accounts should not be confronted with unrelated global default
+schemas. `getSchemas` accepts `hideUnusedGlobalDefaults` + `isSuperAdmin`:
+the Pages console hides global defaults (`tenant_id null`) for non-super-admin
+viewers **unless the workspace actively uses them** (has pages under them).
+Workflows needing the full registry (e.g. `EventForm`) keep the unfiltered
+list. The schema detail page stays reachable by URL so existing frontend
+registrations against global schemas remain manageable.
+
 ## Impact Analysis
 
 - **Database:** one idempotent backfill migration (see above).
