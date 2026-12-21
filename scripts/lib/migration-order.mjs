@@ -342,6 +342,17 @@ export const MIGRATION_ORDER_CORE = [
   // (202612010001, 202612010007) that defines default_tenant_for_user
   // semantics used here.
   '202612210001_global_schema_page_tenant_backfill.sql',
+  // Explicit ownership pointer + audited transfer: tenants.owner_user_id
+  // (backfilled from created_by → earliest active root admin; NULL is valid),
+  // deferred invariant trigger (non-null owner ⇒ active root-scope
+  // membership), repair trigger releasing the pointer when the owner's
+  // membership dies, and the service-key-only RPC
+  // transfer_tenant_ownership(). The pointer is metadata only — the hook and
+  // every RLS helper keep deriving claims/access from tenant_users
+  // memberships (CI-6); see specs/platform/multi-tenancy.md §Owner Pointer &
+  // Transfer. Depends on tenants/user_profile/tenant_users and the
+  // is_super_admin helper from the RBAC chain.
+  '202612220001_tenant_owner_transfer.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification

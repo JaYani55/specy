@@ -14,6 +14,14 @@
  *   node scripts/support-access.mjs grant  --tenant <uuid|slug> --reason "..." [--hours 8] [--admin]
  *   node scripts/support-access.mjs revoke --tenant <uuid|slug>
  *   node scripts/support-access.mjs list
+ *   node scripts/support-access.mjs transfer-owner --tenant <uuid> --email <user email> --reason "..."
+ *
+ * transfer-owner moves tenants.owner_user_id to the target user via the
+ * service-key-only RPC transfer_tenant_ownership() (202612220001) — it
+ * atomically re-points the owner AND materializes the new owner's root-scope
+ * admin membership, writing an audit row. Never edit owner_user_id with raw
+ * SQL: the deferred invariant trigger rejects owners without an active
+ * membership, and the RPC is the only audited path.
  *
  * Requires SUPABASE_ACCESS_TOKEN (or prompts once, masked) and SUPABASE_URL —
  * SQL runs through the Supabase Management API with project-owner privileges,
@@ -167,7 +175,44 @@ end $$;`;
     return;
   }
 
-  fail('Usage: support-access.mjs <grant|revoke|list> --tenant <uuid> --email <super-admin email> [--reason "..."] [--hours n] [--admin]');
+  if (command === 'transfer-owner') {
+    const tenant = requireValue(args.tenant, '--tenant');
+    const email = requireValue(args.email, '--email');
+    const reason = requireValue(args.reason, '--reason');
+    if (!UUID_RE.test(tenant)) {
+      fail('--tenant must be a workspace UUID.');
+      process.exit(1);
+    }
+    const sql = `
+do $$
+declare
+  v_tenant uuid;
+  v_new_owner uuid;
+  v_old_owner uuid;
+  v_result uuid;
+begin
+  select id into v_tenant from public.tenants where id = ${sqlLiteral(tenant)}::uuid;
+  if v_tenant is null then
+    raise exception 'Tenant not found: ${tenant}';
+  end if;
+
+  select id into v_new_owner from auth.users where email = ${sqlLiteral(email)} limit 1;
+  if v_new_owner is null then
+    raise exception 'Account not found: ${email}';
+  end if;
+
+  select owner_user_id into v_old_owner from public.tenants where id = v_tenant;
+
+  v_result := public.transfer_tenant_ownership(v_tenant, v_new_owner, ${sqlLiteral(reason)});
+  raise notice 'Ownership of tenant % transferred to user % (audit row written)', v_result, v_tenant;
+end $$;`;
+    await runSqlQuery(sql);
+    okMsg(`Ownership of tenant ${tenant} transferred to ${email}.`);
+    info('The RPC materialized the new owner\'s root-scope admin membership and wrote a tenant_ownership_transfers audit row.');
+    return;
+  }
+
+  fail('Usage: support-access.mjs <grant|revoke|list|transfer-owner> --tenant <uuid> --email <email> [--reason "..."] [--hours n] [--admin]');
   process.exit(1);
 }
 

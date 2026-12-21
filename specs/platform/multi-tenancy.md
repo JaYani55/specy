@@ -93,6 +93,43 @@ The target ownership model is hybrid in storage but user-centric in enforcement:
 - `admin` and tenant admins may manage rows owned by users they are allowed to administer
 - `super-admin` retains global visibility and platform control
 
+### Tenant Ownership Pointer & Transfer (202612220001)
+
+Workspace-level "ownership" is materialized as the `tenant_users` membership
+row (`is_tenant_admin = true`, `status = 'active'`); `tenants.created_by` is
+informational only. For explicit, auditable ownership transfer the
+`tenants.owner_user_id` column exists as a **pointer — never a claim or access
+source**. The auth hook and every RLS helper keep deriving claims/access
+SOLELY from active `tenant_users` memberships (invariant CI-6).
+
+Mechanics (all in `migrations/202612220001_tenant_owner_transfer.sql`):
+
+- **Column**: `tenants.owner_user_id uuid null references user_profile on
+  delete set null`. `NULL` (ownerless) is a valid state.
+- **New tenants**: a `BEFORE INSERT` trigger defaults the pointer to
+  `created_by` (the existing bootstrap trigger materializes the matching
+  admin membership).
+- **Invariant (structural, not hoped-for)**: a deferred constraint trigger
+  validates at COMMIT that a non-null owner holds an active root-scope
+  (`sub_tenant_id is null`) membership. Deferred so the membership bootstrap
+  ordering can never false-reject.
+- **Repair over blocking**: when the owner's membership dies (row deleted —
+  including user-deletion cascades — or deactivated via support-grant
+  revocation), an `AFTER` trigger on `tenant_users` releases the pointer
+  (`auto-release`) with an audit row instead of blocking the removal.
+- **Transfer**: only via `transfer_tenant_ownership(p_tenant_id,
+  p_new_owner_user_id, p_reason)` — atomically moves the pointer AND
+  materializes the new owner's root-scope admin membership, writing a
+  `tenant_ownership_transfers` audit row. The RPC is revoked from
+  `anon`/`authenticated` and granted to `service_role`; the operator runbook
+  path is `node scripts/support-access.mjs transfer-owner --tenant <uuid>
+  --email <email> --reason "..."`. Raw SQL edits of the pointer are
+  structurally rejected unless the invariant already holds.
+- **Backfill**: `owner_user_id ← created_by` (when the creator still holds an
+  active root membership), else ← earliest active root admin member;
+  unresolvable tenants stay `NULL` and are logged via `RAISE WARNING` for the
+  operator.
+
 ### Platform-Critical Surfaces
 
 The following surfaces are explicitly treated as platform-level and remain `super-admin` only:
