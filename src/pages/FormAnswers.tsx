@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, ClipboardList, Loader2, MessageSquare } from 'lucide-react';
+import { ArrowLeft, ClipboardList, Download, FileText, Loader2, MessageSquare, Sheet } from 'lucide-react';
 import { toast } from 'sonner';
 import { AdminCard, AdminPageLayout } from '@/components/admin/ui';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { useTheme } from '@/contexts/ThemeContext';
+import { downloadFormAnswersExport, type FormAnswersExportFormat } from '@/lib/formAnswersExport';
 import { getForm, getFormAnswers } from '@/services/formService';
 import type { FormAnswerRecord, FormRecord, FormUploadedFileValue } from '@/types/forms';
 
@@ -24,6 +31,16 @@ const FormAnswers = () => {
   const [form, setForm] = useState<FormRecord | null>(null);
   const [answers, setAnswers] = useState<FormAnswerRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+
+  const handleExport = (format: FormAnswersExportFormat) => {
+    if (!form || answers.length === 0) return;
+    try {
+      downloadFormAnswersExport(format, form, answers);
+      toast.success(language === 'en' ? 'Export downloaded.' : 'Export heruntergeladen.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : (language === 'en' ? 'Export failed.' : 'Export fehlgeschlagen.'));
+    }
+  };
 
   const loadData = useCallback(async () => {
     if (!formId) return;
@@ -61,6 +78,26 @@ const FormAnswers = () => {
               {language === 'en' ? 'Back to form' : 'Zurück zum Formular'}
             </Link>
           </Button>
+          {form && answers.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline">
+                  <Download className="mr-2 h-4 w-4" />
+                  {language === 'en' ? 'Export' : 'Exportieren'}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => handleExport('csv')}>
+                  <Sheet className="mr-2 h-4 w-4" />
+                  CSV
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => handleExport('markdown')}>
+                  <FileText className="mr-2 h-4 w-4" />
+                  Markdown
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       )}
     >
