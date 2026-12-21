@@ -6,7 +6,8 @@
  *   workspace (they become its tenant admin). Gated by the per-user
  *   super-admin option `user_profile.allow_independent_workspace` (D26) and a
  *   numeric per-user cap (`system_config` `core.workspace.self_service_max`,
- *   default 3; the bootstrap personal workspace is excluded from the count).
+ *   default 3; counts ALL self-created workspaces including the bootstrap
+ *   personal workspace — 2026-12-22 UX fix).
  *   The membership + built-in tenant-role definitions come from the existing
  *   AFTER INSERT triggers (create_default_tenant_membership /
  *   seed_builtin_tenant_role_definitions) — no duplicated seeding logic.
@@ -106,8 +107,7 @@ async function loadWorkspaceState(env: Env, userId: string) {
     admin
       .from('tenants')
       .select('id, name, slug')
-      .eq('created_by', userId)
-      .is('default_for_user_id', null),
+      .eq('created_by', userId),
     getConfigValue(env, CORE_NAMESPACE, 'workspace.self_service_max'),
   ]);
 
@@ -231,8 +231,10 @@ selfWorkspaces.post('/tenants/self', async (c) => {
       return c.json({ error: 'Das Erstellen eigener Arbeitsbereiche ist für dein Konto deaktiviert.' }, 403);
     }
 
-    // Per-user cap (D26): independently created workspaces with an active
-    // admin membership; the bootstrap personal workspace does not count.
+    // Per-user cap (D26): ALL self-created workspaces with an active admin
+    // membership — including the bootstrap personal workspace (2026-12-22
+    // UX fix: the personal workspace counts, so maxWorkspaces is the real
+    // total instead of personal + max).
     const state = await loadWorkspaceState(c.env, auth.userId);
     if (!state.canCreate) {
       return c.json({ error: 'Das Limit eigener Arbeitsbereiche ist erreicht.' }, 403);

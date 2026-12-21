@@ -50,6 +50,39 @@ function isFlagEnabled(
  */
 export type PluginVisibilityOverrides = Record<string, string[] | null>;
 
+/**
+ * Resolves the effective role requirement for one plugin route/sidebar item.
+ *
+ * A route/item-level `requiredRole` is the AUTHORITATIVE gate (declared
+ * intent — ProtectedRoute would enforce it at render anyway); the
+ * plugin-level `access.anyRole` baseline (or the D43 operator override) is
+ * the FALLBACK for contributions without their own role. This un-breaks
+ * mixed-audience plugins: a plugin whose strictest route is super-admin must
+ * not hide its user-level routes (e.g. /admin/organization) from plain
+ * users — the blanket gate produced 404s for the core-hardcoded switcher
+ * link (2026-12-22 onboarding/organization UX fixes).
+ */
+function resolveContributionRoles(
+  declaredRole: string | undefined,
+  baseline: string[] | undefined,
+): string[] | undefined {
+  if (declaredRole) return [declaredRole];
+  return baseline;
+}
+
+function resolveBaseline(
+  plugin: PluginDefinition,
+  visibilityOverrides?: PluginVisibilityOverrides,
+): string[] | undefined {
+  const override = visibilityOverrides?.[plugin.id];
+  return override !== undefined && override !== null ? override : plugin.access?.anyRole;
+}
+
+function rolesMatch(required: string[] | undefined, userRoles?: string[]): boolean {
+  if (!required?.length) return true;
+  return (userRoles ?? []).some((role) => required.includes(role));
+}
+
 export function isPluginAccessible(
   plugin: PluginDefinition,
   userRoles?: string[],
@@ -81,16 +114,29 @@ export function isPluginAccessible(
 /**
  * Returns all page routes contributed by installed+registered plugins.
  * Used in App.tsx to render dynamic <Route> elements.
+ *
+ * Gating is per-route: a route's own `requiredRole` wins; routes without one
+ * fall back to the plugin-level baseline (`access.anyRole` or the D43
+ * override). Plugin-level `access.claims` still applies to every route.
  */
 export function getPluginRoutes(
   userRoles?: string[],
   featureFlags?: PluginFeatureFlagState,
   visibilityOverrides?: PluginVisibilityOverrides,
 ): PluginRoute[] {
-  return registeredPlugins
-    .filter((plugin) => isPluginAccessible(plugin, userRoles, null, visibilityOverrides))
-    .flatMap((plugin) => plugin.routes)
-    .filter((route) => isFlagEnabled(route.featureFlag, featureFlags));
+  return registeredPlugins.flatMap((plugin) =>
+    plugin.routes
+      .filter((route) => isFlagEnabled(route.featureFlag, featureFlags))
+      .filter((route) => {
+        const required = resolveContributionRoles(route.requiredRole, resolveBaseline(plugin, visibilityOverrides));
+        if (!rolesMatch(required, userRoles)) return false;
+        const requiredClaims = plugin.access?.claims;
+        if (requiredClaims && Object.keys(requiredClaims).length > 0) {
+          if (!pluginClaimMatches(plugin.id, requiredClaims, null)) return false;
+        }
+        return true;
+      }),
+  );
 }
 
 /**
@@ -111,10 +157,16 @@ export function getPluginSidebarItems(
   featureFlags?: PluginFeatureFlagState,
   visibilityOverrides?: PluginVisibilityOverrides,
 ): PluginSidebarItem[] {
-  const items = registeredPlugins
-    .filter((plugin) => isPluginAccessible(plugin, userRoles, null, visibilityOverrides))
-    .flatMap((plugin) => plugin.sidebarItems)
-    .filter((item) => isFlagEnabled(item.featureFlag, featureFlags));
+  const items = registeredPlugins.flatMap((plugin) =>
+    plugin.sidebarItems
+      .filter((item) => isFlagEnabled(item.featureFlag, featureFlags))
+      .filter((item) =>
+        rolesMatch(
+          resolveContributionRoles(item.requiredRole, resolveBaseline(plugin, visibilityOverrides)),
+          userRoles,
+        ),
+      ),
+  );
 
   if (group) return items.filter((item) => item.group === group);
   return items;
