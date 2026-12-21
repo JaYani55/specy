@@ -219,7 +219,9 @@ do $$
 declare
   v_fallback uuid;
   v_unresolved int := 0;
-  t record;
+  -- NOT named "t": a PL/pgSQL variable would shadow the SQL table alias "t"
+  -- in statement (a) and fail with "record \"t\" is not assigned yet".
+  v_row record;
 begin
   -- a) Creator still holds an active root-scope membership.
   update public.tenants t
@@ -235,12 +237,12 @@ begin
       );
 
   -- b) Fallback: earliest active root-scope admin member.
-  for t in
-    select t2.id, t2.slug from public.tenants t2 where t2.owner_user_id is null
+  for v_row in
+    select tn.id, tn.slug from public.tenants tn where tn.owner_user_id is null
   loop
     select tu.user_id into v_fallback
     from public.tenant_users tu
-    where tu.tenant_id = t.id
+    where tu.tenant_id = v_row.id
       and tu.status = 'active'
       and tu.is_tenant_admin
       and tu.sub_tenant_id is null
@@ -250,11 +252,11 @@ begin
     if v_fallback is not null then
       update public.tenants
         set owner_user_id = v_fallback
-        where id = t.id;
+        where id = v_row.id;
     else
       v_unresolved := v_unresolved + 1;
       raise warning 'tenant % (%) has no resolvable owner — owner_user_id stays null; assign via transfer_tenant_ownership()',
-        t.id, t.slug;
+        v_row.id, v_row.slug;
     end if;
   end loop;
 
