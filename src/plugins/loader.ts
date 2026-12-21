@@ -7,6 +7,7 @@
 
 import registeredPlugins from './registry';
 import { pluginClaimMatches } from './claimMatching';
+import { hasRoleOrAbove } from './roleHierarchy';
 import type {
   PluginAdminSection,
   PluginAdminSectionPage,
@@ -80,7 +81,12 @@ function resolveBaseline(
 
 function rolesMatch(required: string[] | undefined, userRoles?: string[]): boolean {
   if (!required?.length) return true;
-  return (userRoles ?? []).some((role) => required.includes(role));
+  // requiredRole is a MINIMUM TIER (same semantics as ProtectedRoute's
+  // usePermissions().hasRole) — 'user' is satisfied by admin/super-admin
+  // too. Exact any-of matching here locked super-admins out of
+  // requiredRole-'user' plugin routes (regression 2026-12-22, fixed by the
+  // shared roleHierarchy module).
+  return required.some((role) => hasRoleOrAbove(role, userRoles));
 }
 
 export function isPluginAccessible(

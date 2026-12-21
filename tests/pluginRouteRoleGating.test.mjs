@@ -16,6 +16,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { hasRoleOrAbove } from '../src/plugins/roleHierarchy.ts';
 
 const ROOT = join(import.meta.dirname, '..');
 const readSource = (path) => readFile(join(ROOT, path), 'utf8');
@@ -55,4 +56,32 @@ test('the org route stays user-declared in the plugin (the fix relies on it)', a
 test('isPluginAccessible remains for plugin-listing surfaces (unchanged contract)', async () => {
   const source = await readSource('src/plugins/loader.ts');
   assert.match(source, /export function isPluginAccessible\(/);
+});
+
+test('requiredRole is a MINIMUM TIER — super-admin satisfies a user-level route (regression)', async () => {
+  // 2026-12-22 regression: exact any-of matching locked super-admins out of
+  // /admin/organization (requiredRole 'user'). The hierarchy must mirror
+  // src/hooks/usePermissions.tsx hasRole.
+  assert.equal(hasRoleOrAbove('user', ['super-admin']), true);
+  assert.equal(hasRoleOrAbove('user', ['admin']), true);
+  assert.equal(hasRoleOrAbove('user', ['staff']), true);
+  assert.equal(hasRoleOrAbove('user', ['user']), true);
+  assert.equal(hasRoleOrAbove('admin', ['super-admin']), true);
+  assert.equal(hasRoleOrAbove('admin', ['user']), false);
+  assert.equal(hasRoleOrAbove('super-admin', ['admin']), false);
+  assert.equal(hasRoleOrAbove('support', ['support']), true);
+  assert.equal(hasRoleOrAbove('support', ['super-admin']), false);
+  assert.equal(hasRoleOrAbove('user', []), false);
+  assert.equal(hasRoleOrAbove('user', undefined), false);
+});
+
+test('loader resolves contributions through the shared roleHierarchy module', async () => {
+  const source = await readSource('src/plugins/loader.ts');
+  assert.match(source, /import \{ hasRoleOrAbove \} from '\.\/roleHierarchy';/);
+  assert.match(source, /hasRoleOrAbove\(role, userRoles\)/);
+  // The mirror must stay in sync with the ProtectedRoute semantics.
+  const permissions = await readSource('src/hooks/usePermissions.tsx');
+  assert.match(permissions, /case 'user':\s*\n\s*return isUser;/);
+  assert.match(permissions, /case 'admin':\s*\n\s*return isAdmin;/);
+  assert.match(permissions, /case 'super-admin':\s*\n\s*return isSuperAdmin;/);
 });

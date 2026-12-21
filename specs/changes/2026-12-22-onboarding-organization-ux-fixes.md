@@ -45,6 +45,14 @@ Fixes from user testing of the onboarding / workspace-activation flows
    the D43 operator override) is only the fallback for contributions
    without a declared role. `isPluginAccessible` stays for the plugin
    listing surfaces. `access.claims` matching is unchanged (never relaxed).
+   **Follow-up fix (same day):** the first cut used exact any-of role
+   matching, which locked super-admins/admins out of `requiredRole:
+   'user'` routes — `requiredRole` is a **minimum tier** (the
+   `usePermissions().hasRole` hierarchy: user ← staff ← admin ←
+   super-admin). The hierarchy now lives in the shared pure module
+   `src/plugins/roleHierarchy.ts` (imported by the loader and behavior-
+   tested in Node), mirroring `usePermissions` with a sync assertion in
+   `tests/pluginRouteRoleGating.test.mjs`.
 5. **Personal workspace counts toward the workspace cap**
    (`api/routes/selfWorkspaces.ts`): the cap query excluded
    `default_for_user_id`-marked (bootstrap personal) workspaces, so a user
@@ -73,16 +81,24 @@ Fixes from user testing of the onboarding / workspace-activation flows
 ## Files Added
 
 - `plugins/pluradash/src/components/organization/WorkspaceOnboardingCard.tsx` (plugin repo)
+- `src/plugins/roleHierarchy.ts` — pure minimum-tier role hierarchy shared
+  by the plugin loader (and importable by Node tests).
 - `tests/pluginRouteRoleGating.test.mjs` — static wiring contract for the
   per-route gating change (source-level: loader.ts's import graph pulls
-  plugin `.tsx` via `registry.ts`, which the Node runner cannot parse).
+  plugin `.tsx` via `registry.ts`, which the Node runner cannot parse)
+  plus behavior tests over `roleHierarchy.ts` and a
+  loader↔usePermissions sync assertion.
 
 ## Files Changed
 
 - `src/pages/Onboarding.tsx` — scope-verified navigation (create / personal
   open), activation feedback + active state, cap tooltip.
-- `src/plugins/loader.ts` — per-route/per-item role resolution.
+- `src/plugins/loader.ts` — per-route/per-item role resolution (via
+  `roleHierarchy.ts`).
 - `api/routes/selfWorkspaces.ts` — cap counts the personal workspace.
+- `tests/frontendBundleBudget.test.mjs` — total-JS budget ratcheted
+  3,700,000 → 3,710,000 (measured +~4 KB from this feature set; chunk-level
+  budgets unchanged).
 - `plugins/pluradash/api/index.ts`, `.../services/organizationService.ts`,
   `.../pages/OrganizationPage.tsx` (plugin repo).
 
