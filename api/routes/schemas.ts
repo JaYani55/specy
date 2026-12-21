@@ -25,7 +25,7 @@ import {
 } from '../lib/schemaRegistration';
 import { getSchemaSpecBundle } from '../lib/specRegistry';
 import { getPublicWorkerUrl } from '../lib/systemConfig';
-import { buildFrontendIntegrationManifest } from '../lib/frontendManifest';
+import { buildFrontendIntegrationManifest, type ManifestSchema } from '../lib/frontendManifest';
 import { validateSchemaSystemDataPatch } from '../lib/schemaSystemData';
 import { parseSchemaDefinitionPatch, updateSchemaDefinition } from '../lib/schemaDefinition';
 import { normalizeSchemaPageSlug } from '../lib/schemaPages';
@@ -39,6 +39,7 @@ import {
   type PageRevalidationTriggerInput,
 } from '../lib/schemaRevalidation';
 import { createEventPageAggregate, EventPageAggregateError, parseEventPageCreateInput, updateEventPageAggregate } from '../lib/eventPageAggregates';
+import { resolvePublicSchema, schemaNotFoundMessage } from '../lib/schemaLookup';
 import {
   applyDefaultPublicEventInclude,
   parsePublicEntityIncludes,
@@ -851,15 +852,11 @@ schemas.get('/:slug/spec.txt', async (c) => {
   if (auth instanceof Response) return auth;
   const supabase = await createSupabaseClient(c.env, auth?.token);
 
-  const { data: schema, error } = await supabase
-    .from('page_schemas')
-    .select('*')
-    .eq('api_slug', slug)
-    .single();
-
-  if (error || !schema) {
-    return c.text(`Schema "${slug}" not found.`, 404);
+  const resolution = await resolvePublicSchema(supabase, slug, '*');
+  if (!resolution.schema) {
+    return c.text(`${schemaNotFoundMessage(slug, resolution.hint)}.`, 404);
   }
+  const schema = resolution.schema;
 
   // Count pages using this schema
   const { count } = await supabase
@@ -897,15 +894,11 @@ schemas.get('/:slug/spec', async (c) => {
   if (auth instanceof Response) return auth;
   const supabase = await createSupabaseClient(c.env, auth?.token);
 
-  const { data: schema, error } = await supabase
-    .from('page_schemas')
-    .select('*')
-    .eq('api_slug', slug)
-    .single();
-
-  if (error || !schema) {
-    return c.json({ error: `Schema "${slug}" not found` }, 404);
+  const resolution = await resolvePublicSchema(supabase, slug, '*');
+  if (!resolution.schema) {
+    return c.json({ error: schemaNotFoundMessage(slug, resolution.hint) }, 404);
   }
+  const schema = resolution.schema;
 
   const { count } = await supabase
     .from('pages')
@@ -930,15 +923,11 @@ schemas.get('/:slug/spec', async (c) => {
 schemas.get('/:slug/manifest', async (c) => {
   const slug = c.req.param('slug');
   const supabase = await createSupabaseAdminClient(c.env);
-  const { data: schema, error } = await supabase
-    .from('page_schemas')
-    .select('id, slug, api_slug, name, registration_status, content_scope, entity_kind, frontend_url, revalidation_endpoint, slug_structure, integration_requirements')
-    .eq('api_slug', slug)
-    .single();
-
-  if (error || !schema) {
-    return c.json({ error: `Schema "${slug}" not found` }, 404);
+  const resolution = await resolvePublicSchema(supabase, slug, 'id, slug, api_slug, name, registration_status, content_scope, entity_kind, frontend_url, revalidation_endpoint, slug_structure, integration_requirements');
+  if (!resolution.schema) {
+    return c.json({ error: schemaNotFoundMessage(slug, resolution.hint) }, 404);
   }
+  const schema = resolution.schema as unknown as ManifestSchema;
   if (schema.registration_status !== 'registered') {
     return c.json({ error: `Schema "${slug}" is not publicly registered` }, 404);
   }
@@ -1054,17 +1043,17 @@ schemas.get('/:slug/pages', async (c) => {
   // the query still restricts returned pages to published content below.
   const supabase = await createSupabaseAdminClient(c.env);
 
-  const { data: schema, error: schemaError } = await supabase
-    .from('page_schemas')
-    .select('id, slug, api_slug, tenant_id, name, registration_status, entity_kind, slug_structure, integration_requirements, api_token_required')
-    .eq('api_slug', slug)
-    .single();
-
-  if (schemaError || !schema) {
-    return c.json({ error: `Schema "${slug}" not found` }, 404);
+  const resolution = await resolvePublicSchema(supabase, slug, 'id, slug, api_slug, tenant_id, name, registration_status, entity_kind, slug_structure, integration_requirements, api_token_required');
+  if (!resolution.schema) {
+    return c.json({ error: schemaNotFoundMessage(slug, resolution.hint) }, 404);
   }
+  const schema = resolution.schema as {
+    id: string; slug: string; api_slug: string; tenant_id: string | null;
+    name: string; registration_status: string; entity_kind: string | null;
+    slug_structure: string; integration_requirements: SchemaIntegrationRequirementsRecord | null; api_token_required?: boolean | null;
+  };
 
-  if ((schema as { registration_status?: string }).registration_status !== 'registered') {
+  if (schema.registration_status !== 'registered') {
     return c.json({ error: `Schema "${slug}" is not publicly registered` }, 404);
   }
   // Opt-in publish-token gate (read-only; pages surface).
@@ -1323,14 +1312,17 @@ schemas.get('/:slug/pages/:pageSlug', async (c) => {
   // on the visitor having an authenticated CMS session.
   const supabase = await createSupabaseAdminClient(c.env);
 
-  const { data: schema, error: schemaError } = await supabase
-    .from('page_schemas')
-    .select('id, slug, api_slug, tenant_id, name, registration_status, entity_kind, api_token_required')
-    .eq('api_slug', slug)
-    .single();
-
-  if (schemaError || !schema || schema.registration_status !== 'registered') {
-    return c.json({ error: `Schema "${slug}" not found` }, 404);
+  const resolution = await resolvePublicSchema(supabase, slug, 'id, slug, api_slug, tenant_id, name, registration_status, entity_kind, api_token_required');
+  if (!resolution.schema) {
+    return c.json({ error: schemaNotFoundMessage(slug, resolution.hint) }, 404);
+  }
+  const schema = resolution.schema as {
+    id: string; slug: string; api_slug: string; tenant_id: string | null;
+    name: string; registration_status: string; entity_kind: string | null;
+    api_token_required?: boolean | null;
+  };
+  if (schema.registration_status !== 'registered') {
+    return c.json({ error: `Schema "${slug}" is not publicly registered` }, 404);
   }
   // Opt-in publish-token gate (read-only; pages surface).
   if (schema.tenant_id) {

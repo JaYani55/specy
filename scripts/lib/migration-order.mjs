@@ -334,6 +334,14 @@ export const MIGRATION_ORDER_CORE = [
   // the helper functions (default_tenant_for_user, is_tenant_member,
   // is_support).
   '202612200004_agent_logs_tenancy.sql',
+  // Backfill: pages under global default schemas ('blog', 'service-product', …)
+  // historically created with tenant_id null (console path) leak into every
+  // account's schema listing. Stamps orphans with their owner's default
+  // workspace so the pages list can be tenant-scoped. References pages and
+  // page_schemas (created early) and follows the tenant-scope cutover chain
+  // (202612010001, 202612010007) that defines default_tenant_for_user
+  // semantics used here.
+  '202612210001_global_schema_page_tenant_backfill.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification

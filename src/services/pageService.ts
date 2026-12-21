@@ -13,6 +13,7 @@ import {
 } from '@/types/pagebuilder';
 
 import { API_URL } from '@/lib/apiUrl';
+import { readSessionScope } from '@/lib/sessionScope';
 import { pageMatchesSchemaTenant } from '@/utils/schemaTenantAccess';
 
 export interface RevalidationTargetDiagnostic {
@@ -308,11 +309,19 @@ export const getSchema = async (slugOrId: string, tenantSlug?: string): Promise<
   const tenant = Array.isArray(tenantRelation) ? tenantRelation[0] : tenantRelation;
   data.tenant_slug = tenant?.slug ?? null;
 
-  // Get page count
-  const { count } = await supabase
+  // Get page count — scoped to the viewer for global schemas so other
+  // workspaces' pages do not inflate the console counters.
+  let countQuery = supabase
     .from('pages')
     .select('*', { count: 'exact', head: true })
     .eq('schema_id', data.id);
+  if (!data.tenant_id) {
+    const scope = await getViewerPageScope((data.tenant_id as string | null) ?? null);
+    if (scope) {
+      countQuery = countQuery.or(`tenant_id.eq.${scope.tenantId},and(tenant_id.is.null,owner_user_id.eq.${scope.ownerUserId})`);
+    }
+  }
+  const { count } = await countQuery;
 
   let frontendTargets: SchemaFrontendTarget[] = [];
   if (API_URL) {
@@ -550,13 +559,51 @@ export const getSchemaRegistrationStatus = async (id: string): Promise<{
 
 // --- Pages CRUD ---
 
+/**
+ * Viewer scope for pages under a schema.
+ *
+ * Tenant-bound schemas already pin the tenant. Global default schemas
+ * (tenant_id null) are shared resources visible to every authenticated user —
+ * without an explicit filter their page lists/counts would surface other
+ * workspaces' published content. The scope therefore targets the active
+ * workspace tenant (claim) plus the viewer's own legacy null-tenant rows
+ * (pre-backfill console-created pages); RLS remains the authority beyond this.
+ */
+export interface ViewerPageScope {
+  tenantId: string;
+  ownerUserId: string;
+}
+
+/** PostgREST filter string scoping pages to the viewer's workspace + own legacy rows. */
+export const buildViewerPageScopeFilter = (scope: ViewerPageScope): string => (
+  `tenant_id.eq.${scope.tenantId},and(tenant_id.is.null,owner_user_id.eq.${scope.ownerUserId})`
+);
+
+export const getViewerPageScope = async (schemaTenantId: string | null | undefined): Promise<ViewerPageScope | null> => {
+  if (schemaTenantId) return null;
+  const [claims, { data: authData }] = await Promise.all([
+    readSessionScope(),
+    supabase.auth.getUser(),
+  ]);
+  const userId = authData?.user?.id ?? null;
+  if (!claims.tenantId || !userId) return null;
+  return { tenantId: claims.tenantId, ownerUserId: userId };
+};
+
 export const getPagesBySchema = async (schemaId: string, tenantId?: string | null): Promise<PageRecord[]> => {
   let query = supabase
     .from('pages')
     .select('id, slug, name, status, is_draft, schema_id, domain_url, updated_at, published_at')
     .eq('schema_id', schemaId)
     .order('updated_at', { ascending: false });
-  if (tenantId) query = query.eq('tenant_id', tenantId);
+  if (tenantId) {
+    query = query.eq('tenant_id', tenantId);
+  } else {
+    const scope = await getViewerPageScope(tenantId);
+    if (scope) {
+      query = query.or(`tenant_id.eq.${scope.tenantId},and(tenant_id.is.null,owner_user_id.eq.${scope.ownerUserId})`);
+    }
+  }
   const { data, error } = await query;
 
   if (error) throw new Error(error.message);

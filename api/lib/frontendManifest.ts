@@ -1,7 +1,7 @@
 import { getSchemaFrontendTargets } from './schemaRegistration';
 import { normalizeSchemaIntegrationRequirements } from './schemaRouting';
 
-interface ManifestSchema {
+export interface ManifestSchema {
   id: string;
   slug: string;
   api_slug: string;

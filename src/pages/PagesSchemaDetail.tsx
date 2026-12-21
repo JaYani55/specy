@@ -95,6 +95,7 @@ const PagesSchemaDetail: React.FC = () => {
   const [isCreatingPublishToken, setIsCreatingPublishToken] = useState(false);
   const [revealedSchemaPublishToken, setRevealedSchemaPublishToken] = useState<{ raw: string; record: PublishTokenRecord } | null>(null);
   const [publishTokenCopied, setPublishTokenCopied] = useState(false);
+  const [apiSlugCopied, setApiSlugCopied] = useState(false);
 
   const fetchData = useCallback(async () => {
     if (!schemaSlug) return;
@@ -468,6 +469,23 @@ const PagesSchemaDetail: React.FC = () => {
           </div>
           {schema.description && (
             <p className="text-muted-foreground mt-1">{schema.description}</p>
+          )}
+          {schema.api_slug && schema.api_slug !== schema.slug && (
+            <button
+              type="button"
+              className="mt-1 flex items-center gap-1 text-left text-xs text-muted-foreground hover:text-foreground"
+              title={language === 'en' ? 'Copy API slug (public delivery identifier)' : 'API-Slug kopieren (öffentliche Bereitstellungs-ID)'}
+              onClick={() => {
+                void navigator.clipboard.writeText(schema.api_slug ?? '');
+                setApiSlugCopied(true);
+                window.setTimeout(() => setApiSlugCopied(false), 2000);
+              }}
+            >
+              {apiSlugCopied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+              <span>
+                {language === 'en' ? 'API slug' : 'API-Slug'}: <code className="rounded bg-muted px-1 py-0.5">{schema.api_slug}</code>
+              </span>
+            </button>
           )}
         </div>
         <div className="flex gap-2">
