@@ -353,6 +353,12 @@ export const MIGRATION_ORDER_CORE = [
   // Transfer. Depends on tenants/user_profile/tenant_users and the
   // is_super_admin helper from the RBAC chain.
   '202612220001_tenant_owner_transfer.sql',
+  // Repair: 202612010007 added the api_token_required publish-token flag to
+  // pages/objects/forms but missed page_schemas, while the schema spec
+  // endpoints and the visibility matrix select it on every lookup — PostgREST
+  // failed with 42703 on databases that had already applied the cutover.
+  // Idempotent add column; must run after the tenant cutover chain.
+  '202612220002_page_schema_api_token_required.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification
