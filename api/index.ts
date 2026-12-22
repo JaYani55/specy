@@ -33,7 +33,8 @@ import entryGrantsRoute from './routes/entryGrants';
 import { mountPluginRoutes } from './plugin-routes';
 import { getRegisteredApiPluginHooks } from './plugin-hooks';
 import { agentLogger } from './middleware/agentLogger';
-import { QUEUE_MESSAGE_HOOK, type QueueMessageHookContext } from './lib/queueHooks';
+import { QUEUE_MESSAGE_HOOK, SYSTEM_SCHEDULED_HOOK, type QueueMessageHookContext, type ScheduledHookContext } from './lib/queueHooks';
+import { drainEdgeSyncOutbox } from './lib/queueEvents';
 import { getPublicUrlConfig } from './lib/systemConfig';
 
 import { formsWithMeta, handleFormReminders } from './routes/forms';
@@ -297,9 +298,40 @@ app.onError((err, c) => {
 
 export default {
   fetch: app.fetch,
-  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+  async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     const { handleFormReminders } = await import('./routes/forms');
     ctx.waitUntil(handleFormReminders(env));
+
+    // ── Edge-sync outbox drain (plan §3.4 / C-11) ──
+    // Claim pending rows (FOR UPDATE SKIP LOCKED) and enqueue onto the
+    // core-owned edge-sync queue. Runs on the same minute-cron as the
+    // plugin sweeps; the queue binding may be absent in unconfigured
+    // environments (drain is then a no-op).
+    ctx.waitUntil(
+      (async () => {
+        try {
+          const { createSupabaseAdminClient } = await import('./lib/supabase');
+          const admin = await createSupabaseAdminClient(env);
+          const enqueued = await drainEdgeSyncOutbox(env, admin);
+          if (enqueued > 0) console.log(`[cron] edge-sync outbox drained: ${enqueued} message(s) enqueued`);
+        } catch (error) {
+          console.error('[cron] edge-sync outbox drain failed:', error);
+        }
+      })(),
+    );
+
+    // ── system.scheduled fan-out (hook registry: status wired) ──
+    // One dispatch per cron tick to every registered plugin hook,
+    // error-isolated — a failing sweep never blocks the others or the drain.
+    const scheduledHooks = getRegisteredApiPluginHooks().filter((h) => h.target === SYSTEM_SCHEDULED_HOOK);
+    for (const hook of scheduledHooks) {
+      const context: ScheduledHookContext = { cron: event.cron, env, ctx };
+      ctx.waitUntil(
+        Promise.resolve(hook.handler(context)).catch((err: unknown) =>
+          console.error(`[cron] system.scheduled hook "${hook.key}" failed:`, err),
+        ),
+      );
+    }
   },
   async queue(batch: { readonly queue: string; readonly messages: readonly { readonly id: string; readonly timestamp: Date; readonly body: unknown; readonly attempts: number }[]; ackAll(): void; retryAll(): void }, env: Env, ctx: ExecutionContext): Promise<void> {
     console.log(`[queue] Received batch on "${batch.queue}" with ${batch.messages.length} message(s)`);

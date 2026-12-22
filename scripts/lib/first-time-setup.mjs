@@ -656,8 +656,28 @@ function patchWranglerJsonc(accountId, storeId, workerName) {
   txt = txt.replaceAll('REPLACE_WITH_YOUR_SECRETS_STORE_ID', storeId.trim());
   if (workerName) {
     txt = txt.replace(/"name":\s*"[^"]*"/, `"name": "${workerName.trim()}"`);
+    // Edge-sync queue names are account-global — derive them from the worker
+    // name so multiple deployments (specy, specy-dev) never collide.
+    const edgeSyncQueue = `${workerName.trim()}--core--edge-sync`;
+    txt = txt.replaceAll('REPLACE_WITH_EDGE_SYNC_QUEUE', edgeSyncQueue);
   }
   writeFileSync(outputPath, txt, 'utf8');
+}
+
+/**
+ * Create the edge-sync queue if it does not exist (create-or-get semantics:
+ * wrangler exits non-zero when the queue already exists — tolerated).
+ * Called after wrangler.jsonc is patched, before the first deploy.
+ */
+function ensureEdgeSyncQueue(workerName) {
+  const queueName = `${workerName.trim()}--core--edge-sync`;
+  const out = wranglerSilent('queues', 'list');
+  if (out && out.includes(queueName)) {
+    return; // already there
+  }
+  wranglerSilent('queues', 'create', queueName);
+  // Best-effort: a failed create surfaces as a wrangler deploy error with
+  // the same remediation, so no hard wizard failure is needed here.
 }
 
 /**
@@ -1517,6 +1537,15 @@ async function main() {
   ps.start('Writing the selected Secrets Store to wrangler.jsonc…');
   patchWranglerJsonc(accountId, storeId, workerName);
   ps.stop(pc.green('wrangler.jsonc updated ✓'));
+
+  // ── 4b. Edge-sync queue ──────────────────────────────────────────────────
+  // The core queue must exist before the first deploy (wrangler validates
+  // producer/consumer references). Create-or-get; failures surface at
+  // deploy with the same remediation.
+  const qs = spinner();
+  qs.start(`Ensuring edge-sync queue (${workerName.trim()}--core--edge-sync)…`);
+  ensureEdgeSyncQueue(workerName);
+  qs.stop(pc.green('Edge-sync queue ready ✓'));
 
   note(
     [

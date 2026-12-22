@@ -25,14 +25,25 @@ export const QUEUE_MESSAGE_HOOK = 'queue.message';
 
 /**
  * Core hook target: `system.scheduled`
- * Scope: api · Kind: observer · Status: declared
- * Dispatch: — (the core scheduled() handler does not fan out to registered hooks yet)
- * Context: — (to be defined with the dispatch point, e.g. ScheduledHookContext)
- *
- * Reserved: cron-triggered scheduled processing (e.g. pending knowledge-base
- * sync/embedding jobs). Declared by plugins (hook_metadata) but not wired.
+ * Scope: api · Kind: observer · Status: wired
+ * Dispatch: api/index.ts `scheduled()` — every Worker cron tick (wrangler.jsonc
+ *   triggers.crons = every minute), after the core-internal edge-sync outbox
+ *   drain has been kicked off via ctx.waitUntil.
+ * Context: ScheduledHookContext — { cron: string, env, ctx }: one dispatch
+ *   per cron tick to every registered hook, error-isolated (a failing hook
+ *   never blocks the others or the drain). Used for plugin sweeps (e.g.
+ *   Edge-DB reconcile, knowledge-base sync processing).
  */
 export const SYSTEM_SCHEDULED_HOOK = 'system.scheduled';
+
+export interface ScheduledHookContext {
+  /** The matching cron pattern ("* * * * *" today). */
+  cron: string;
+  /** The Worker environment bindings. */
+  env: Env;
+  /** The execution context for waitUntil(). */
+  ctx: ExecutionContext;
+}
 
 export interface QueueMessageHookContext {
   /** The queue message body (structured clone compatible). */

@@ -116,6 +116,12 @@ export interface Env {
   SS_STORAGE_BUCKET?: SecretsStoreBinding;   // bucket / container name
   SS_R2_PUBLIC_URL?: SecretsStoreBinding;    // R2 public CDN URL prefix
 
+  // ── Cloudflare Queue binding (core-owned edge-sync pipeline) ─────────────
+  // Producer + consumer for the generic entity-change events (plan:
+  // specs/plans/managed-edge-dbs-content-sync.md §3.4). Core only emits
+  // opaque messages — consumers are plugins via the queue.message hook.
+  EDGE_SYNC_QUEUE?: Queue;
+
   // ── Cloudflare R2 bucket binding (optional, only when STORAGE_PROVIDER=r2) ──
   // Bound via r2_buckets in wrangler.jsonc
   MEDIA_BUCKET?: R2Bucket;

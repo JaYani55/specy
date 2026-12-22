@@ -359,6 +359,13 @@ export const MIGRATION_ORDER_CORE = [
   // failed with 42703 on databases that had already applied the cutover.
   // Idempotent add column; must run after the tenant cutover chain.
   '202612220002_page_schema_api_token_required.sql',
+  // Generic entity-change outbox for the edge-sync queue (managed Edge-DBs
+  // plan §3.4): triggers on pages/objects/entry_access_grants/
+  // object_role_policies/sub_tenants(AFTER DELETE) + claim/mark RPCs with
+  // FOR UPDATE SKIP LOCKED. Drained by the Worker's own cron trigger — no
+  // pg_cron/URL config. Depends on pages/objects/entry_access_grants/
+  // object_role_policies/sub_tenants (all created earlier).
+  '202612220003_edge_sync_outbox.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification
