@@ -221,6 +221,101 @@ test('audit: secrets-exist — skipped entirely when no inventory was fetched (n
   assert.equal(audit.checks.find((c) => c.id === 'secrets-exist'), undefined);
 });
 
+// ─── queues-exist (opt-in queue existence gate) ────────────────────────────
+
+// Must mirror the FULL_LEDGER secret intents — the config-synced check
+// cross-references resolved secret intents against the generated config.
+// name 'specy' matches FULL_LEDGER.environment (ledger-fresh check); the
+// queue NAMES are literal fixture strings and independent of the worker name.
+const QUEUE_CONFIG = {
+  name: 'specy',
+  secrets_store_secrets: [
+    { binding: 'SS_A', store_id: 'store1', secret_name: 'A_SECRET' },
+    { binding: 'SS_B', store_id: 'store1', secret_name: 'B_SECRET' },
+  ],
+  queues: {
+    producers: [
+      { queue: 'specy-dev--core--edge-sync', binding: 'EDGE_SYNC_QUEUE' },
+      { queue: 'specy-dev--pluradash--sms-notifications', binding: 'ISIBOT_SMS_QUEUE' },
+    ],
+    consumers: [
+      { queue: 'specy-dev--core--edge-sync', max_batch_size: 10 },
+      { queue: 'specy-dev--pluradash--sms-notifications', max_batch_size: 5 },
+    ],
+  },
+};
+
+test('audit: queues-exist — missing queue is a fatal error naming the expected queue', () => {
+  const audit = auditBindingConsistency({
+    plugins: [{ id: 'pluradash', dirName: 'pluradash', manifest: SECRET_INTENTS }],
+    wranglerJsoncPath: CONFIG_WITH_STORE,
+    ledger: FULL_LEDGER,
+    config: QUEUE_CONFIG,
+    existingQueueNames: ['specy-dev--pluradash--sms-notifications'], // core queue missing
+  });
+  assert.equal(audit.consistent, false);
+  const check = audit.checks.find((c) => c.id === 'queues-exist');
+  assert.ok(check, 'queues-exist check runs when inventory is provided');
+  assert.equal(check.state, 'error');
+  assert.match(check.detail, /1 of 2/);
+  // Deduplicated across producers + consumers: the core queue appears twice
+  // in the config but must be reported exactly once.
+  assert.equal(check.items.length, 1);
+  const item = check.items[0];
+  assert.match(item.label, /specy-dev--core--edge-sync/);
+  assert.equal(item.state, 'error');
+  // The remediation command names the EXPECTED queue (tooltip contract).
+  assert.match(item.command, /^npx wrangler queues create specy-dev--core--edge-sync$/);
+});
+
+test('audit: queues-exist — all queues present → converged, audit consistent', () => {
+  const audit = auditBindingConsistency({
+    plugins: [{ id: 'pluradash', dirName: 'pluradash', manifest: SECRET_INTENTS }],
+    wranglerJsoncPath: CONFIG_WITH_STORE,
+    ledger: FULL_LEDGER,
+    config: QUEUE_CONFIG,
+    existingQueueNames: [
+      'specy-dev--core--edge-sync',
+      'specy-dev--pluradash--sms-notifications',
+      'unrelated-queue',
+    ],
+  });
+  const check = audit.checks.find((c) => c.id === 'queues-exist');
+  assert.equal(check.state, 'converged');
+  assert.match(check.detail, /2\/2/);
+  assert.equal(audit.consistent, true);
+});
+
+test('audit: queues-exist — REPLACE_WITH placeholders are ignored (fresh clones)', () => {
+  const audit = auditBindingConsistency({
+    plugins: [{ id: 'pluradash', dirName: 'pluradash', manifest: SECRET_INTENTS }],
+    wranglerJsoncPath: CONFIG_WITH_STORE,
+    ledger: FULL_LEDGER,
+    config: {
+      name: 'specy',
+      queues: {
+        producers: [{ queue: 'REPLACE_WITH_EDGE_SYNC_QUEUE', binding: 'EDGE_SYNC_QUEUE' }],
+        consumers: [],
+      },
+    },
+    existingQueueNames: [],
+  });
+  const check = audit.checks.find((c) => c.id === 'queues-exist');
+  assert.equal(check.state, 'converged');
+  assert.match(check.detail, /no queue references/);
+});
+
+test('audit: queues-exist — skipped entirely when no inventory was fetched (no CF token)', () => {
+  const audit = auditBindingConsistency({
+    plugins: [{ id: 'pluradash', dirName: 'pluradash', manifest: SECRET_INTENTS }],
+    wranglerJsoncPath: CONFIG_WITH_STORE,
+    ledger: FULL_LEDGER,
+    config: QUEUE_CONFIG,
+    // existingQueueNames omitted — pre-gate behavior, no regression
+  });
+  assert.equal(audit.checks.find((c) => c.id === 'queues-exist'), undefined);
+});
+
 test('printBindingAuditReport: converged audit → no pending commands', () => {
   const audit = auditBindingConsistency({
     plugins: [{ id: 'pluradash', dirName: 'p', manifest: INTENTS }],

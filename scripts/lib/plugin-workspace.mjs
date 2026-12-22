@@ -769,18 +769,22 @@ function collectPluginWranglerBindings(plugins) {
  * @param {string} indentUnit - The indentation string (e.g. "\t" or "  ")
  * @returns {string} JSONC block content, or empty string if nothing to inject
  */
-function generatePluginBindingsBlock(collected, indentUnit = '  ') {
+function generatePluginBindingsBlock(collected, indentUnit = '  ', workerName = 'specy') {
   const I0 = '';                     // block root
   const I1 = indentUnit;             // keys like "queues":
   const I2 = indentUnit + indentUnit; // array brackets / object braces
   const I3 = I2 + indentUnit;        // object keys inside array entries
   const I4 = I3 + indentUnit;        // // pluginId comments
 
-  if (collected.size === 0) {
-    return '';
-  }
-
   const blocks = [];
+
+  // ── Core-owned edge-sync queue (managed Edge-DBs plan §3.4) ──────────────
+  // ALWAYS merged into the generated queues block (before plugin entries):
+  // the Worker emits opaque edge.sync.* messages onto it and consumes via
+  // queue.message hooks. The queue name follows the BIPS convention
+  // `{worker-name}--core--edge-sync` — account-global queue names must be
+  // isolated per deployment (specy vs specy-dev must never share a queue).
+  const coreEdgeSyncQueue = `${workerName}--core--edge-sync`;
 
   // Generate ai binding (singleton object)
   const aiEntries = collected.get('ai');
@@ -805,32 +809,40 @@ function generatePluginBindingsBlock(collected, indentUnit = '  ') {
     blocks.push(`${I1}"durable_objects": {\n${I2}"bindings": [\n${entries.join(',\n')}\n${I2}]\n${I1}}`);
   }
 
-  // Generate queues entries
+  // Generate queues entries — ONE producers array and ONE consumers array
+  // (core edge-sync entries first, plugin-declared queue intents appended):
+  // duplicate JSON keys would be silently last-wins and drop the core binding.
+  // Core entries are single multi-line strings (same shape as the plugin
+  // entries) — the arrays are joined with ',\n'.
   const queuesEntries = collected.get('queues');
-  if (queuesEntries && queuesEntries.length > 0) {
-    const producers = queuesEntries.filter((e) => e.entry._kind === 'producer');
-    const consumers = queuesEntries.filter((e) => e.entry._kind === 'consumer');
-    const queueParts = [];
+  const producers = (queuesEntries ?? []).filter((e) => e.entry._kind === 'producer');
+  const consumers = (queuesEntries ?? []).filter((e) => e.entry._kind === 'consumer');
 
-    if (producers.length > 0) {
-      const producerLines = producers.map(({ pluginId, entry }) =>
-        `${I4}{\n${I4}${indentUnit}"queue": "${entry.queue}",\n${I4}${indentUnit}"binding": "${entry.binding}"  // ${pluginId}\n${I4}}`);
-      queueParts.push(`${I2}"producers": [\n${producerLines.join(',\n')}\n${I2}]`);
-    }
+  const coreProducerEntry = `${I3}{\n${I3}${indentUnit}"queue": "${coreEdgeSyncQueue}",\n${I3}${indentUnit}"binding": "EDGE_SYNC_QUEUE"  // core\n${I3}}`;
+  const producerLines = [
+    coreProducerEntry,
+    ...producers.map(({ pluginId, entry }) =>
+      `${I3}{\n${I3}${indentUnit}"queue": "${entry.queue}",\n${I3}${indentUnit}"binding": "${entry.binding}"  // ${pluginId}\n${I3}}`),
+  ];
 
-    if (consumers.length > 0) {
-      const consumerLines = consumers.map(({ pluginId, entry }) => {
-        const parts = [`${I4}${indentUnit}"queue": "${entry.queue}"`];
-        if (entry.max_batch_size !== undefined) parts.push(`${I4}${indentUnit}"max_batch_size": ${entry.max_batch_size}`);
-        if (entry.max_batch_timeout !== undefined) parts.push(`${I4}${indentUnit}"max_batch_timeout": ${entry.max_batch_timeout}`);
-        parts.push(`${I4}${indentUnit}// ${pluginId}`);
-        return `${I4}{\n${parts.join(',\n')}\n${I4}}`;
-      });
-      queueParts.push(`${I2}"consumers": [\n${consumerLines.join(',\n')}\n${I2}]`);
-    }
+  const coreConsumerEntry = `${I3}{\n${I3}${indentUnit}"queue": "${coreEdgeSyncQueue}",\n${I3}${indentUnit}"max_batch_size": 10,\n${I3}${indentUnit}"max_batch_timeout": 5,\n${I3}${indentUnit}"max_retries": 5,\n${I3}${indentUnit}// core — no DLQ in v1; the reconcile sweep is the recovery backstop\n${I3}}`;
+  const consumerLines = [
+    coreConsumerEntry,
+    ...consumers.map(({ pluginId, entry }) => {
+      const parts = [`${I3}${indentUnit}"queue": "${entry.queue}"`];
+      if (entry.max_batch_size !== undefined) parts.push(`${I3}${indentUnit}"max_batch_size": ${entry.max_batch_size}`);
+      if (entry.max_batch_timeout !== undefined) parts.push(`${I3}${indentUnit}"max_batch_timeout": ${entry.max_batch_timeout}`);
+      parts.push(`${I3}${indentUnit}// ${pluginId}`);
+      return `${I3}{\n${parts.join(',\n')}\n${I3}}`;
+    }),
+  ];
 
-    blocks.push(`${I1}"queues": {\n${queueParts.join(',\n')}\n${I1}}`);
-  }
+  const queueParts = [
+    `${I2}"producers": [\n${producerLines.join(',\n')}\n${I2}]`,
+    `${I2}"consumers": [\n${consumerLines.join(',\n')}\n${I2}]`,
+  ];
+
+  blocks.push(`${I1}"queues": {\n${queueParts.join(',\n')}\n${I1}}`);
 
   return blocks.length > 0 ? blocks.join(',\n\n') + ',' : '';
 }
@@ -874,7 +886,11 @@ function rebuildWranglerPluginBindings(plugins) {
   // Detect the indentation used in the file (tabs vs spaces) before generating
   const indentUnit = lines[startLineIdx].startsWith('\t') ? '\t' : '  ';
 
-  const block = generatePluginBindingsBlock(collected, indentUnit);
+  // Worker name for core-owned resource naming (BIPS convention:
+  // `{worker-name}--{owner}--{purpose}` — e.g. the core edge-sync queue).
+  const workerName = /"name"\s*:\s*"([^"]+)"/.exec(raw)?.[1] ?? 'specy';
+
+  const block = generatePluginBindingsBlock(collected, indentUnit, workerName);
 
   // ── Inject plugin-declared vars into the existing "vars": { } block ──
   const pluginVars = collected.__vars || {};
@@ -1199,8 +1215,47 @@ function rebuildWranglerPluginBindings(plugins) {
     ? `\n\n${block}\n\n`
     : '\n';
 
+  // ── Ensure core-owned sections exist (idempotent, outside the markers) ──
+  // Existing deployments never re-read the template, so new core sections
+  // must be propagated here: the .sql Text build rule (bundled Edge-DB
+  // migrations) and the minute-cron trigger (edge-sync outbox drain +
+  // system.scheduled fan-out). The queues block itself is fully generator-
+  // owned (core + plugin entries) — see generatePluginBindingsBlock.
   const newRaw = before + injected + after;
-  writeFileSync(WRANGLER_CONFIG_FILE, newRaw, 'utf8');
+  let ensured = newRaw;
+  const ensureSection = (markerKey, sectionText) => {
+    if (!ensured.includes(markerKey)) {
+      ensured = ensured.replace(
+        PLUGIN_BINDINGS_START,
+        `${sectionText}\n\n${PLUGIN_BINDINGS_START}`,
+      );
+      return true;
+    }
+    return false;
+  };
+  const ensuredSections = [];
+  if (ensureSection('"rules"', [
+    '  // ── Build rules (core, idempotently ensured by ensure-registry) ────',
+    '  // Bundled .sql files import as raw strings — the Worker build\'s esbuild',
+    '  // has no built-in .sql loader (Vite\'s `?raw` convention does not apply).',
+    '  "rules": [',
+    '    { "type": "Text", "globs": ["**/*.sql"] }',
+    '  ],',
+  ].join('\n'))) ensuredSections.push('rules');
+  if (ensureSection('"triggers"', [
+    '  // ── Scheduled worker (cron, core — ensured by ensure-registry) ─────',
+    '  // Every minute: drain public.edge_sync_outbox onto the edge-sync queue',
+    '  // + fan out the system.scheduled plugin hook.',
+    '  "triggers": {',
+    '    "crons": ["* * * * *"]',
+    '  },',
+  ].join('\n'))) ensuredSections.push('triggers');
+
+  writeFileSync(WRANGLER_CONFIG_FILE, ensured, 'utf8');
+
+  if (ensuredSections.length > 0) {
+    console.log(`i  Ensured core wrangler sections: ${ensuredSections.join(', ')}`);
+  }
 
   if (block) {
     console.log(`i  Injected plugin wrangler bindings: ${[...collected.keys()].join(', ')}`);

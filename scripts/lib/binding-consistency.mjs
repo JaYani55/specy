@@ -23,6 +23,14 @@
  *                           value is a GUARANTEED deploy failure — wrangler
  *                           aborts with Cloudflare error 10182 — so it is
  *                           fatal, not a warning)
+ *   8. queues-exist       — every queue referenced by a producer/consumer
+ *                           exists in the account (opt-in: pre-fetched via
+ *                           fetchQueueInventory; queues are account-global and
+ *                           deploy aborts on unknown references — fatal).
+ *                           Names are expected to follow the BIPS convention
+ *                           `{worker-name}--{owner}--{purpose}` (e.g.
+ *                           `specy-dev--core--edge-sync`); the remediation
+ *                           command always names the expected queue.
  */
 
 import {
@@ -42,10 +50,13 @@ import {
  *   names), fetched by the caller when a CF token is available; when omitted
  *   the secrets-exist check is skipped entirely (no regression for callers
  *   without API access).
+ *   `existingQueueNames` = pre-fetched Cloudflare Queues names for the
+ *   account; when omitted the queues-exist check is skipped entirely.
+ *   `REPLACE_WITH*` placeholders (fresh unconfigured clones) are ignored.
  * @returns {{ consistent: boolean, workerName: string, mode: string, checks: object[] }}
  *   checks: [{ id, title, state: 'ok'|'converged'|'pending'|'error', detail, items?: [{label, state, detail, command}] }]
  */
-export function auditBindingConsistency({ plugins, wranglerJsoncPath, ledger, config = null, existingSecrets = null }) {
+export function auditBindingConsistency({ plugins, wranglerJsoncPath, ledger, config = null, existingSecrets = null, existingQueueNames = null }) {
   const { mode, resolvedIntents, errors, warnings } = collectPluginIntents(plugins, {
     wranglerJsoncPath,
     ledger,
@@ -143,6 +154,38 @@ export function auditBindingConsistency({ plugins, wranglerJsoncPath, ledger, co
         state: 'error',
         detail: 'the binding link exists but the secret value was never created (or was deleted) — deploy aborts at Cloudflare until the value exists',
         command: `npx wrangler secrets-store secret create ${i.config.store_id} --name ${i.config.secret_name} --scopes workers --remote  (or create it in the dashboard; rotate anytime — replacement propagates without redeploy)`,
+      })),
+    });
+  }
+
+  // ── 3c. Queue existence (opt-in, fatal — deploy aborts on unknown queue references) ──
+  if (existingQueueNames) {
+    const referencedQueues = new Set();
+    const addQueue = (name) => {
+      // Unconfigured placeholders (fresh clones without setup) are never
+      // reported — they are the setup wizard's job, not a deploy blocker.
+      if (typeof name === 'string' && name && !name.startsWith('REPLACE_WITH')) referencedQueues.add(name);
+    };
+    for (const producer of (config?.queues?.producers ?? [])) addQueue(producer?.queue);
+    for (const consumer of (config?.queues?.consumers ?? [])) addQueue(consumer?.queue);
+    for (const intent of resolvedIntents) {
+      if (intent.kind === 'queues') addQueue(intent.resolvedName ?? intent.config?.queue);
+    }
+    const missingQueues = [...referencedQueues].filter((name) => !existingQueueNames.includes(name));
+    checks.push({
+      id: 'queues-exist',
+      title: 'Queues',
+      state: missingQueues.length === 0 ? 'converged' : 'error',
+      detail: referencedQueues.size === 0
+        ? 'no queue references'
+        : missingQueues.length === 0
+          ? `${referencedQueues.size}/${referencedQueues.size} queue(s) found in the account`
+          : `${missingQueues.length} of ${referencedQueues.size} referenced queue(s) do NOT exist — wrangler deploy would abort`,
+      items: missingQueues.map((name) => ({
+        label: `queue ${name} — not found in this Cloudflare account`,
+        state: 'error',
+        detail: 'deploy validates queue references against the account — create the queue (names follow `{worker-name}--{owner}--{purpose}`)',
+        command: `npx wrangler queues create ${name}`,
       })),
     });
   }

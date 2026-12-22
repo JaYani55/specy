@@ -49,6 +49,31 @@ export async function fetchSecretStoreInventory({ token, accountId, storeIds }) 
 }
 
 /**
+ * Fetch the queue-name inventory for the account (Cloudflare Queues are
+ * account-global). Used by the deploy-time binding audit (check
+ * `queues-exist`): a queues producer/consumer referencing a queue that does
+ * not exist aborts wrangler deploy, so existence must be verified before
+ * deploy.
+ *
+ * @param {{ token: string, accountId: string }} opts
+ * @returns {Promise<{ queues: string[], error: string | null }>} queue NAMES
+ */
+export async function fetchQueueInventory({ token, accountId }) {
+  try {
+    const list = await cfApi(token, accountId, '/queues');
+    if (!list.ok) {
+      return { queues: [], error: `Cloudflare Queues are not readable: ${list.body?.errors?.[0]?.message ?? `HTTP ${list.status}`}` };
+    }
+    const queues = Array.isArray(list.body?.result)
+      ? list.body.result.map((q) => q.queue_name ?? q.name).filter(Boolean)
+      : [];
+    return { queues, error: null };
+  } catch (error) {
+    return { queues: [], error: error instanceof Error ? error.message : 'Queues list failed' };
+  }
+}
+
+/**
  * Resolve the Cloudflare credentials for pre-deploy checks, lazily and
  * non-interactively (env vars first, then .env). Returns nulls when no
  * credentials are available — callers degrade gracefully.

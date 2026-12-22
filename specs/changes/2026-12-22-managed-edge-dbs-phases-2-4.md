@@ -50,8 +50,14 @@ gitignored workspace).
   annotation `system.scheduled` Status declared → **wired** (dispatch point
   documented); registry backfilled via `npm run hooks:sync` (needs the
   operator's Supabase PAT) and verified by `hooks:sync -- --lint`.
-- `wrangler.default.jsonc` — `queues` (producer + consumer, placeholder
-  queue name) + `triggers.crons` (`* * * * *`).
+- `wrangler.default.jsonc` — `rules` (Text loader for `**/*.sql`) +
+  `triggers.crons` (`* * * * *`); the `queues` block is **generator-owned**
+  (`scripts/lib/plugin-workspace.mjs` always merges the core
+  `EDGE_SYNC_QUEUE` producer/consumer — named
+  `{worker-name}--core--edge-sync` per the BIPS convention — with plugin
+  queue intents into ONE producers/consumers pair, and idempotently ensures
+  `rules`/`triggers` in existing deployments' generated configs, which
+  never re-read the template).
 - `scripts/lib/first-time-setup.mjs` — queue placeholder fill +
   create-or-get step (step 4b).
 - `specs/agents/plugin-hooks.md` — §2.3 `system.scheduled` wired row;
@@ -61,7 +67,10 @@ gitignored workspace).
 
 - `migrations/036_edge_databases.sql` (+ down) — registry + entitlements.
 - `edge-db-migrations/` — `0001_specy_sso_base.sql`, `0002_specy_sync_mirror.sql`,
-  `index.ts` (ordered manifest + checksums), `raw.d.ts`.
+  `index.ts` (ordered manifest + checksums), `raw.d.ts`. Imported as raw
+  strings via the wrangler **Text rule** (`rules: [{ type: 'Text', globs:
+  ['**/*.sql'] }]` — the Worker build's esbuild has no `?raw` convention;
+  Vite never builds the API).
 - `api/edgeDbService.ts` — D1 REST helpers, gate, provision/migrate/delete,
   stuck-provisioning sweep.
 - `api/edgeDb.ts` — gated routes (GET/POST/migrate/sync/DELETE).

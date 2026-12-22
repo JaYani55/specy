@@ -33,16 +33,20 @@ export type EdgeSyncMessage =
 
 /**
  * Enqueue any message onto the core-owned edge-sync queue.
- * No-op when the binding is absent (e.g. environments without the queue
- * deployed yet) — emission is best-effort by design; the reconcile sweep is
- * the backstop (invariant ED-9).
+ * Returns `true` when the message was sent, `false` when the binding is
+ * absent or the send failed — caller-facing surfaces (e.g. the plugin
+ * sync button) use this to fail gracefully instead of reporting success.
+ * Background emission paths (provisioning, scheduled sweep) treat `false`
+ * as best-effort: the reconcile sweep is the backstop (invariant ED-9).
  */
-export async function enqueueCoreQueueMessage(env: Env, payload: EdgeSyncMessage | Record<string, unknown>): Promise<void> {
-  if (!env.EDGE_SYNC_QUEUE) return;
+export async function enqueueCoreQueueMessage(env: Env, payload: EdgeSyncMessage | Record<string, unknown>): Promise<boolean> {
+  if (!env.EDGE_SYNC_QUEUE) return false;
   try {
     await env.EDGE_SYNC_QUEUE.send(payload);
+    return true;
   } catch (error) {
     console.error('[queue] enqueueCoreQueueMessage failed:', error);
+    return false;
   }
 }
 

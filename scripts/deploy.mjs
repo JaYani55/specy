@@ -32,7 +32,7 @@ import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { rebuildWorkspacePluginArtifacts, scanWorkspacePlugins, WRANGLER_CONFIG_FILE } from './lib/plugin-workspace.mjs';
 import { auditBindingConsistency, printBindingAuditReport } from './lib/binding-consistency.mjs';
-import { fetchSecretStoreInventory, resolveCloudflareCredentials } from './lib/binding-consistency-remote.mjs';
+import { fetchQueueInventory, fetchSecretStoreInventory, resolveCloudflareCredentials } from './lib/binding-consistency-remote.mjs';
 import { readLedgerFromPath } from './lib/binding-provisioner.mjs';
 import { parseJsoncConfig } from './lib/wrangler-config.mjs';
 
@@ -88,6 +88,7 @@ if (!skipAudit) {
   // with the exact remediation command instead. No credentials → the check is
   // skipped silently (same behavior as before this gate existed).
   let existingSecrets = null;
+  let existingQueueNames = null;
   try {
     const { token, accountId } = await resolveCloudflareCredentials({ config });
     if (token && accountId) {
@@ -95,13 +96,25 @@ if (!skipAudit) {
       // core SECRETS_STORE_ID / intent store_id by ensure-registry) — it is
       // exactly what wrangler validates at deploy time.
       const storeIds = (config.secrets_store_secrets ?? []).map((s) => s.store_id).filter(Boolean);
+      const queueCalls = [];
       if (storeIds.length > 0) {
-        const { inventory } = await fetchSecretStoreInventory({ token, accountId, storeIds });
-        existingSecrets = inventory;
+        queueCalls.push(
+          fetchSecretStoreInventory({ token, accountId, storeIds }).then(({ inventory }) => {
+            existingSecrets = inventory;
+          }),
+        );
       }
+      // Queue references (core edge-sync queue + plugin queue intents) must
+      // exist in the account — wrangler deploy aborts on unknown references.
+      queueCalls.push(
+        fetchQueueInventory({ token, accountId }).then(({ queues }) => {
+          existingQueueNames = queues;
+        }),
+      );
+      await Promise.all(queueCalls);
     }
   } catch (e) {
-    warn(`Secret-value existence check skipped: ${e instanceof Error ? e.message : e}`);
+    warn(`Existence checks (secrets/queues) skipped: ${e instanceof Error ? e.message : e}`);
   }
 
   const audit = auditBindingConsistency({
@@ -110,6 +123,7 @@ if (!skipAudit) {
     ledger: readLedgerFromPath(ROOT),
     config,
     existingSecrets,
+    existingQueueNames,
   });
 
   const { pendingCommands } = printBindingAuditReport(audit);

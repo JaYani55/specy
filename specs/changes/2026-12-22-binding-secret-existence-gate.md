@@ -1,4 +1,4 @@
-# 2026-12-22 — Binding audit: Secrets Store value-existence gate
+# 2026-12-22 — Binding audit: Secrets Store value-existence + queue-existence gate
 
 ## Summary
 
@@ -11,8 +11,10 @@ that a secret link intent **has a resolved store** — not that the secret
 audit and then deterministically aborts at deploy time.
 
 The deploy-time consistency audit (`scripts/deploy.mjs` → `auditBindingConsistency`)
-now verifies secret **value existence** when Cloudflare credentials are
-available and aborts before wrangler with the exact remediation command.
+now verifies secret **value existence** and **queue existence** when
+Cloudflare credentials are available and aborts before wrangler with the
+exact remediation command (including the expected resource name — e.g.
+`npx wrangler queues create specy-dev--core--edge-sync`).
 
 ## Files Changed
 
@@ -30,17 +32,23 @@ available and aborts before wrangler with the exact remediation command.
   - `fetchSecretStoreInventory({ token, accountId, storeIds })` — one
     Secrets Store list call per distinct store; returns
     `{ inventory, error }` (unreadable stores are simply absent from the map).
+  - `fetchQueueInventory({ token, accountId })` — account-wide queue-name
+    list (queues are account-global) for the `queues-exist` check.
   - `resolveCloudflareCredentials({ wranglerJsoncPath?, config? })` — the
     lazy env/.env token + account-id resolution, refactored out of
     `runRemoteDriftCheck` (which now reuses it — no behavior change).
-- `scripts/deploy.mjs` — before the audit, best-effort: resolve CF
+- `scripts/deploy.mjs` — before the audit, best-effort (parallel): resolve CF
   credentials (env `CF_API_TOKEN`/`CLOUDFLARE_API_TOKEN` or `.env`; account
-  id from the generated `wrangler.jsonc`), fetch the inventory for every
-  store referenced by the **generated** config's `secrets_store_secrets`
-  entries (the resolved store ids are exactly what wrangler validates), and
-  pass it into the audit. Missing credentials → check silently skipped
-  (pre-gate behavior). Credential/API errors degrade to a warning, never to
-  a false failure.
+  id from the generated `wrangler.jsonc`), fetch the secret inventory for
+  every store referenced by the **generated** config's `secrets_store_secrets`
+  entries, and fetch the account queue inventory — both passed into the
+  audit. Missing credentials → checks silently skipped (pre-gate behavior).
+  Credential/API errors degrade to a warning, never to a false failure.
+- `api/lib/queueEvents.ts` — `enqueueCoreQueueMessage` now returns `boolean`
+  (sent or not) so caller-facing surfaces fail gracefully.
+- `plugins/pluradash/api/edgeDb.ts` — manual sync returns `503` with German
+  copy when the edge-sync queue is unreachable (instead of falsely reporting
+  success); the deploy-time `queues-exist` check names the expected queue.
 
 ## Impact Analysis
 
