@@ -160,6 +160,67 @@ test('printBindingAuditReport: groups pending commands and reports allClear', ()
   assert.ok(pendingCommands.has('npm run bindings:provision'));
 });
 
+// ─── secrets-exist (opt-in value-existence gate, prevents CF error 10182) ────
+
+const SECRET_INTENTS = {
+  wrangler_intents: {
+    secrets_store_secrets: [
+      { binding: 'SS_A', purpose: 'a-secret' },
+      { binding: 'SS_B', purpose: 'b-secret' },
+    ],
+  },
+};
+
+// Ledger rows must match SECRET_INTENTS exactly (only secrets) — any queue/kv
+// row would be flagged stale by the ledger-fresh check and flip `consistent`.
+const FULL_LEDGER = { environment: 'specy', resources: [
+  { kind: 'secrets_store_secrets', plugin_id: 'pluradash', purpose: 'a-secret', scope: 'shared', instance_id: null, resolved_name: 'A_SECRET', wiring: { store_id: 'store1' } },
+  { kind: 'secrets_store_secrets', plugin_id: 'pluradash', purpose: 'b-secret', scope: 'shared', instance_id: null, resolved_name: 'B_SECRET', wiring: { store_id: 'store1' } },
+] };
+
+test('audit: secrets-exist — missing secret value is a fatal error with the create command', () => {
+  const audit = auditBindingConsistency({
+    plugins: [{ id: 'pluradash', dirName: 'pluradash', manifest: SECRET_INTENTS }],
+    wranglerJsoncPath: CONFIG_WITH_STORE,
+    ledger: FULL_LEDGER,
+    existingSecrets: { store1: ['A_SECRET'] }, // B_SECRET missing → 10182 at deploy
+  });
+  assert.equal(audit.consistent, false);
+  const check = audit.checks.find((c) => c.id === 'secrets-exist');
+  assert.ok(check, 'secrets-exist check runs when inventory is provided');
+  assert.equal(check.state, 'error');
+  assert.match(check.detail, /1 of 2/);
+  assert.match(check.detail, /10182/);
+  const item = check.items.find((i) => i.label.includes('B_SECRET'));
+  assert.ok(item, 'the missing secret is named');
+  assert.equal(item.state, 'error');
+  assert.match(item.command, /wrangler secrets-store secret create store1 --name B_SECRET/);
+  // The existing secret stays converged.
+  assert.ok(!check.items.some((i) => i.label.includes('A_SECRET — not found')));
+});
+
+test('audit: secrets-exist — all values present → converged, audit consistent', () => {
+  const audit = auditBindingConsistency({
+    plugins: [{ id: 'pluradash', dirName: 'pluradash', manifest: SECRET_INTENTS }],
+    wranglerJsoncPath: CONFIG_WITH_STORE,
+    ledger: FULL_LEDGER,
+    existingSecrets: { store1: ['A_SECRET', 'B_SECRET', 'UNRELATED'] },
+  });
+  const check = audit.checks.find((c) => c.id === 'secrets-exist');
+  assert.equal(check.state, 'converged');
+  assert.equal(audit.consistent, true);
+});
+
+test('audit: secrets-exist — skipped entirely when no inventory was fetched (no CF token)', () => {
+  const audit = auditBindingConsistency({
+    plugins: [{ id: 'pluradash', dirName: 'pluradash', manifest: SECRET_INTENTS }],
+    wranglerJsoncPath: CONFIG_WITH_STORE,
+    ledger: FULL_LEDGER,
+    // existingSecrets omitted — pre-gate behavior, no regression
+  });
+  assert.equal(audit.checks.find((c) => c.id === 'secrets-exist'), undefined);
+});
+
 test('printBindingAuditReport: converged audit → no pending commands', () => {
   const audit = auditBindingConsistency({
     plugins: [{ id: 'pluradash', dirName: 'p', manifest: INTENTS }],

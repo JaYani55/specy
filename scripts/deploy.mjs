@@ -32,6 +32,7 @@ import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { rebuildWorkspacePluginArtifacts, scanWorkspacePlugins, WRANGLER_CONFIG_FILE } from './lib/plugin-workspace.mjs';
 import { auditBindingConsistency, printBindingAuditReport } from './lib/binding-consistency.mjs';
+import { fetchSecretStoreInventory, resolveCloudflareCredentials } from './lib/binding-consistency-remote.mjs';
 import { readLedgerFromPath } from './lib/binding-provisioner.mjs';
 import { parseJsoncConfig } from './lib/wrangler-config.mjs';
 
@@ -80,11 +81,35 @@ if (!skipAudit) {
     fail('wrangler.jsonc could not be parsed — run npm run build first.');
     process.exit(1);
   }
+
+  // Best-effort secret-value inventory: a linked secret without a value is a
+  // GUARANTEED deploy failure (wrangler aborts with CF error 10182), so when
+  // CF credentials are available the audit checks existence and aborts here
+  // with the exact remediation command instead. No credentials → the check is
+  // skipped silently (same behavior as before this gate existed).
+  let existingSecrets = null;
+  try {
+    const { token, accountId } = await resolveCloudflareCredentials({ config });
+    if (token && accountId) {
+      // The GENERATED config carries the resolved store ids (injected from
+      // core SECRETS_STORE_ID / intent store_id by ensure-registry) — it is
+      // exactly what wrangler validates at deploy time.
+      const storeIds = (config.secrets_store_secrets ?? []).map((s) => s.store_id).filter(Boolean);
+      if (storeIds.length > 0) {
+        const { inventory } = await fetchSecretStoreInventory({ token, accountId, storeIds });
+        existingSecrets = inventory;
+      }
+    }
+  } catch (e) {
+    warn(`Secret-value existence check skipped: ${e instanceof Error ? e.message : e}`);
+  }
+
   const audit = auditBindingConsistency({
     plugins: scanWorkspacePlugins(),
     wranglerJsoncPath: WRANGLER_CONFIG_FILE,
     ledger: readLedgerFromPath(ROOT),
     config,
+    existingSecrets,
   });
 
   const { pendingCommands } = printBindingAuditReport(audit);

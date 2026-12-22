@@ -15,11 +15,68 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { parseJsoncConfig } from './wrangler-config.mjs';
 import {
+  cfApi,
   fetchRemoteBindings,
   normalizeRemoteBinding,
   normalizeLocalBindings,
   diffBindings,
 } from './binding-provisioner.mjs';
+
+/**
+ * Fetch the secret-name inventory for the given Secrets Store ids.
+ * Used by the deploy-time binding audit (check `secrets-exist`): a binding
+ * link whose secret VALUE is missing aborts wrangler with Cloudflare error
+ * 10182, so existence must be verified before deploy.
+ *
+ * @param {{ token: string, accountId: string, storeIds: string[] }} opts
+ * @returns {Promise<{ inventory: Record<string, string[]>, error: string | null }>
+ *   inventory: store_id → existing secret names; error: null on full success,
+ *   a message when a store could not be read (its key is absent from the map).
+ */
+export async function fetchSecretStoreInventory({ token, accountId, storeIds }) {
+  const inventory = {};
+  let firstError = null;
+  for (const storeId of [...new Set(storeIds)].filter(Boolean)) {
+    const list = await cfApi(token, accountId, `/secrets_store/stores/${storeId}/secrets`);
+    if (list.ok) {
+      const secrets = Array.isArray(list.body?.result) ? list.body.result : [];
+      inventory[storeId] = secrets.map((s) => s.name).filter(Boolean);
+    } else if (!firstError) {
+      firstError = `Secrets Store "${storeId}" is not readable`;
+    }
+  }
+  return { inventory, error: firstError };
+}
+
+/**
+ * Resolve the Cloudflare credentials for pre-deploy checks, lazily and
+ * non-interactively (env vars first, then .env). Returns nulls when no
+ * credentials are available — callers degrade gracefully.
+ * @returns {Promise<{ token: string | null, accountId: string | null }>}
+ */
+export async function resolveCloudflareCredentials({ wranglerJsoncPath = null, config = null } = {}) {
+  const { loadDotEnv } = await import('./env.mjs');
+  const env = loadDotEnv();
+  const token = process.env.CF_API_TOKEN
+    ?? process.env.CLOUDFLARE_API_TOKEN
+    ?? env['CF_API_TOKEN']
+    ?? env['CLOUDFLARE_API_TOKEN']
+    ?? null;
+
+  let accountId = null;
+  if (config) {
+    const top = typeof config.account_id === 'string' ? config.account_id : null;
+    const varId = typeof config.vars?.CF_ACCOUNT_ID === 'string' ? config.vars.CF_ACCOUNT_ID : null;
+    accountId = top && !top.startsWith('REPLACE_') ? top : (varId && !varId.startsWith('REPLACE_') ? varId : null);
+  } else if (wranglerJsoncPath && existsSync(wranglerJsoncPath)) {
+    const raw = readFileSync(wranglerJsoncPath, 'utf8');
+    const top = /"account_id"\s*:\s*"([^"]+)"/.exec(raw)?.[1] ?? null;
+    const varId = /"CF_ACCOUNT_ID"\s*:\s*"([^"]+)"/.exec(raw)?.[1] ?? null;
+    accountId = top && !top.startsWith('REPLACE_') ? top : (varId && !varId.startsWith('REPLACE_') ? varId : null);
+  }
+
+  return { token, accountId };
+}
 
 /**
  * Run the remote drift check.
@@ -38,23 +95,12 @@ export async function runRemoteDriftCheck({
   let resolvedToken = token;
   let resolvedAccount = accountId;
   if (!resolvedToken || !resolvedAccount) {
-    const { loadDotEnv } = await import('./env.mjs');
-    const { existsSync, readFileSync } = await import('fs');
-    const env = loadDotEnv();
-    resolvedToken = resolvedToken
-      ?? process.env.CF_API_TOKEN
-      ?? process.env.CLOUDFLARE_API_TOKEN
-      ?? env['CF_API_TOKEN']
-      ?? env['CLOUDFLARE_API_TOKEN'];
     if (!wranglerJsoncPath || !existsSync(wranglerJsoncPath)) {
       return { skipped: true, reason: 'no generated wrangler.jsonc' };
     }
-    if (!resolvedAccount) {
-      const raw = readFileSync(wranglerJsoncPath, 'utf8');
-      const top = /"account_id"\s*:\s*"([^"]+)"/.exec(raw)?.[1] ?? null;
-      const varId = /"CF_ACCOUNT_ID"\s*:\s*"([^"]+)"/.exec(raw)?.[1] ?? null;
-      resolvedAccount = top && !top.startsWith('REPLACE_') ? top : (varId && !varId.startsWith('REPLACE_') ? varId : null);
-    }
+    const resolved = await resolveCloudflareCredentials({ wranglerJsoncPath });
+    resolvedToken = resolvedToken ?? resolved.token;
+    resolvedAccount = resolvedAccount ?? resolved.accountId;
   }
 
   if (!resolvedToken || !resolvedAccount) {

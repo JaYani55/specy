@@ -17,6 +17,12 @@
  *                           intents (detects "provisioned but not rebuilt" and
  *                           hand-edited config)
  *   6. no-legacy          — no plugin still on deprecated wrangler_bindings
+ *   7. secrets-exist      — every linked secret VALUE exists in its store
+ *                           (opt-in: requires the caller to pre-fetch the
+ *                           inventory via fetchSecretStoreInventory; a missing
+ *                           value is a GUARANTEED deploy failure — wrangler
+ *                           aborts with Cloudflare error 10182 — so it is
+ *                           fatal, not a warning)
  */
 
 import {
@@ -30,12 +36,16 @@ import {
 /**
  * Audit the full binding pipeline for the current deployment.
  *
- * @param {{ plugins: {id, dirName, manifest}[], wranglerJsoncPath: string, ledger: object|null, config?: object|null }} input
+ * @param {{ plugins: {id, dirName, manifest}[], wranglerJsoncPath: string, ledger: object|null, config?: object|null, existingSecrets?: Record<string, string[]>|null }} input
  *   `config` = pre-parsed wrangler.jsonc (optional — parsed internally when omitted).
+ *   `existingSecrets` = pre-fetched Secrets Store inventory (store_id → secret
+ *   names), fetched by the caller when a CF token is available; when omitted
+ *   the secrets-exist check is skipped entirely (no regression for callers
+ *   without API access).
  * @returns {{ consistent: boolean, workerName: string, mode: string, checks: object[] }}
  *   checks: [{ id, title, state: 'ok'|'converged'|'pending'|'error', detail, items?: [{label, state, detail, command}] }]
  */
-export function auditBindingConsistency({ plugins, wranglerJsoncPath, ledger, config = null }) {
+export function auditBindingConsistency({ plugins, wranglerJsoncPath, ledger, config = null, existingSecrets = null }) {
   const { mode, resolvedIntents, errors, warnings } = collectPluginIntents(plugins, {
     wranglerJsoncPath,
     ledger,
@@ -112,6 +122,30 @@ export function auditBindingConsistency({ plugins, wranglerJsoncPath, ledger, co
       command: i.config.store_id ? null : 'npm run setup  (or declare store_id in the intent)',
     })),
   });
+
+  // ── 3b. Secret value existence (opt-in, fatal — prevents CF error 10182 at deploy) ──
+  if (existingSecrets) {
+    const resolvableSecretIntents = secretIntents.filter((i) => i.config.store_id);
+    const missingSecrets = resolvableSecretIntents.filter(
+      (i) => !(existingSecrets[i.config.store_id] ?? []).includes(i.config.secret_name),
+    );
+    checks.push({
+      id: 'secrets-exist',
+      title: 'Secrets Store values',
+      state: missingSecrets.length === 0 ? 'converged' : 'error',
+      detail: resolvableSecretIntents.length === 0
+        ? 'no resolvable secret link intents'
+        : missingSecrets.length === 0
+          ? `${resolvableSecretIntents.length}/${resolvableSecretIntents.length} secret value(s) found in their stores`
+          : `${missingSecrets.length} of ${resolvableSecretIntents.length} secret link(s) reference a value that does NOT exist — wrangler deploy would abort with error 10182`,
+      items: missingSecrets.map((i) => ({
+        label: `${i.config.secret_name} (${i.binding}) — not found in store ${i.config.store_id}`,
+        state: 'error',
+        detail: 'the binding link exists but the secret value was never created (or was deleted) — deploy aborts at Cloudflare until the value exists',
+        command: `npx wrangler secrets-store secret create ${i.config.store_id} --name ${i.config.secret_name} --scopes workers --remote  (or create it in the dashboard; rotate anytime — replacement propagates without redeploy)`,
+      })),
+    });
+  }
 
   // ── 4. Ledger freshness (stale/orphan detection) ──
   const ledgerRows = Array.isArray(ledger?.resources) ? ledger.resources : [];
