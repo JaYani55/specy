@@ -6,6 +6,37 @@ Implements Phases 2, 3 and 4 of
 is additionally documented in the PluraDash repository (`plugins/pluradash/`,
 gitignored workspace).
 
+## Revision (same day, product decision): per-account allowance model
+
+The original tenant-row entitlement gate blocked super-admins and was too
+rigid for rollout. Revised per product decision:
+
+- **Super-admin owners**: UNLIMITED active Edge-DBs in any tenant (full
+  gate + quota bypass) — fixes the reported "nicht freigeschaltet" error on
+  super-admin accounts.
+- **Owners with the platform `support` role**: entitled for at least 1.
+- **Every other workspace admin**: entitled iff the per-account allowance
+  (`pluradash.edge_db_allowances.allowance`, default 0, super-admin-editable
+  0–100) is ≥ 1.
+- Quota enforcement moved DB-side into `pluradash.enforce_edge_db_owner_quota()`
+  (BEFORE INSERT trigger; the fixed 1-per-owner unique index could not
+  express role-dependent limits and was dropped; the 1-per-tenant index
+  remains). `pluradash.tenant_entitlements` (036) is dropped — superseded,
+  never populated.
+- New super-admin surface: **"Edge-Dienste"** section on /admin/accounts
+  (`page: 'accounts'`, super-admin only) — per-account allowance + active
+  count, inline edit; routes `GET/PUT /api/plugin/pluradash/admin/edge-db/allowances`.
+- Gate/soft-error fix: the plugin GET route previously mapped EVERY gate
+  error to "nicht freigeschaltet" — now only 403 denials render the locked
+  card; 400/503 surface as real errors.
+- EdgeDbPage now sends the active workspace id (`tenantId`) on every call so
+  staff personas can target tenants without membership claims.
+
+Files: `migrations/037_edge_db_allowances.sql` (+down),
+`api/edgeDbAdmin.ts`, `src/pages/admin/EdgeServicesAdminSection.tsx`, gate
+revisions in `api/edgeDbService.ts` / `api/edgeDb.ts`, registration in
+`plugin.json` + `src/index.tsx` (incl. the missing Edge-DB sidebar item).
+
 ## Summary
 
 1. **Phase 2 (Edge-DB lifecycle, PluraDash):** `pluradash.edge_databases`
