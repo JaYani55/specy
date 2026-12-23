@@ -35,6 +35,35 @@ create table if not exists public.edge_sync_outbox (
 create index if not exists idx_edge_sync_outbox_pending
   on public.edge_sync_outbox (id) where sent_at is null;
 
+-- ─── 1b. RLS ────────────────────────────────────────────────────────────────
+-- The outbox is drained exclusively by the Worker's service-role client
+-- (RLS bypasses it). Authenticated dashboard users get read-only visibility:
+-- super-admins see everything; a workspace admin (Edge-DB owner) sees the
+-- sync events of their own workspace. No write policies — writes happen only
+-- through the service role, so the tenant-admin visibility is strictly
+-- read-only. The tenantId regex guard keeps malformed/empty tenantId values
+-- (trigger uses coalesce(..., '')) from raising on the uuid cast inside the
+-- policy expression.
+
+alter table public.edge_sync_outbox enable row level security;
+
+drop policy if exists edge_sync_outbox_super_admin_select on public.edge_sync_outbox;
+create policy edge_sync_outbox_super_admin_select
+  on public.edge_sync_outbox
+  for select
+  to authenticated
+  using (public.is_super_admin());
+
+drop policy if exists edge_sync_outbox_tenant_admin_select on public.edge_sync_outbox;
+create policy edge_sync_outbox_tenant_admin_select
+  on public.edge_sync_outbox
+  for select
+  to authenticated
+  using (
+    message->>'tenantId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    and public.is_tenant_admin((message->>'tenantId')::uuid)
+  );
+
 -- ─── 2. Claim / mark RPCs (atomic claim via FOR UPDATE SKIP LOCKED) ─────────
 
 create or replace function public.claim_edge_sync_outbox(p_limit integer default 100)

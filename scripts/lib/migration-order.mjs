@@ -366,6 +366,12 @@ export const MIGRATION_ORDER_CORE = [
   // pg_cron/URL config. Depends on pages/objects/entry_access_grants/
   // object_role_policies/sub_tenants (all created earlier).
   '202612220003_edge_sync_outbox.sql',
+  // Write-time webhook dispatch for the edge-sync outbox (managed Edge-DBs
+  // plan §8.2): pg_net notify trigger on edge_sync_outbox INSERT (debounced,
+  // burst-coalescing) calling the core flush route; system_config seeds
+  // (edge_sync.webhook_url/secret/mode). Replaces the minute-cron drain.
+  // Depends on edge_sync_outbox + system_config (both earlier).
+  '202612230001_edge_sync_webhook_dispatch.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification

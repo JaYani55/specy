@@ -130,6 +130,16 @@
     { "type": "Text", "globs": ["**/*.sql"] }
   ],
 
+  // ── Scheduled worker (cron, core) ───────────────────────────────────
+  // HOURLY (plan §8 W-6): the edge-sync outbox drain is WRITE-TIME since
+  // 202612230001 (pg_net notify trigger → POST /api/edge-sync/flush) — no
+  // drain cron exists anymore, so an idle outbox produces zero DB reads.
+  // This cron remains solely for the `system.scheduled` plugin-hook fan-out
+  // (plugin sweeps: stale-provisioning recovery, daily-gated reconcile).
+  "triggers": {
+    "crons": ["0 * * * *"]
+  },
+
   // ── Edge-sync queue ─────────────────────────────────────────────────
   // NOT declared here: the `queues` block is fully generator-owned
   // (ensure-registry merges the core EDGE_SYNC_QUEUE producer/consumer —

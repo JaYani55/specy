@@ -20,6 +20,7 @@ import specsRoute from './routes/specs';
 import tokensRoute from './routes/tokens';
 import publishTokensRoute from './routes/publishTokens';
 import webhooksRoute from './routes/webhooks';
+import edgeSyncRoute from './routes/edgeSync';
 import coreHooksRoute from './routes/coreHooks';
 import runtimeHooksRoute from './routes/runtimeHooks';
 import runtimeActionsRoute from './routes/runtimeActions';
@@ -265,6 +266,7 @@ app.route('/api/specs', specsRoute);
 app.route('/api/tokens', tokensRoute);
 app.route('/api/publish-tokens', publishTokensRoute);
 app.route('/api/webhooks', webhooksRoute);
+app.route('/api/edge-sync', edgeSyncRoute);
 app.route('/api/knowledge-base', knowledgeBase);
 app.route('/api', subTenantsRoute);
 app.route('/api', tenantRolesRoute);
@@ -302,11 +304,14 @@ export default {
     const { handleFormReminders } = await import('./routes/forms');
     ctx.waitUntil(handleFormReminders(env));
 
-    // ── Edge-sync outbox drain (plan §3.4 / C-11) ──
-    // Claim pending rows (FOR UPDATE SKIP LOCKED) and enqueue onto the
-    // core-owned edge-sync queue. Runs on the same minute-cron as the
-    // plugin sweeps; the queue binding may be absent in unconfigured
-    // environments (drain is then a no-op).
+    // ── Edge-sync outbox drain (plan §8.2 W-5/W-6) ──
+    // The drain is WRITE-TIME since 202612230001 (pg_net notify trigger →
+    // POST /api/edge-sync/flush). This hourly call is the residual safety
+    // net: it recovers any row whose webhook flush failed within the hour
+    // (instead of waiting for the next write or the daily reconcile), and
+    // it IS the drain when system_config edge_sync.webhook_mode = 'cron'
+    // (self-hosted installs without pg_net). The queue binding may be
+    // absent in unconfigured environments (drain is then a no-op).
     ctx.waitUntil(
       (async () => {
         try {

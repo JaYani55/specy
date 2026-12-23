@@ -955,6 +955,71 @@ async function retryWorkerSecretsAfterDeploy(secretEntries, deploySucceeded) {
   }
 }
 
+// ── Edge-sync webhook dispatch config (plan §8.2 W-4) ─────────────────────
+
+/**
+ * Configure the write-time edge-sync flush webhook (migration 202612230001).
+ * Asks for the deployed Worker's public URL (skippable — the daily reconcile
+ * backstop keeps the feature working without it), generates a 32-byte bearer
+ * secret, and upserts both into system_config ('edge_sync').
+ */
+async function configureEdgeSyncWebhook(projectRef, pat, deploySucceeded) {
+  if (!projectRef || !pat) {
+    log.info('Skipping edge-sync webhook config — no Supabase PAT available.');
+    return;
+  }
+  if (!deploySucceeded) {
+    log.info('Skipping edge-sync webhook config — deploy did not complete; re-run npm run setup after deploying.');
+    return;
+  }
+
+  log.step(pc.bold('Edge-sync webhook (write-time dispatch)'));
+  const workerUrl = (await text({
+    message: 'Public URL of your deployed Worker (enables instant Edge-DB sync):',
+    placeholder: 'https://<worker-name>.<your-subdomain>.workers.dev',
+    validate: (value) => {
+      if (!value || value.trim() === '') return undefined; // skippable
+      try {
+        const u = new URL(value.trim());
+        if (u.protocol !== 'https:') return 'Must be an https URL';
+      } catch {
+        return 'Enter a valid URL (or leave empty to skip)';
+      }
+      return undefined;
+    },
+  })) ?? '';
+
+  if (isCancel(workerUrl)) process.exit(0);
+  const url = String(workerUrl ?? '').trim().replace(/\/+$/, '');
+  if (url === '') {
+    log.info('Skipped — the edge-sync outbox flush stays disabled. Set system_config (\'edge_sync\', \'webhook_url\') later;\n  pending outbox rows are drained by the next write\'s flush and the daily reconcile backstop.');
+    return;
+  }
+
+  const webhookUrl = `${url}/api/edge-sync/flush`;
+  const webhookSecret = randomBytes(32).toString('hex');
+  const s = spinner();
+  s.start('Writing edge_sync webhook_url + webhook_secret (system_config)…');
+  try {
+    const escapeLiteral = (value) => value.replace(/'/g, "''");
+    const sql = [
+      'insert into public.system_config (namespace, key, value) values',
+      `  ('edge_sync', 'webhook_url', '${escapeLiteral(webhookUrl)}'),`,
+      `  ('edge_sync', 'webhook_secret', '${escapeLiteral(webhookSecret)}')`,
+      'on conflict (namespace, key) do update set value = excluded.value, updated_at = now();',
+    ].join('\n');
+    await runSqlQuery(projectRef, pat.trim(), sql);
+    s.stop(pc.green(`Edge-sync webhook configured (${webhookUrl}) ✓`));
+  } catch (err) {
+    s.stop(pc.yellow(`Edge-sync webhook configuration failed: ${err.message}`));
+    log.warn(
+      'Write-time dispatch stays disabled; sync falls back to the daily reconcile.\n' +
+      `  Set system_config ('edge_sync', 'webhook_url') = '${webhookUrl}' and a random\n` +
+      "  ('edge_sync', 'webhook_secret') via SQL to enable it.",
+    );
+  }
+}
+
 // ── Migration helpers ─────────────────────────────────────────────────────
 
 /**
@@ -1608,6 +1673,9 @@ async function main() {
     { name: 'SUPABASE_PUBLISHABLE_KEY', value: supabasePublishableKey, stored: supabasePublishableKeyStored },
     { name: 'SECRETS_ENCRYPTION_KEY', value: encryptionKey, stored: encryptionKeyStored },
   ], deploySucceeded);
+
+  // ── 12. Edge-sync webhook (write-time dispatch, plan §8.2 W-4) ─────────
+  await configureEdgeSyncWebhook(projectRef, supabasePat, deploySucceeded);
 
   // ── Record the live Worker's commit into the deployment-state registry ────
   // (closes the "is core deployed?" gap — see specs/platform/unified-setup-tui.md)

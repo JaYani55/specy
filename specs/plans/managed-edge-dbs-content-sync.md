@@ -1,7 +1,7 @@
 # Managed Edge-DBs (Cloudflare D1) & Content Sync Layer
 
-> **Status:** Plan (not yet implemented)
-> **Date:** 2026-12-22
+> **Status:** Phases 1–4 implemented (2026-12-22, see [`changes/2026-12-22-managed-edge-dbs-phases-2-4.md`](../changes/2026-12-22-managed-edge-dbs-phases-2-4.md)); **§8 rewrite plan approved, not yet implemented** — the rewrite supersedes the minute-cron drain (§3.4, C-9/C-11) and the generic `_specy_entries` mirror (§3.3, 0002) where they conflict.
+> **Date:** 2026-12-22 (§8 added 2026-12-23)
 > **Scope:** Cross-boundary feature — **Specy Core** (generic queue-event emission, outbox, hook wiring) + **PluraDash plugin** (admin D1 connection, Edge-DB lifecycle, bundled D1 migrations, sync consumer & UI)
 > **Builds on:** Chunks 1.5–1.7 (SSO-only sub-tenants, `entry_access_grants`, `delete_sub_tenant()`), Core Hooks Registry (2026-12-20), [`hook-registry-runtime-tiers.md`](hook-registry-runtime-tiers.md) (entitlement gate K10), [`pluradash-durable-objects-d1-b2b2c-integration.md`](pluradash-durable-objects-d1-b2b2c-integration.md) (Chunk 2 — customer D1 JWT contract)
 > **Amends:** Decision **D1** of the Chunk-2 plan ("customers self-provision D1, managed provisioning deferred until a managed-app product justifies it"). This plan **is** that managed-app product. Note the resolved path is *neither* of the two original options: provisioning happens **plugin-side via the Cloudflare REST API with a stored platform API token** — no core-owned `d1_databases` intent kind is introduced and none is needed; the `d1_databases` intent kind remains deferred.
@@ -353,3 +353,82 @@ WHERE excluded.version >= _specy_entries.version;
 3. ~~Object field-level projection~~ → **Resolved (C-5).** Mirror the full sanitized payload + read-only `read_paths` policy mirror (`_specy_role_policies`); the client app applies filtering with its own RBAC. No per-caller projection in the sync path; `write_paths` never leave Postgres.
 
 With these frozen, Phase 1 (manifest-driven D1 connection card + token routes, plugin-only) can start immediately.
+
+---
+
+## 8. Rewrite Plan (2026-12-23): Write-time Webhook Sync & Native Core Content Tables
+
+> **Status:** Approved rewrite — not yet implemented.
+> **Supersedes:** the §3.4 drain mechanism (C-9/C-11 minute-cron), the `* * * * *` cron trigger as the drain driver, and the bundled `0002_specy_sync_mirror.sql` generic mirror schema.
+> **Keeps unchanged:** the Core↔Plugin responsibility split (§1), the generic `EdgeSyncMessage` envelope, the queue binding, `claim_edge_sync_outbox()` / `SKIP LOCKED` semantics, the version guard (ED-6), and every security invariant in §4 except where reworded below.
+
+### 8.1 Why (verified against the shipped implementation)
+
+1. **Idle cost.** The implemented drain runs on a minute-cron and executes `claim_edge_sync_outbox()` **every minute — even when the outbox is empty** (prune scan + claim scan against `public.edge_sync_outbox`, 1440×/day, idle or not). That defeats the point of a trigger-captured outbox: *no actions must mean no read and no write*.
+2. **Latency.** A write-to-D1 propagation takes up to 60 s (outbox → cron tick → queue → consumer). The mutation is already captured at write-time by the triggers — only the dispatch waits for the next tick.
+3. **No native core content shape.** The bundled D1 migrations have **no tables for pages, page schemas or objects**. The consumer mirrors everything into the opaque `_specy_entries (entity_type, entity_id, payload_json)` row — client apps must parse JSON blobs instead of querying native tables, and a fresh Edge-DB does not reflect Specy core features out of the box.
+4. **≈1440 queue messages/day per active Edge-DB (observed).** Root cause verified in `plugins/pluradash/api/edgeSyncConsumer.ts`: `runEdgeDbScheduledSweep()` enqueues a `edge.sync.reconcile` for **every active Edge-DB on every minute-cron tick** — with no daily gate — so one active Edge-DB alone generates a full D1 diff-reconcile per minute. The drift backstop is only needed **daily**; per-minute execution turns it into the single largest source of queue and D1 API volume.
+5. **Missing RLS on `public.edge_sync_outbox`** (fixed 2026-12-23): the outbox is a security-relevant content event log and must expose read visibility to the Edge-DB owners (workspace admins) and super-admins only — enforced now in the core migration (see W-14).
+
+### 8.2 Rewrite 1 — Write-time webhook sync (W-1…W-8)
+
+The outbox triggers stay exactly as they are: capturing the change **at write-time** into `public.edge_sync_outbox` is already correct and atomic with the user's transaction. What changes is the *dispatch*: instead of waiting for a cron tick, the outbox itself notifies the Worker via a webhook the instant a row is inserted.
+
+- **W-1 — Webhook dispatch trigger (pg_net).** A new AFTER INSERT trigger `trg_edge_sync_outbox_notify` on `public.edge_sync_outbox` calls `net.http_post()` (Supabase-bundled `pg_net`, fire-and-forget) against the core Worker endpoint `POST {edge_sync.webhook_url}/api/edge-sync/flush` with `Authorization: Bearer <edge_sync.webhook_secret>`. **Debounce by coalescing:** the trigger fires only when the freshly inserted row is the *only* pending row (`select count(*) from edge_sync_outbox where sent_at is null` = 1); a write burst therefore produces one flush call per burst, and a concurrent double-fire is harmless (the flush is idempotent).
+- **W-2 — Flush endpoint (core route, no new hook target).** `POST /api/edge-sync/flush` verifies the bearer secret against `public.system_config ('edge_sync', 'webhook_secret')`, then reuses the unchanged `drainEdgeSyncOutbox()` path: claim ≤ 100 rows via `claim_edge_sync_outbox()` (`FOR UPDATE SKIP LOCKED` retained — concurrent flushes take disjoint sets), enqueue onto `EDGE_SYNC_QUEUE`, mark sent. Bounded, idempotent, no data access.
+- **W-3 — Secret threat model.** The flush endpoint can only trigger a drain of rows **already persisted in Postgres** — it reads no content, exposes nothing, and its worst-case abuse is a harmless no-op drain. The secret is therefore stored in `system_config` (SQL-readable by the trigger function — no managed-secrets decryption dependency inside the trigger) and is documented as a low-sensitivity dispatch secret. Rotation: `system_config` upsert + next trigger fire picks it up.
+- **W-4 — Configuration keys (setup-owned).** `system_config ('edge_sync', 'webhook_url')` (the deployed Worker origin — same wizard pattern as `mail.edge_function_url` / `webhooks.edge_function_url`) and `('edge_sync', 'webhook_secret')` (random 32-byte token, generated by `first-time-setup.mjs` at deploy time, also handed to the Worker as a `vars` entry so the route can compare without a DB read per flush — DB read only on cache miss).
+- **W-5 — Durability without a cron.** pg_net is fire-and-forget: if the POST fails (network blip, Worker cold start), the outbox row simply stays unclaimed. Self-healing is structural — **every subsequent write flushes all pending rows**, and the daily reconcile sweep remains the backstop for a tenant that never writes again (ED-9 unchanged). No cron is needed for drain correctness.
+- **W-6 — Cron removal (bounded residual).** The `* * * * *` cron is removed as the drain driver. One **low-frequency cron (`0 * * * *`, hourly)** is retained solely to fan out `system.scheduled` — plugin sweeps (stale-provisioning recovery, daily reconcile) cannot run from a webhook because nothing fires a webhook when nothing is written. That is 24 bounded sweep dispatches/day, replacing 1440 outbox queries/day; the drain itself becomes strictly write-time. **Daily gate (fixed 2026-12-23 in the plugin sweep):** the scheduled reconcile is enqueued only when the Edge-DB's `last_reconciled_at` is older than 24 h — combined with the write-time flush this reduces steady-state queue volume for one active Edge-DB from ≈1440 messages/day to **≤1 reconcile/day + per-write entity events**.
+- **W-7 — pg_net fallback.** Operators on images without pg_net set `system_config ('edge_sync', 'webhook_mode') = 'cron'` and re-enable the minute cron; the default and only supported configuration is `'webhook'`. The flush route is harmless in cron mode (the cron may simply call the same endpoint).
+- **W-8 — In-route writes unchanged.** `objects`/`entry_access_grants` already enqueue directly in-route at write time — outbox rows for those paths exist only for the trigger-uniformity guarantee and now flush instantly too.
+
+**Files (planned):** `migrations/202612230001_edge_sync_webhook_dispatch.sql` (extension, notify trigger, config keys, all idempotent, downmigration in `migrations/down/`) · `api/routes/edgeSyncFlush.ts` + mount in `api/index.ts` · `scripts/lib/first-time-setup.mjs` (URL + secret generation, `edge_sync.webhook_mode`) · `wrangler.default.jsonc` (cron `* * * * *` → `0 * * * *`) · `api/lib/queueEvents.ts` (unchanged; exported for the flush route) · change record + `specs/platform/webhooks.md` cross-reference + `specs/agents/plugin-hooks.md` (§2.3 dispatch-point note for `system.scheduled`: hourly).
+
+### 8.3 Rewrite 2 — Native core content tables in the Edge-DB (W-9…W-13)
+
+The Edge-DB gets Specy's core content model as **first-class, natively named SQLite tables**, so a client app (and any agent reading the MCP-exposed spec) works with the same data model out of the box instead of an opaque mirror.
+
+- **W-9 — New bundled D1 migration `0003_specy_core_content.sql`:**
+  - `page_schemas (id, tenant_id, name, slug, description, schema, slug_structure, is_default, updated_at)` — schema mirror so client apps can render/validate against the real page schema.
+  - `pages (id, tenant_id, sub_tenant_id, schema_id, name, slug, status, content, published_at, updated_at, version, visibility)` — column-for-column subset of the Postgres `pages` shape (same names as core).
+  - `objects (id, tenant_id, sub_tenant_id, name, slug, description, schema, data, status, requires_auth, api_enabled, updated_at, version, visibility)` — same as core `objects`.
+  - `version` follows the existing guard semantics: pages use epoch seconds of `updated_at`, objects use their real version column (W-11). `visibility` ('public' | 'granted' | 'sub_tenant') is a denormalized aid mirroring the current `_specy_entries` semantics.
+  - `_specy_entry_grants` and `_specy_role_policies` remain unchanged (they are already access primitives, not opaque payloads).
+- **W-10 — `_specy_entries` is retired.** It is a pure cache derived from Postgres, one day into rollout, with zero external consumers — `0003` drops it (`DROP TABLE IF EXISTS _specy_entries`). No data migration: the post-migrate reconcile repopulates the new native tables from Postgres.
+- **W-11 — Consumer rewrite (`edgeSyncConsumer.ts`).** `edge.sync.entity` upserts real columns into `pages`/`objects` (same version guard, `WHERE excluded.version >= <table>.version`, ED-6 unchanged); `edge.sync.reconcile` diffs per table; `edge.sync.grant`/`.policy`/`.sub_tenant_purge` keep their semantics. Visibility rules unchanged: published pages only, root objects only with an explicit grant (ED-5), drafts/unpublish → row delete.
+- **W-12 — Upgrade path.** `migrateEdgeDb` auto-enqueues a full `edge.sync.reconcile` after applying `0003` (checksum recorded in `_specy_migrations`), so existing Edge-DBs repopulate without operator action.
+- **W-13 — ED-10 unchanged.** `pages.content` / `objects.data` hold the full sanitized non-internal payload; read-path projection (`_specy_role_policies` × caller roles) still executes **server-side in the client app's Edge Worker**, never in the browser.
+- **W-14 — Outbox RLS (implemented 2026-12-23, `202612220003`).** `public.edge_sync_outbox` enables RLS with read-only policies: super-admins see all rows (`is_super_admin()`); a workspace admin (Edge-DB owner) sees the rows of their own workspace (`is_tenant_admin((message->>'tenantId')::uuid)`, regex-guarded against malformed tenantId values). No write policies — writes happen only via the Worker's service role (RLS-exempt), so the drain is unaffected; tenant-admin visibility is strictly read-only.
+- **W-15 — Feature selection + extensibility hook (implemented 2026-12-23).** The Edge-DB is feature-composable: the create dialog (German) offers *Seiten* (locked — page schemas always included), *Objekte*, and under *Authentifizierung* *Pluracon SSO* (default on; un-ticking warns that no authentication is installed by default). Extensibility: the core hook target **`edgeDb.features`** (api · transform/collector · wired) lets plugins contribute features with their own bundled D1 migrations (namespaced `<pluginId>.*`, fail-closed collector, deduped-by-version application); contributions materialize into the extensible `pluradash.edge_db_features` registry (plugin_id column, per-provider prune). Selection drives the applied migrations, `edge_databases.enabled_features` and `sync_entities` (no event cost for unticked features). Bundled migrations re-numbered per feature: 0001 baseline (always), 0002 SSO, 0003 content-access, 0004 pages(+schemas), 0005 objects.
+- **W-16 — Postgres-side migration manifest (implemented 2026-12-23).** `pluradash.edge_db_migrations` records which migrations were applied to each Edge-DB and **from where** — a migration may come from the standard feature bundles (`source = 'feature'`, attributed to the contributing plugin/feature via `source_plugin_id`/`source_feature_key`) or from a different origin entirely (`'manual'`/`'custom'` reserved). Complements the D1-side `_specy_migrations` journal (which stays authoritative for the schema state). RLS: select policy for the **tenant admins of the workspace** (the Edge-DB's effective owners — they are the client creating it: `is_tenant_admin(edb.tenant_id)`, plus the row-level `owner_user_id` and the standard support/super-admin cross-tenant visibility); no write policies (engine writes via the service role); the manifest route is gated by the same `assertEdgeDbAccess` audience. The migrations log renders in the Edge-DB page (Migrationsverlauf: version, name, source badge, plugin, applied-at).
+
+### 8.4 Invariants (delta)
+
+| # | Invariant (rewritten/added) | Enforcement |
+| --- | --- | --- |
+| **ED-9′** | No page/object/policy edit is ever silently skipped | Write-time capture (triggers, unchanged) + write-time webhook flush + next-write self-heal (W-5) + daily reconcile backstop |
+| **ED-14** *(new)* | An idle outbox produces **zero** database reads and writes | No drain cron; the notify trigger fires only on outbox INSERT; the residual hourly cron dispatches plugin sweeps only (W-6) |
+| **ED-15** *(new)* | A provisioned Edge-DB contains Specy's native content model (`pages`, `objects`, `page_schemas`) out of the box | Bundled `0003` migration applied at provision; mirror retirement W-10 |
+
+All other invariants (ED-1…ED-8, ED-10…ED-12) carry over unchanged.
+
+### 8.5 Implementation phases
+
+| Phase | Repo | Deliverables |
+| --- | --- | --- |
+| **R1: Write-time webhook flush** | Core | `202612230001` migration (+down), flush route, setup URL/secret/mode wiring, cron `* * * * *` → `0 * * * *`, docs + tests + change record |
+| **R2: Native content tables** | PluraDash | `0003_specy_core_content.sql`, consumer rewrite, reconcile per table, migrate→reconcile upgrade, UI schema-version display unchanged |
+| **R3: Verification & docs** | Both | Test matrix below, `specs/changes/` record, hook-registry note (`system.scheduled` dispatch point now hourly) |
+
+### 8.6 Test & verification plan
+
+- **Idle = zero cost:** with no writes over a 5-minute window, no query touches `edge_sync_outbox` (cron removed; notify trigger only fires on INSERT).
+- **Write-time latency:** publish a page → `net.http_post` fires in-transaction-adjacent → flush claims the row → queue → consumer updates D1 `pages` within ~1–2 s (vs ≤60 s today).
+- **Burst coalescing:** 20 rapid page edits → one flush call drains all 20 rows (debounce) or a few overlapping idempotent flushes; no double-enqueue effects (SKIP LOCKED + version guard).
+- **Failure self-heal:** simulate a failed webhook (block Worker URL) → row stays unclaimed → next write's flush drains both rows; daily reconcile restores a tenant that never writes again.
+- **Flush auth:** wrong/missing bearer → `401`; leaked secret abuse → harmless no-op drain (documented threat model, W-3).
+- **pg_net fallback:** `webhook_mode = 'cron'` → minute drain behaves exactly as today.
+- **Native tables:** provision a fresh Edge-DB → `0003` applied → reconcile populates `pages`/`objects`/`page_schemas`; client query fixtures: published page ✓, own `sub_tenant_id` object ✓, granted object ✓, ungranted root object absent ✓, other sub-tenant's rows absent ✓; `_specy_entries` no longer exists.
+- **Upgrade:** existing Edge-DB runs `migrate` → `0003` applied + auto-reconcile repopulates; checksum recorded.
+- **Sweep cadence:** stale `provisioning` recovery and daily reconcile still fire via the hourly `system.scheduled` fan-out.

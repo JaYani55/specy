@@ -11,14 +11,29 @@
  * Emission paths:
  *   * Postgres writes that bypass the API (SPA→PostgREST pages writes,
  *     patch_object RPC, delete_sub_tenant RPC, object_role_policies CRUD)
- *     land in `public.edge_sync_outbox` via triggers; the scheduled drain
- *     claims rows with FOR UPDATE SKIP LOCKED and enqueues them (never
- *     double-enqueue, never lose an edit — invariant ED-9).
+ *     land in `public.edge_sync_outbox` via triggers; the write-time webhook
+ *     (pg_net notify trigger → POST /api/edge-sync/flush) claims rows with
+ *     FOR UPDATE SKIP LOCKED and enqueues them (never double-enqueue, never
+ *     lose an edit — invariant ED-9). Idle outbox = zero DB reads/writes
+ *     (plan §8 W-6/W-14: no drain cron).
  *   * Anything else (plugin actions, manual reconcile) uses
  *     `enqueueCoreQueueMessage` directly.
  */
 
 import type { Env } from './supabase';
+
+/**
+ * Constant-time comparison of the flush bearer secret (W-3). Never leaks
+ * timing information about the expected secret's prefix on mismatch.
+ */
+export function flushSecretMatches(presented: string, expected: string): boolean {
+  if (presented.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) {
+    diff |= presented.charCodeAt(i) ^ expected.charCodeAt(i);
+  }
+  return diff === 0;
+}
 
 // ─── Message envelope (opaque to Core) ──────────────────────────────────────
 
@@ -28,6 +43,7 @@ export type EdgeSyncMessage =
   | { type: 'edge.sync.entity'; tenantId: string; entityType: EdgeSyncEntityType; entityId: string; version: number }
   | { type: 'edge.sync.grant'; tenantId: string; entityType: EdgeSyncEntityType; entityId: string; version: number }
   | { type: 'edge.sync.policy'; tenantId: string; scopeKey: string; roleName: string }
+  | { type: 'edge.sync.schema'; tenantId: string; schemaId: string }
   | { type: 'edge.sync.sub_tenant_purge'; tenantId: string; subTenantId: string; contentMode: 'reassign' | 'delete' }
   | { type: 'edge.sync.reconcile'; tenantId: string; reason: 'initial' | 'manual' | 'scheduled' };
 
@@ -50,7 +66,7 @@ export async function enqueueCoreQueueMessage(env: Env, payload: EdgeSyncMessage
   }
 }
 
-// ─── Outbox → queue drain (scheduled, every minute) ─────────────────────────
+// ─── Outbox → queue drain (write-time webhook flush) ────────────────────────
 
 export interface OutboxRow {
   id: number;

@@ -160,6 +160,10 @@ export interface PluginHookDescriptor {
   kind: PluginHookKind;
   /** Lower numbers run earlier; defaults to 100. */
   order?: number;
+  /** Owning plugin id — stamped by the registry generator (register-plugins)
+   *  so core-side collectors can attribute contributions without plugins
+   *  self-declaring their identity. Optional on hand-written descriptors. */
+  pluginId?: string;
   /** Human-readable description for discovery/admin tooling. */
   description?: string;
 }

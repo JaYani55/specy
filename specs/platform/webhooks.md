@@ -95,3 +95,15 @@ subscription creation — same contract as PATs).
   `usePermissions.canManageWebhooks` (support or super-admin). Workspace selection for
   support agents is RLS-driven (`getVisibleTenants` — cross-tenant); normal users see only
   their own workspace (read-only). Creation shows the signing secret exactly once.
+
+## 6. Related: the edge-sync flush webhook (internal, not tenant-scoped)
+
+A second, unrelated-to-tenant-subscriptions webhook exists since the 2026-12-23
+edge-sync rewrite (managed Edge-DBs plan §8.2): the **Postgres → Worker write-time
+dispatch**. A pg_net notify trigger on `public.edge_sync_outbox` (migration
+`202612230001_edge_sync_webhook_dispatch.sql`) calls `POST /api/edge-sync/flush`
+(bearer secret from `system_config ('edge_sync', 'webhook_secret')`, configured by
+`first-time-setup`) the instant a change is captured — write-time sync, zero idle
+DB reads/writes. It is a low-sensitivity dispatch secret: the endpoint can only
+trigger an idempotent drain of rows already persisted in Postgres. This is distinct
+from the tenant-scoped outbound webhook subscriptions described above.
