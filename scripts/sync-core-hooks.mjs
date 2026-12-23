@@ -30,6 +30,7 @@
  */
 
 import { parseCoreHookDefinitions, lintCoreHooks, readAllHookSources, discoverPluginSlugs, buildCoreHooksUpsertSql, diffCoreHooksRegistry, detectBreakingContractChanges } from './lib/core-hooks.mjs';
+import { backfillEdgeDbFeatureRegistry } from './lib/edge-db-feature-backfill.mjs';
 import { createPatDb, patQuery, getSupabaseUrl } from './lib/remote-sql.mjs';
 
 const c = { reset:'\x1b[0m', bold:'\x1b[1m', red:'\x1b[31m', green:'\x1b[32m', yellow:'\x1b[33m', cyan:'\x1b[36m', dim:'\x1b[2m' };
@@ -140,6 +141,20 @@ async function main() {
 
   const rows = await patQuery(db, 'SELECT count(*)::int AS count FROM public.core_hooks;');
   okMsg(`Registry now holds ${rows?.[0]?.count ?? definitions.length} target(s).`);
+
+  // ── Hook-driven plugin registries (declarative backfill from hook manifests)
+  // Graceful: a missing registry table (plugin migrations not applied) skips
+  // with a warning — never fails the hooks:sync run.
+  try {
+    const featureBackfill = await backfillEdgeDbFeatureRegistry(patQuery, db, { log: (m) => log(m) });
+    if (featureBackfill.skipped) {
+      warn('Edge-DB feature registry backfill skipped (registry table missing — apply the plugin migrations first).');
+    } else {
+      okMsg(`Edge-DB feature registry: ${featureBackfill.synced} feature(s) backfilled from the hook manifests${featureBackfill.warnings > 0 ? ` (${featureBackfill.warnings} warning(s))` : ''}.`);
+    }
+  } catch (e) {
+    warn(`Edge-DB feature registry backfill failed (${e.message}) — core hooks are synced; re-run "npm run hooks:sync" after applying the plugin migrations.`);
+  }
 }
 
 await main();

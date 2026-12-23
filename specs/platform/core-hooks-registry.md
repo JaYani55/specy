@@ -174,3 +174,48 @@ tenant Tier 1/2 plugins depend on stable contracts).
    (target, scope, kind, dispatch point, context shape, status).
 
 The predev/prebuild lint rejects steps 1–2 violations before a commit can land.
+
+## 5. Hook-driven plugin registries & backfill-script rules
+
+Hook targets whose contributions materialize into a **database registry**
+(currently `edgeDb.features` → `pluradash.edge_db_features`; the pattern is
+open for future targets) follow the same maintenance discipline as
+`public.core_hooks` itself:
+
+1. **Declarative hook manifest.** The contributing plugin declares the target
+   in `plugin.json → hook_metadata[]` with a structured payload for the
+   registry (`edgeDbFeatures` for the Edge-DB registry: feature keys
+   namespaced `<pluginId>.*`, category, German copy,
+   default/locked/untick-warning, and the referenced bundled migration
+   names). The runtime hook handler remains the **live source of truth** —
+   the manifest is the build-time projection the backfill reads without
+   executing plugin code.
+
+2. **Backfill script wired into the hook management tool.** Every
+   hook-driven registry must have a backfill integrated into
+   `npm run hooks:sync` (see `scripts/lib/edge-db-feature-backfill.mjs`) —
+   not just runtime-lazy materialization. Current implementation: on `sync`,
+   after the `core_hooks` backfill, each plugin manifest's declarations are
+   resolved (migration SQL read from the plugin's bundled migrations folder)
+   and upserted into the registry with **per-provider pruning** (the whole
+   provider's rows are rebuilt — same ownership discipline as the hook
+   registry itself). Fail-closed on malformed declarations or missing
+   referenced migration files (plugin-referenced errors).
+
+3. **Graceful degradation (mandatory).** When the registry's table does not
+   exist yet — the plugin migrations have not been applied — the backfill
+   **skips with a warning** (`42P01` / `PGRST205` detection) and never fails
+   the whole `hooks:sync` run or leaves partial rows behind. The warning
+   tells the operator to apply the missing migrations first and re-run.
+
+4. **Runtime surfaces degrade the same way.** Routes serving registry-backed
+   data must detect missing tables and fail **gracefully** (503 + actionable
+   German guidance, `missingMigrations` flag) instead of silently falling
+   back to a misleading feature-unavailable state; the UI surfaces the same
+   hint as a banner + tooltip ("apply missing migrations first").
+
+5. **No dual-source drift.** The lint (predev/prebuild, `hooks:sync --lint`)
+   covers hook-target consistency; registry payload changes (feature keys,
+   referenced migration names) must be updated in BOTH the runtime handler
+   and the manifest declaration in the same change — the change record must
+   state so. `hooks:sync --check` reports registry drift.

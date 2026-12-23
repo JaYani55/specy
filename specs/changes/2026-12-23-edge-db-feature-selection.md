@@ -129,6 +129,49 @@ D1-side `_specy_migrations` journal:
 - `plugins/pluradash/plugin.json` — migration 039 registered.
 - Plan doc: W-16 added.
 
+## Follow-up (same day): registry backfill + graceful missing-migration errors
+
+Deployment review surfaced two degradation bugs when the plugin migrations
+038/039 had not been applied: the create dialog silently fell back to
+„Funktionsauswahl nicht verfügbar“ (registry upsert errors swallowed), and
+the manifest route surfaced a misleading 404. Fixes:
+
+- **Backfill in the hook manifest + hook management tool:** the
+  `edgeDb.features` hook is now **declared in `plugin.json` hook_metadata**
+  with a structured `edgeDbFeatures` payload (feature keys, German copy,
+  defaults, locked/untick-warning, referenced bundled migration names) — the
+  build-time projection the tooling reads without executing plugin code.
+  `npm run hooks:sync` backfills `pluradash.edge_db_features` from these
+  declarations (`scripts/lib/edge-db-feature-backfill.mjs`): migration SQL
+  resolved from the plugin's bundled migrations folder, **fail-closed** on
+  malformed declarations/missing files, per-provider pruning, idempotent.
+  The runtime hook handler remains the live source of truth.
+- **Graceful degradation (42P01/PGRST205 detection):** when the registry
+  tables are missing, `hooks:sync` **skips the backfill with a warning**
+  („apply the plugin migrations (038/039) first, then re-run“) instead of
+  failing the whole run; the runtime routes (`GET /features`, create, manifest)
+  return a graceful **503 + `missingMigrations` flag** with the German hint
+  „bitte führe zuerst die fehlenden Plugin-Migrationen (038/039) aus“.
+- **UI tooltip:** the Edge-DB page surfaces the hint as an amber banner and a
+  **Tooltip on „Edge-Datenbank erstellen“** („Migrationen zuerst ausführen“);
+  the misleading silent fallback text only renders when the degradation is
+  NOT migration-related.
+- **Backfill-script rules** added to
+  [`specs/platform/core-hooks-registry.md`](../platform/core-hooks-registry.md)
+  §5 (declarative manifest, hooks:sync integration, graceful degradation,
+  matching runtime degradation, no dual-source drift).
+
+Files: `scripts/lib/edge-db-feature-backfill.mjs` (new),
+`scripts/sync-core-hooks.mjs`, `plugins/pluradash/plugin.json`,
+`plugins/pluradash/api/edgeDbService.ts` (`isMissingRelationError`,
+`EDGE_DB_MIGRATIONS_HINT`), `plugins/pluradash/api/edgeDb.ts`,
+`plugins/pluradash/src/pages/EdgeDbPage.tsx`,
+`specs/platform/core-hooks-registry.md` §5.
+
+Operator remediation for the reported deployment: apply the plugin
+migrations (038/039), then run `npm run hooks:sync` — the feature registry
+backfills and the create dialog shows the real options.
+
 ## Impact Analysis
 
 - **Database**: plugin-only — `pluradash.edge_db_features` (RLS on, no
