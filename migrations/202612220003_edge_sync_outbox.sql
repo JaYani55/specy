@@ -120,9 +120,15 @@ begin
   -- per row and satisfy the consumer's version guard. Objects have a real
   -- version bigint. Deleted rows use 0 (the consumer deletes the D1 mirror
   -- when the Postgres row is gone regardless of version).
+  -- ⚠ POLYMORPHIC FIELD ACCESS: the version field MUST be read via JSON
+  -- extraction, NOT `v_row.version` — plpgsql resolves record field
+  -- references at PLAN time against the record's tuple descriptor, so a
+  -- CASE guard does NOT protect the branch (pages trigger → 42703 "record
+  -- v_row has no field version" on every page write). to_jsonb(v_row)
+  -- resolves the field at RUNTIME on either record shape.
   v_version := case
     when TG_OP = 'DELETE' then 0
-    when v_entity_type = 'object' then coalesce(v_row.version, 0)
+    when v_entity_type = 'object' then coalesce((to_jsonb(v_row)->>'version')::bigint, 0)
     else coalesce(extract(epoch from v_row.updated_at)::bigint, 0)
   end;
 

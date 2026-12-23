@@ -191,6 +191,25 @@ backfills and the create dialog shows the real options.
    ED-8). The `deleted` status remains in the schema CHECK but is no longer
    written (plan §8 W-17).
 
+## Follow-up (same day): trigger 42703 on page writes + synchronous initial backfill
+
+- **Page writes failed with `42703: record "v_row" has no field "version"`.**
+  The outbox entity trigger (`202612220003`) read `v_row.version` inside a
+  CASE branch — plpgsql resolves record field references at plan time
+  against the record's tuple descriptor, so the branch guard does not
+  protect it (pages have no `version` column; objects do). **Fixed via JSON
+  extraction** (`to_jsonb(v_row)->>'version'` — runtime resolution on both
+  record shapes), with a comment documenting the polymorphic-field rule.
+  The migration is checksum-drifted and therefore re-applied idempotently by
+  the runner (create-or-replace).
+- **No initial backfill of existing content.** Provisioning relied on the
+  queued `edge.sync.reconcile` — queue-dependent and failure-invisible. The
+  consumer now exports `runDirectReconcile()`; provisioning and
+  `migrateEdgeDb` run the reconcile **directly and synchronously** after
+  setup — existing published pages/objects/schemas land in the fresh
+  Edge-DB within the create request, failures surface as `sync_error` +
+  `last_error`. Plan §8 W-18.
+
 ## Impact Analysis
 
 - **Database**: plugin-only — `pluradash.edge_db_features` (RLS on, no
