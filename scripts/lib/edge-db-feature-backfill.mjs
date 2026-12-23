@@ -9,7 +9,7 @@
  * hook manifest instead:
  *
  *   plugins/<slug>/plugin.json → hook_metadata[] entry with
- *     target: 'edgeDb.features' and an `edgeDbFeatures` object:
+ *     target: 'edgeDb.features' and a `registryPayload` object:
  *       migrationsDir — folder with the bundled D1 migration files
  *       features[]    — { key, category, label, description, defaultEnabled,
  *                       locked, untickWarning, migrations: [name, ...] }
@@ -78,14 +78,14 @@ export function collectEdgeDbFeatureDeclarations(root = ROOT) {
     const hooks = manifest?.hook_metadata ?? [];
     for (const hook of hooks) {
       if (hook.target !== FEATURE_TARGET) continue;
-      const declaration = hook.edgeDbFeatures;
+      const declaration = hook.registryPayload;
       if (!declaration || !Array.isArray(declaration.features)) {
-        errors.push(`${slug}/plugin.json: hook '${hook.key}' declares target '${FEATURE_TARGET}' without an edgeDbFeatures declaration object.`);
+        errors.push(`${slug}/plugin.json: hook '${hook.key}' declares target '${FEATURE_TARGET}' without a registryPayload declaration object.`);
         continue;
       }
       const migrationsDir = join(dir, declaration.migrationsDir ?? 'edge-db-migrations');
       if (!existsSync(migrationsDir)) {
-        errors.push(`${slug}/plugin.json: edgeDbFeatures.migrationsDir '${declaration.migrationsDir}' does not exist.`);
+        errors.push(`${slug}/plugin.json: registryPayload.migrationsDir '${declaration.migrationsDir}' does not exist.`);
         continue;
       }
       const features = [];

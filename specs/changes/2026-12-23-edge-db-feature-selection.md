@@ -172,6 +172,25 @@ Operator remediation for the reported deployment: apply the plugin
 migrations (038/039), then run `npm run hooks:sync` — the feature registry
 backfills and the create dialog shows the real options.
 
+## Follow-up (same day): three runtime bugs from deployment review
+
+1. **Create dialog showed no feature options** despite a populated registry
+   table: the collector's key-shape regex (`/^[a-zA-Z0-9-]+$/`) rejected
+   DOTS — every namespaced feature key (`pluradash.pages`) was silently
+   dropped fail-closed. Fixed: `FEATURE_KEY_RE` now allows dots (they are
+   REQUIRED in the key). This was the „Funktionsauswahl nicht verfügbar“
+   root cause.
+2. **Manifest route 404ed pre-creation** („Keine Edge-Datenbank vorhanden."):
+   the page polls the manifest before any Edge-DB exists. Fixed: the route
+   returns `200 { manifest: [] }` when no Edge-DB row exists — the log of a
+   not-existing database is simply empty, not an error.
+3. **Delete left a `deleted` tombstone row** in `pluradash.edge_databases`:
+   teardown (`DELETE /edge-db`), provisioning rollback and the stale-
+   provisioning sweep now **hard-delete** the registry row (quota slot frees,
+   `edge_db_migrations` cascades via the FK; Postgres content untouched —
+   ED-8). The `deleted` status remains in the schema CHECK but is no longer
+   written (plan §8 W-17).
+
 ## Impact Analysis
 
 - **Database**: plugin-only — `pluradash.edge_db_features` (RLS on, no

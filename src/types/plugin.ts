@@ -164,6 +164,13 @@ export interface PluginHookDescriptor {
    *  so core-side collectors can attribute contributions without plugins
    *  self-declaring their identity. Optional on hand-written descriptors. */
   pluginId?: string;
+  /** Registry payload for hook-driven registries (see
+   *  specs/platform/core-hooks-registry.md §5): the build-time declarative
+   *  backfill source the tooling reads WITHOUT executing plugin code —
+   *  e.g. the Edge-DB feature declarations for the `edgeDb.features` target
+   *  (`{ migrationsDir, features: [...] }`). Descriptive only — executable
+   *  handlers stay build-time integrated in code. */
+  registryPayload?: Record<string, unknown>;
   /** Human-readable description for discovery/admin tooling. */
   description?: string;
 }

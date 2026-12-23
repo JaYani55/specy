@@ -81,7 +81,10 @@ export interface EdgeDbFeatureContext {
 
 // ─── Collector ───────────────────────────────────────────────────────────────
 
-const UUID_KEY_RE = /^[a-zA-Z0-9-]+$/;
+// Feature keys are namespaced dotted identifiers: '<pluginId>.<key>'
+// (e.g. 'pluradash.pages'). Dots are REQUIRED in the key — a regex without
+// '.' would silently drop every namespaced feature (fail-closed collector).
+const FEATURE_KEY_RE = /^[a-zA-Z0-9][a-zA-Z0-9.-]*$/;
 
 /**
  * Validate one contribution fail-closed: feature keys MUST be namespaced to
@@ -106,7 +109,7 @@ function sanitizeContribution(
       console.error(`[edgeDbFeatureHooks] Feature '${f.key}' has invalid category '${String(f.category)}' — skipped.`);
       continue;
     }
-    if (!UUID_KEY_RE.test(f.key)) {
+    if (!FEATURE_KEY_RE.test(f.key)) {
       console.error(`[edgeDbFeatureHooks] Feature key '${f.key}' contains unsupported characters — skipped.`);
       continue;
     }
