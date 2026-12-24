@@ -32,6 +32,7 @@ import { auditBindingConsistency, printBindingAuditReport } from './lib/binding-
 import { readLedgerFromPath } from './lib/binding-provisioner.mjs';
 import { parseJsoncConfig } from './lib/wrangler-config.mjs';
 import { createPatDb } from './lib/remote-sql.mjs';
+import { listPostgresTests } from './lib/postgres-test-harness.mjs';
 import { fetchCoreUpdateState } from './lib/core-update.mjs';
 import { readDeploymentState, summarizeDeploymentRows } from './lib/deployment-state.mjs';
 
@@ -298,6 +299,7 @@ const MENU = [
   { value: 'snapshots', label: 'DB Snapshots', hint: 'create / restore database snapshots (/data/snapshots)' },
   { value: 'deploy', label: 'Deploy to Cloudflare', hint: 'npm run deploy' },
   { value: 'hooks', label: 'Hook management', hint: 'Auth-Hook-Diagnose + Core-Hooks-Registry (UI hooks) sync & check' },
+  { value: 'pgtests', label: 'Postgres tests (Supabase PAT)', hint: 'run a single test or all — gitignored postgres-tests/' },
   { value: 'resetup', label: 'Re-run first-time setup (reconfigure)', hint: 'rewrites wrangler.jsonc' },
   { value: 'quit', label: 'Quit', hint: undefined },
 ];
@@ -417,6 +419,28 @@ async function runMaintenanceTui() {
         p.log.info('3/3 · Core Hooks Registry — consistency check');
         nodeScript('sync-core-hooks.mjs', ['--check']);
         break;
+      case 'pgtests': {
+        // Postgres tests live in the gitignored postgres-tests/ folder and
+        // require a live Supabase project (PAT). The TUI offers the single
+        // test files and an "all" entry; execution is delegated to the
+        // runner script (scripts/run-postgres-tests.mjs) — the PAT resolved
+        // at TUI start is reused via SUPABASE_ACCESS_TOKEN.
+        const pgTests = listPostgresTests();
+        if (pgTests.length === 0) {
+          p.log.info('No Postgres tests found — create *.test.mjs files in postgres-tests/ (gitignored; see specs/platform/postgres-tests.md).');
+          break;
+        }
+        const pgChoice = await p.select({
+          message: `Postgres tests (${pgTests.length}) — which one should run?`,
+          options: [
+            { value: '__all__', label: 'All tests', hint: `${pgTests.length} test file${pgTests.length === 1 ? '' : 's'}` },
+            ...pgTests.map((t) => ({ value: t, label: t })),
+          ],
+        });
+        if (p.isCancel(pgChoice)) break;
+        nodeScript('run-postgres-tests.mjs', pgChoice === '__all__' ? [] : [pgChoice]);
+        break;
+      }
       case 'resetup':
         await runFirstTimeSetup();
         break;

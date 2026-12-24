@@ -122,6 +122,38 @@ its route is opened.
   nightly/pre-release cadence otherwise. Same ratchet policy as the bundle
   budgets.
 
+## Postgres tests — `npm run test:postgres` (optional, PAT-gated)
+
+A separate test suite for assertions that need a **live Supabase project**
+(RLS behaviour of real policies, views/functions, post-migration data shapes,
+edge-function side effects, state-tracker behaviour).
+
+- **Location:** `postgres-tests/*.test.mjs` at the repo root — **gitignored**
+  (`/postgres-tests/`), so these tests are a local workspace and are never
+  uploaded to git, never run in CI, and never gate another contributor's
+  `npm test`. The `npm test` glob (`tests/**/*.test.mjs`) cannot pick them up.
+- **Runner:** `npm run test:postgres` runs ALL tests; `npm run test:postgres --
+  <name>` runs a single one (exact file name, suffix-less or unique substring).
+  The `npm run setup` maintenance TUI has a **"Postgres tests (Supabase PAT)"**
+  menu entry offering a single test or all.
+- **PAT required:** the runner resolves a Supabase PAT (`SUPABASE_ACCESS_TOKEN`
+  env var, otherwise masked prompt) and hands it to the child `node --test`
+  process via the environment — never written to disk. Target project derives
+  from `SUPABASE_URL` in `.env`.
+- **Writing a test:** import the committed harness from inside the test file —
+  `const db = await createPostgresTestDb()` from
+  `scripts/lib/postgres-test-harness.mjs` → `{ projectRef, pat, query(sql) }`
+  (Management API SQL, owner privileges, RLS does NOT apply, throttling/backoff
+  included). `postgres-tests/connectivity.test.mjs` is the seeded reference
+  example; `_`-prefixed files are local helpers excluded from discovery.
+- **When to add / run them:** expected for changes touching migrations, RLS
+  policies, SQL views/functions or the deployment-state tracker — run them
+  explicitly as part of your verification, but they are never a handoff
+  blocker (they depend on a live environment). Full contract:
+  `specs/platform/postgres-tests.md`.
+- Keep tests read-only by default; destructive experiments go into a throwaway
+  schema, never against `public.*` production data.
+
 ## If you changed the API or edge functions
 
 - `npm run dev:api` must start without errors.

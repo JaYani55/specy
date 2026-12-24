@@ -14,4 +14,5 @@ Cross-cutting platform concerns: hosting, tenancy, core extensions.
 | [`core-hooks-registry.md`](core-hooks-registry.md) | Core Hooks Registry: annotated hook-target constants in code (source of truth), `public.core_hooks` database projection, `npm run hooks:sync` backfill/--check/--lint, predev/prebuild dispatch lint, `GET /api/core-hooks`, `/admin/ui-hooks` admin page |
 | [`db-snapshots.md`](db-snapshots.md) | Database snapshots (`/data/snapshots`) and critical action logs (`/data/logs`): snapshot/restore contract, setup TUI `DB Snapshots` menu |
 | [`unified-setup-tui.md`](unified-setup-tui.md) | Unified `npm run setup` TUI: phase-aware dispatcher, integrity gate, installation/deployment state model |
+| [`postgres-tests.md`](postgres-tests.md) | Postgres test suite: gitignored local integration tests against a live Supabase project (PAT-gated), runner + harness contract, setup TUI menu |
 | [`logging-and-retention.md`](logging-and-retention.md) | Request/sync logging pipeline: config & schema caches, batched log writes, `agent_logs`/`sync_logs` retention cron, mail-queue cron noise reduction |

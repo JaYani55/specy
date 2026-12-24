@@ -68,6 +68,11 @@ api/plugin-bindings.ts
 # Reinstalled automatically by ensure-registry.mjs on every predev/prebuild.
 plugin-deps.json
 
+# ─── Postgres tests (PAT-gated, local-only) ────────────────────────────────
+# Live-database integration tests (Supabase PAT required). Local workspace,
+# never committed — see specs/platform/postgres-tests.md.
+/postgres-tests/
+
 # ─── Pi (coding agent) ────────────────────────────────────────────────────────
 # Local session data — never commit conversation history.
 .pi/sessions/

@@ -76,6 +76,7 @@ script (one implementation per operation):
 | DB Snapshots (create / restore) | `scripts/snapshots.mjs` (TUI opens the snapshot submenu: Create Snapshot / Restore Snapshot / List — reads local snapshots from `/data/snapshots`) |
 | Deploy | `scripts/deploy.mjs` |
 | Hook management | `scripts/auth-diagnostics.mjs` + `scripts/sync-core-hooks.mjs` — runs in sequence: 1) auth hook (Supabase `custom_access_token_hook`) diagnostics, 2) Core Hooks Registry backfill from the annotated constants in `src/` + `api/` + `plugins/*` (`public.core_hooks`), 3) registry consistency check (`--check`: missing/stale rows, field drift, contract breaking-change guard). Direct CLI equivalents: `npm run auth:check` / `npm run hooks:sync` / `npm run hooks:sync -- --check` |
+| Postgres tests | `scripts/run-postgres-tests.mjs` — TUI opens the test submenu (single test file or "All tests") over the gitignored `postgres-tests/` suite. Requires a Supabase PAT — resolved at TUI start and reused via `SUPABASE_ACCESS_TOKEN`. See [`postgres-tests.md`](postgres-tests.md) |
 | Reconfigure | `runFirstTimeSetup()` |
 
 ### New modules
@@ -89,6 +90,7 @@ script (one implementation per operation):
 | `scripts/snapshots.mjs` | DB snapshot engine (create / restore / list) + interactive snapshot submenu |
 | `scripts/lib/db-snapshot.mjs` | pure snapshot logic: schema filtering, SQL literal rendering, insert/delete/sequence SQL, FK-topological restore ordering |
 | `scripts/lib/action-log.mjs` | dynamic `/data` workspace (`snapshots/`, `logs/`) + critical action log writer |
+| `scripts/lib/postgres-test-harness.mjs` | Postgres test suite infrastructure: discovery (`postgres-tests/*.test.mjs`), selection resolution, test-side `createPostgresTestDb()` client — see [`postgres-tests.md`](postgres-tests.md) |
 
 Every critical action run (migrations, snapshot create, snapshot restore)
 writes an action log to `/data/logs` — see
