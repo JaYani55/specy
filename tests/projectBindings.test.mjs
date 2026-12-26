@@ -4,6 +4,9 @@ import test from 'node:test';
 import {
   assertHandle,
   assertNoSensitiveData,
+  assertProjectKey,
+  assertProviderResourceId,
+  assertSafeText,
   assertStableRevision,
   canonicalJson,
   hasRootConsoleSession,
@@ -145,6 +148,21 @@ test('handle and artifact path boundaries are enforced', () => {
   assert.equal(normalizeArtifactPath('.specy/generated/runtime.ts'), '.specy/generated/runtime.ts');
   assert.throws(() => normalizeArtifactPath('../secret'), /Unsicherer/);
   assert.throws(() => normalizeArtifactPath('/absolute'), /Unsicherer/);
+});
+
+test('control-character validation preserves key, text and artifact-path boundaries', () => {
+  assert.equal(assertProjectKey('project-1'), 'project-1');
+  assert.equal(assertProviderResourceId('db-1'), 'db-1');
+  assert.equal(assertSafeText('line 1\t\n\rline 2'), 'line 1\t\n\rline 2');
+  for (const control of ['\u0000', '\u001f', '\u007f']) {
+    assert.throws(() => assertProjectKey(`project${control}`), /Steuerzeichen/);
+    assert.throws(() => assertProviderResourceId(`db${control}`), /Steuerzeichen/);
+    assert.throws(() => normalizeArtifactPath(`.specy/${control}/runtime.ts`), /Unsicherer/);
+    assert.throws(() => assertSafeText(`bad${control}text`), /Steuerzeichen/);
+  }
+  for (const control of ['\u0008', '\u000b', '\u000c', '\u000e']) {
+    assert.throws(() => assertSafeText(`bad${control}text`), /Steuerzeichen/);
+  }
 });
 
 test('recursive secret screening catches nested credentials and credentialed URLs', () => {

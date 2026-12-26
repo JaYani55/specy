@@ -30,10 +30,20 @@ const TOKEN_VALUE_RE = /\b(?:sk_live_[A-Za-z0-9]+|sbp_[A-Za-z0-9]+|spc_[A-Za-z0-
 const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:/;
 const VOLATILE_REVISION_RE = /last[_-]?synced|last[_-]?reconciled|updated[_-]?at|last[_-]?checked|last[_-]?verified|sync[_-]?generation|ready[_-]?generation|provider[_-]?evidence[_-]?generation/i;
 
+/** Reject C0 controls and DEL without a control-character regex lint violation. */
+function hasDisallowedControlCharacters(value: string, allowTextWhitespace = false): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    const allowedWhitespace = allowTextWhitespace && (code === 0x09 || code === 0x0a || code === 0x0d);
+    if ((code <= 0x1f && !allowedWhitespace) || code === 0x7f) return true;
+  }
+  return false;
+}
+
 export function assertProjectKey(value: unknown): string {
   if (typeof value !== 'string') throw new BindingValidationError('project_key ist erforderlich.');
   const key = value.trim();
-  if (key.length < 1 || key.length > 128 || key !== value || /[\u0000-\u001f\u007f]/.test(key)) {
+  if (key.length < 1 || key.length > 128 || key !== value || hasDisallowedControlCharacters(key)) {
     throw new BindingValidationError('project_key muss 1–128 Zeichen ohne Steuerzeichen haben.');
   }
   return key;
@@ -57,7 +67,7 @@ export function assertProviderResourceId(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'string') throw new BindingValidationError('provider_resource_id muss Text oder null sein.');
   const id = value.trim();
-  if (id.length < 1 || id.length > 256 || id !== value || /[\u0000-\u001f\u007f]/.test(id)) {
+  if (id.length < 1 || id.length > 256 || id !== value || hasDisallowedControlCharacters(id)) {
     throw new BindingValidationError('provider_resource_id muss 1–256 Zeichen ohne Steuerzeichen haben.');
   }
   return id;
@@ -104,7 +114,7 @@ export function assertNoSensitiveData(value: unknown, path = '$', depth = 0, bud
 export function assertSafeText(value: unknown, field: string, maxLength = 500, allowEmpty = false): string {
   if (typeof value !== 'string') throw new BindingValidationError(`${field} muss Text sein.`);
   const text = value.trim();
-  if ((!allowEmpty && text.length === 0) || text.length > maxLength || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) {
+  if ((!allowEmpty && text.length === 0) || text.length > maxLength || hasDisallowedControlCharacters(text, true)) {
     throw new BindingValidationError(`${field} ist leer, zu lang oder enthält Steuerzeichen.`);
   }
   if (hasSensitiveValue(text)) throw new BindingValidationError(`${field} enthält potenziell sensible Daten.`);
@@ -199,7 +209,7 @@ export function normalizeArtifactPath(value: unknown): string {
   const segments = path.split('/');
   if (!path || path.length > 512 || path.startsWith('/') || /^[a-zA-Z]:\//.test(path)
     || segments.some((segment) => !segment || segment === '.' || segment === '..')
-    || /[\u0000-\u001f\u007f]/.test(path)) {
+    || hasDisallowedControlCharacters(path)) {
     throw new BindingValidationError(`Unsicherer Artefaktpfad: ${value}`);
   }
   return segments.join('/');
