@@ -1,0 +1,14 @@
+{
+  "name": "@specy/edge-runtime",
+  "version": "0.1.0",
+  "description": "Specy customer-worker D1 authentication, visibility and read-projection primitives",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "files": [
+    "index.ts",
+    "README.md"
+  ],
+  "license": "EUPL-1.2"
+}

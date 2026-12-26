@@ -76,6 +76,7 @@ const VerwaltungConnections = lazy(() => import("./pages/VerwaltungConnections")
 const VerwaltungApi = lazy(() => import("./pages/VerwaltungApi"));
 const VerwaltungUiHooks = lazy(() => import("./pages/VerwaltungUiHooks"));
 const VerwaltungBranding = lazy(() => import("./pages/VerwaltungBranding"));
+const VerwaltungBindings = lazy(() => import("./pages/VerwaltungBindings"));
 const Plugins = lazy(() => import("./pages/Plugins"));
 
 /**
@@ -407,6 +408,7 @@ const AppContent = () => {
           <Route path="/admin/api" element={<ProtectedRoute><VerwaltungApi /></ProtectedRoute>} />
           <Route path="/admin/ui-hooks" element={<ProtectedRoute><VerwaltungUiHooks /></ProtectedRoute>} />
           <Route path="/admin/branding" element={<ProtectedRoute requiredRole="super-admin"><VerwaltungBranding /></ProtectedRoute>} />
+          <Route path="/admin/bindings" element={<ProtectedRoute requiredRole="super-admin"><VerwaltungBindings /></ProtectedRoute>} />
           <Route path="/admin/add-mentor" element={<ProtectedRoute requiredRole="user"><VerwaltungAddMentor /></ProtectedRoute>} />
           <Route path="/admin/all-mentors" element={<ProtectedRoute requiredRole="user"><VerwaltungAllMentors /></ProtectedRoute>} />
           <Route path="/admin/all-products" element={<ProtectedRoute requiredRole="user"><Navigate to="/products/manage" replace /></ProtectedRoute>} />

@@ -372,6 +372,12 @@ export const MIGRATION_ORDER_CORE = [
   // (edge_sync.webhook_url/secret/mode). Replaces the minute-cron drain.
   // Depends on edge_sync_outbox + system_config (both earlier).
   '202612230001_edge_sync_webhook_dispatch.sql',
+  // Provider-agnostic Project Resource Bindings: project resources, deploy
+  // targets, cached provider health and append-only audit. Includes partial
+  // live-handle/exclusive-resource indexes and service-role-only, atomic
+  // generation-fenced status/audit RPCs. Depends on tenants and the shared
+  // updated_at trigger; must stay above the catalogue repair-RPC tail.
+  '202612260001_project_resource_bindings.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification

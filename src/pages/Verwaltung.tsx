@@ -160,6 +160,15 @@ const Verwaltung = () => {
       isSuperAdmin: true,
       color: 'from-amber-500 to-orange-600',
     },
+    {
+      title: 'Bindings',
+      description: 'Projekt-Ressourcen, Anbieterstatus und Deploy-Ziele zentral prüfen',
+      icon: Unplug,
+      href: '/admin/bindings',
+      permission: 'canManageAccounts',
+      isSuperAdmin: true,
+      color: 'from-cyan-600 to-slate-800',
+    },
   ];
 
   // Filter cards based on permissions

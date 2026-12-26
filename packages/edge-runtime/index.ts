@@ -1,0 +1,410 @@
+export type SpecyBindingEnv = Record<string, unknown>;
+
+export interface D1PreparedStatementLike {
+  bind(...values: unknown[]): D1PreparedStatementLike;
+  all<T = unknown>(): Promise<{ results: T[] }>;
+  first<T = unknown>(): Promise<T | null>;
+}
+
+export interface D1DatabaseLike {
+  prepare(query: string): D1PreparedStatementLike;
+}
+
+export interface SpecyD1BindingOptions {
+  expectedTenantId: string;
+  jwksUrl: string;
+  specyApiOrigin?: string;
+  jwksCacheTtlMs?: number;
+  fetchFn?: typeof fetch;
+  now?: () => number;
+}
+
+export interface SpecyIdentity {
+  userId: string;
+  tenantId: string;
+  subTenantId: string | null;
+  tenantRoles: string[];
+  isTenantAdmin: boolean;
+  audiences: string[];
+  expiresAt: number;
+  claims: Record<string, unknown>;
+}
+
+interface EntityRow {
+  id: string;
+  tenant_id: string;
+  sub_tenant_id: string | null;
+  visibility?: string | null;
+  requires_auth?: boolean | number | null;
+  api_enabled?: boolean | number | null;
+  status?: string | null;
+  data?: unknown;
+  [key: string]: unknown;
+}
+
+interface GrantRow {
+  entity_type: 'page' | 'object';
+  entity_id: string;
+  grantee_kind: 'tenant' | 'tenant_role' | 'user' | 'sub_tenant';
+  grantee_id: string;
+}
+
+interface PolicyRow {
+  scope_key: string;
+  role_name: string;
+  read_paths_json: string | string[];
+}
+
+export class SpecyAuthError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(message: string, code = 'unauthorized', status = 401) {
+    super(message);
+    this.name = 'SpecyAuthError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export class SpecyDataError extends Error {
+  readonly code: string;
+
+  constructor(message: string, code = 'invalid_data') {
+    super(message);
+    this.name = 'SpecyDataError';
+    this.code = code;
+  }
+}
+
+interface Jwk {
+  kid?: string;
+  kty?: string;
+  alg?: string;
+  use?: string;
+  [key: string]: unknown;
+}
+
+interface JwksCacheEntry {
+  keys: Jwk[];
+  expiresAt: number;
+}
+
+const JWKS_CACHE = new Map<string, JwksCacheEntry>();
+
+function base64UrlDecode(value: string): Uint8Array {
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+function base64UrlJson(value: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(base64UrlDecode(value))) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
+    return parsed as Record<string, unknown>;
+  } catch {
+    throw new SpecyAuthError('JWT contains invalid JSON.', 'invalid_jwt');
+  }
+}
+
+function stringClaim(claims: Record<string, unknown>, key: string): string | null {
+  return typeof claims[key] === 'string' && (claims[key] as string).length > 0
+    ? claims[key] as string
+    : null;
+}
+
+function stringArrayClaim(claims: Record<string, unknown>, key: string): string[] {
+  const value = claims[key];
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
+}
+
+function audienceClaim(claims: Record<string, unknown>): string[] {
+  const custom = stringArrayClaim(claims, 'token_audiences');
+  const standard = claims.aud;
+  return [...custom, ...(typeof standard === 'string' ? [standard] : stringArrayClaim(claims, 'aud'))];
+}
+
+function pointerEscape(value: string): string {
+  return value.replace(/~/g, '~0').replace(/\//g, '~1');
+}
+
+function fullyCovered(target: string, paths: string[]): boolean {
+  return paths.some((path) => path === '' || path === '/' || target === path || target.startsWith(`${path}/`));
+}
+
+function overlaps(target: string, paths: string[]): boolean {
+  return paths.some((path) => path === '' || path === '/' || target === path
+    || target.startsWith(`${path}/`) || path.startsWith(`${target}/`));
+}
+
+/** Recursive JSON-pointer read projection; uncovered object keys are omitted. */
+export function projectByReadPaths<T>(value: T, paths: string[], base = ''): T | undefined {
+  if (value === null || value === undefined) return value;
+  if (fullyCovered(base, paths)) return value;
+  if (Array.isArray(value)) {
+    const result: unknown[] = [];
+    value.forEach((entry, index) => {
+      const child = `${base}/${index}`;
+      if (fullyCovered(child, paths)) result.push(entry);
+      else if (overlaps(child, paths)) {
+        const projected = projectByReadPaths(entry, paths, child);
+        if (projected !== undefined) result.push(projected);
+      }
+    });
+    return result as T;
+  }
+  if (typeof value === 'object') {
+    const result: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      const child = `${base}/${pointerEscape(key)}`;
+      if (fullyCovered(child, paths)) result[key] = entry;
+      else if (overlaps(child, paths)) {
+        const projected = projectByReadPaths(entry, paths, child);
+        if (projected !== undefined) result[key] = projected;
+      }
+    }
+    return result as T;
+  }
+  return undefined;
+}
+
+function parseJsonData(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    throw new SpecyDataError('Mirrored JSON data is malformed.', 'invalid_mirror_json');
+  }
+}
+
+function grantMatches(grant: GrantRow, identity: SpecyIdentity): boolean {
+  switch (grant.grantee_kind) {
+    case 'tenant': return grant.grantee_id === identity.tenantId;
+    case 'user': return grant.grantee_id === identity.userId;
+    case 'sub_tenant': return identity.subTenantId !== null && grant.grantee_id === identity.subTenantId;
+    case 'tenant_role': return identity.tenantRoles.includes(grant.grantee_id);
+    default: return false;
+  }
+}
+
+export function canAccessEntity(
+  row: EntityRow,
+  entityType: 'page' | 'object',
+  identity: SpecyIdentity,
+  grants: GrantRow[],
+): boolean {
+  if (row.tenant_id !== identity.tenantId || row.status !== 'published') return false;
+  if (entityType === 'object' && !(row.api_enabled === true || row.api_enabled === 1)) return false;
+  const explicit = grants.some((grant) => grant.entity_type === entityType
+    && grant.entity_id === row.id && grantMatches(grant, identity));
+  if (explicit) return true;
+  if (row.sub_tenant_id !== null) {
+    return identity.subTenantId === row.sub_tenant_id
+      && (row.visibility === 'sub_tenant' || row.visibility === 'public');
+  }
+  if (row.visibility === 'granted') return false;
+  if (row.visibility !== 'public') return false;
+  return entityType === 'page' || row.requires_auth === false || row.requires_auth === 0;
+}
+
+export class SpecyD1Binding {
+  private readonly database: D1DatabaseLike;
+  private readonly options: SpecyD1BindingOptions;
+  private readonly fetchFn: typeof fetch;
+  private readonly now: () => number;
+
+  constructor(database: unknown, options: SpecyD1BindingOptions) {
+    if (!database || typeof database !== 'object' || typeof (database as D1DatabaseLike).prepare !== 'function') {
+      throw new SpecyDataError('A native D1 database binding is required.', 'invalid_d1_binding');
+    }
+    if (!options.expectedTenantId || !options.jwksUrl) {
+      throw new SpecyDataError('expectedTenantId and jwksUrl are required.', 'invalid_runtime_config');
+    }
+    this.database = database as D1DatabaseLike;
+    this.options = options;
+    this.fetchFn = options.fetchFn ?? fetch;
+    this.now = options.now ?? Date.now;
+  }
+
+  private async all<T>(sql: string, params: unknown[]): Promise<T[]> {
+    const statement = this.database.prepare(sql).bind(...params);
+    const result = await statement.all<T>();
+    return result.results ?? [];
+  }
+
+  private async first<T>(sql: string, params: unknown[]): Promise<T | null> {
+    const statement = this.database.prepare(sql).bind(...params);
+    return statement.first<T>();
+  }
+
+  private async jwks(): Promise<Jwk[]> {
+    const ttl = this.options.jwksCacheTtlMs ?? 300_000;
+    const cached = JWKS_CACHE.get(this.options.jwksUrl);
+    if (cached && cached.expiresAt > this.now()) return cached.keys;
+    const response = await this.fetchFn(this.options.jwksUrl, { headers: { Accept: 'application/json' } });
+    if (!response.ok) throw new SpecyAuthError('JWKS endpoint is unavailable.', 'jwks_unavailable', 503);
+    const payload = await response.json() as { keys?: Jwk[] };
+    if (!Array.isArray(payload.keys)) throw new SpecyAuthError('JWKS response is invalid.', 'jwks_invalid', 503);
+    JWKS_CACHE.set(this.options.jwksUrl, { keys: payload.keys, expiresAt: this.now() + ttl });
+    return payload.keys;
+  }
+
+  private async verificationKey(kid: string, refresh = false): Promise<CryptoKey> {
+    if (refresh) JWKS_CACHE.delete(this.options.jwksUrl);
+    const keys = await this.jwks();
+    const jwk = keys.find((key) => key.kid === kid && (key.kty === 'RSA' || key.kty === undefined));
+    if (!jwk) throw new SpecyAuthError('JWT signing key was not found.', 'jwks_key_not_found');
+    return crypto.subtle.importKey(
+      'jwk',
+      jwk as JsonWebKey,
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['verify'],
+    );
+  }
+
+  async authenticate(request: Request): Promise<SpecyIdentity> {
+    const authorization = request.headers.get('Authorization') ?? '';
+    const match = authorization.match(/^Bearer\s+([^\s]+)$/i);
+    if (!match) throw new SpecyAuthError('Bearer token required.', 'missing_bearer');
+    const parts = match[1].split('.');
+    if (parts.length !== 3) throw new SpecyAuthError('Malformed JWT.', 'invalid_jwt');
+    const [headerPart, payloadPart, signaturePart] = parts;
+    const header = base64UrlJson(headerPart);
+    const claims = base64UrlJson(payloadPart);
+    if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+      throw new SpecyAuthError('Only RS256 JWTs with a key id are accepted.', 'invalid_jwt_algorithm');
+    }
+
+    let key = await this.verificationKey(header.kid);
+    let valid = await crypto.subtle.verify(
+      'RSASSA-PKCS1-v1_5',
+      key,
+      base64UrlDecode(signaturePart),
+      new TextEncoder().encode(`${headerPart}.${payloadPart}`),
+    );
+    if (!valid) {
+      key = await this.verificationKey(header.kid, true);
+      valid = await crypto.subtle.verify(
+        'RSASSA-PKCS1-v1_5',
+        key,
+        base64UrlDecode(signaturePart),
+        new TextEncoder().encode(`${headerPart}.${payloadPart}`),
+      );
+    }
+    if (!valid) throw new SpecyAuthError('JWT signature is invalid.', 'invalid_signature');
+
+    const nowSeconds = Math.floor(this.now() / 1000);
+    const exp = typeof claims.exp === 'number' ? claims.exp : null;
+    const nbf = typeof claims.nbf === 'number' ? claims.nbf : null;
+    const iat = typeof claims.iat === 'number' ? claims.iat : null;
+    if (exp === null || exp <= nowSeconds + 30) throw new SpecyAuthError('JWT is expired.', 'token_expired');
+    if (nbf !== null && nbf > nowSeconds + 30) throw new SpecyAuthError('JWT is not active yet.', 'token_not_active');
+    if (iat !== null && exp - iat > 3_630) throw new SpecyAuthError('JWT lease is too long.', 'token_lease_too_long');
+
+    const audiences = audienceClaim(claims);
+    if (!audiences.includes('specy-customer-app') || !audiences.includes('authenticated')) {
+      throw new SpecyAuthError('JWT is not entitled for this customer app.', 'audience_denied', 403);
+    }
+    const tenantId = stringClaim(claims, 'tenant_id');
+    if (!tenantId || tenantId !== this.options.expectedTenantId) {
+      throw new SpecyAuthError('JWT tenant does not match this Edge-DB.', 'tenant_mismatch', 403);
+    }
+    const userId = stringClaim(claims, 'sub');
+    if (!userId) throw new SpecyAuthError('JWT subject is missing.', 'invalid_subject');
+    const subTenantId = stringClaim(claims, 'sub_tenant_id');
+    return {
+      userId,
+      tenantId,
+      subTenantId,
+      tenantRoles: stringArrayClaim(claims, 'tenant_roles'),
+      isTenantAdmin: claims.is_tenant_admin === true,
+      audiences,
+      expiresAt: exp,
+      claims,
+    };
+  }
+
+  private async grants(entityType: 'page' | 'object', identity: SpecyIdentity): Promise<GrantRow[]> {
+    const table = entityType === 'page' ? 'pages' : 'objects';
+    return this.all<GrantRow>(
+      `SELECT g.entity_type, g.entity_id, g.grantee_kind, g.grantee_id
+       FROM _specy_entry_grants g
+       JOIN ${table} e ON e.id = g.entity_id AND g.entity_type = '${entityType}'
+       WHERE e.tenant_id = ?`,
+      [identity.tenantId],
+    );
+  }
+
+  async listPages(identity: SpecyIdentity): Promise<EntityRow[]> {
+    const [rows, grants] = await Promise.all([
+      this.all<EntityRow>('SELECT * FROM pages WHERE tenant_id = ? AND status = \'published\'', [identity.tenantId]),
+      this.grants('page', identity),
+    ]);
+    return rows.filter((row) => canAccessEntity(row, 'page', identity, grants));
+  }
+
+  async getPage(identity: SpecyIdentity, pageId: string): Promise<EntityRow | null> {
+    const row = await this.first<EntityRow>('SELECT * FROM pages WHERE tenant_id = ? AND id = ? AND status = \'published\'', [identity.tenantId, pageId]);
+    if (!row) return null;
+    const grants = await this.grants('page', identity);
+    return canAccessEntity(row, 'page', identity, grants) ? row : null;
+  }
+
+  private async readPaths(identity: SpecyIdentity): Promise<string[] | null> {
+    if (identity.subTenantId === null || identity.isTenantAdmin) return null; // null = full root/admin read
+    const scopes = ['', identity.subTenantId];
+    const policies = await this.all<PolicyRow>(
+      'SELECT scope_key, role_name, read_paths_json FROM _specy_role_policies WHERE scope_key IN (?, ?)',
+      scopes,
+    );
+    const paths = new Set<string>();
+    for (const policy of policies) {
+      if (!identity.tenantRoles.includes(policy.role_name)) continue;
+      const parsed = typeof policy.read_paths_json === 'string'
+        ? JSON.parse(policy.read_paths_json) as unknown
+        : policy.read_paths_json;
+      if (Array.isArray(parsed)) {
+        for (const path of parsed) if (typeof path === 'string') paths.add(path);
+      }
+    }
+    return [...paths];
+  }
+
+  private async projectObject(row: EntityRow, identity: SpecyIdentity, paths?: string[] | null): Promise<EntityRow> {
+    const resolvedPaths = paths === undefined ? await this.readPaths(identity) : paths;
+    const data = parseJsonData(row.data);
+    return {
+      ...row,
+      data: resolvedPaths === null ? data : projectByReadPaths(data, resolvedPaths),
+    };
+  }
+
+  async listObjects(identity: SpecyIdentity): Promise<EntityRow[]> {
+    const [rows, grants, paths] = await Promise.all([
+      this.all<EntityRow>('SELECT * FROM objects WHERE tenant_id = ? AND status = \'published\' AND api_enabled = 1', [identity.tenantId]),
+      this.grants('object', identity),
+      this.readPaths(identity),
+    ]);
+    const accessible = rows.filter((row) => canAccessEntity(row, 'object', identity, grants));
+    const projected: EntityRow[] = [];
+    for (const row of accessible) projected.push(await this.projectObject(row, identity, paths));
+    return projected;
+  }
+
+  async getObject(identity: SpecyIdentity, objectId: string): Promise<EntityRow | null> {
+    const row = await this.first<EntityRow>(
+      'SELECT * FROM objects WHERE tenant_id = ? AND id = ? AND status = \'published\' AND api_enabled = 1',
+      [identity.tenantId, objectId],
+    );
+    if (!row) return null;
+    const grants = await this.grants('object', identity);
+    return canAccessEntity(row, 'object', identity, grants) ? this.projectObject(row, identity) : null;
+  }
+}
+
+export function createSpecyD1Binding(database: unknown, options: SpecyD1BindingOptions): SpecyD1Binding {
+  return new SpecyD1Binding(database, options);
+}

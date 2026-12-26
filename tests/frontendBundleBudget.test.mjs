@@ -36,8 +36,12 @@ const BUDGETS = {
    *  2026-12-22 (2): raised 3,710,000 → 3,730,000 — measured growth (+~9 KB)
    *  is the managed Edge-DBs feature (Phase 2/4): EdgeDbPage (gated plugin
    *  page with create/migrate/sync/delete UI) and the edge-db admin card.
-   *  No lost code-split boundary (per-chunk budgets still hold). */
-  totalJs: 3_730_000,
+   *  No lost code-split boundary (per-chunk budgets still hold).
+   *  2026-12-26: raised 3,730,000 → 3,770,000 — measured growth (+15,904 bytes)
+   *  is Project Resource Bindings: 14,578 bytes for the new lazy
+   *  VerwaltungBindings overview chunk and ~1.3 KB for Edge-DB linking/main
+   *  changes. No lost code-split boundary (main and largest-lazy budgets hold). */
+  totalJs: 3_770_000,
   /** Largest single eager chunk (index-*.js = main/auth shell + shared UI + plugin registry contribution). Measured: 1,049 KB. */
   mainChunk: 1_150_000,
   /** Largest lazy chunk. Measured: PageBuilderPage 559 KB (Tiptap/dnd-kit cluster). */

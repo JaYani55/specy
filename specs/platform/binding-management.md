@@ -15,6 +15,8 @@ structurally impossible.
 
 ---
 
+> **Distinct system:** customer-project resources and deploy artifact compilation are handled by **Project Resource Bindings**, not by BIPS. See [`project-resource-bindings.md`](project-resource-bindings.md). BIPS continues to own only the Specy Worker's own infrastructure intents, resolution, ledger and injection.
+
 ## 1. Doctrine: binding management is part of a plugin
 
 - **Plugins declare their cloud-system bindings themselves** — in `plugin.json`,
