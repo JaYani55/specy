@@ -169,11 +169,14 @@ database backfill and `--check` still require a Supabase PAT.
 ## 7. Dedicated project Edge-DB contract
 
 The selected synchronization model is **one exclusive DB per Core project**, not
-shared multi-project use of one DB. Each DB mirrors shared rows plus its own
-project's rows. Shared events fan out to all workspace DBs; project events route
-only to the matching DB. Scope moves emit old and new envelopes so mirrors
+shared multi-project use of one DB. Project assignment is optional during
+provisioning: an omitted/null `projectId` preserves the legacy workspace DB with
+no project pin and the previous single-legacy-DB cardinality. A supplied UUID
+activates the dedicated model. Each dedicated DB mirrors shared rows plus its
+own project's rows. Shared events fan out to all workspace DBs; project events
+route only to the matching DB. Scope moves emit old and new envelopes so mirrors
 converge. Reconcile reads only allowed entry IDs and prunes other rows in the
-verified target DB.
+verified target DB. Legacy unmapped DBs receive shared rows only.
 
 `expected_tenant_id` and `expected_project_id` are pinned in
 `_specy_project_config`. Edge-runtime `0.2.0` fails closed on a missing or

@@ -812,8 +812,8 @@ baseline.
   and lifecycle **7/7**.
 - Frontend and edge-runtime typechecks pass. `typecheck:api` retains the original
   **72 unrelated** metadata/plugin diagnostics; new Core files are clean.
-- Production build and every bundle-budget test pass. Total JS **3,969,411 /
-  4,000,000 bytes**; eager main **1,122,055 / 1,150,000 bytes**; React Flow canvas
+- Production build and every bundle-budget test pass. Total JS **3,971,356 /
+  4,000,000 bytes**; eager main **1,123,877 / 1,150,000 bytes**; React Flow canvas
   **180,104 / 200,000 bytes**. No budget was raised for this implementation.
 - Hook lint passes with **32 targets**. `hooks:sync` and `--check` remain blocked
   by the missing Supabase PAT and are not claimed as successful.
