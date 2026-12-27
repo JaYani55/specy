@@ -1,11 +1,12 @@
 import type { ZodType } from 'zod';
-import { getRegisteredApiPluginHooks } from '../plugin-hooks';
-import type { BindingKind, ProviderCallContext } from './bindingHooks';
+import { getRegisteredApiPluginHooks } from '../plugin-hooks.ts';
+import type { BindingKind, ProviderCallContext } from './bindingHooks.ts';
 
 export interface ProjectDeployTargetRow {
   id: string;
   tenant_id: string;
   project_key: string;
+  project_id?: string | null;
   deploy_target_key: string;
   target_config: Record<string, unknown>;
   is_default: boolean;
@@ -40,11 +41,12 @@ export interface CompilationReceiptBinding {
 }
 
 export interface CompilationReceipt {
-  version: 1;
-  compilerVersion: 1;
+  version: 2;
+  compilerVersion: 2;
   targetKey: string;
   tenantId: string;
   projectKey: string;
+  projectId: string;
   baselineHash: string;
   packageBaselineHash: string;
   bindings: CompilationReceiptBinding[];
@@ -54,6 +56,7 @@ export interface CompilationReceipt {
 export interface DeployExecuteContext extends ProviderCallContext {
   tenantId: string;
   projectKey: string;
+  projectId?: string;
 }
 
 export interface DeployTargetProvider {
@@ -69,7 +72,7 @@ export interface DeployTargetProvider {
 
   describeProjects?(
     ctx: ProviderCallContext,
-    refs: Array<{ tenantId: string; projectKey: string }>,
+    refs: Array<{ tenantId: string; projectKey: string; projectId?: string }>,
   ): Promise<Record<string, { projectLabel: string }>>;
 
   syncSecrets?(

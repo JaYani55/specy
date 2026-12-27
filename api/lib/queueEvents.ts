@@ -40,12 +40,12 @@ export function flushSecretMatches(presented: string, expected: string): boolean
 export type EdgeSyncEntityType = 'page' | 'object';
 
 export type EdgeSyncMessage =
-  | { type: 'edge.sync.entity'; tenantId: string; entityType: EdgeSyncEntityType; entityId: string; version: number }
-  | { type: 'edge.sync.grant'; tenantId: string; entityType: EdgeSyncEntityType; entityId: string; version: number }
-  | { type: 'edge.sync.policy'; tenantId: string; scopeKey: string; roleName: string }
-  | { type: 'edge.sync.schema'; tenantId: string; schemaId: string }
-  | { type: 'edge.sync.sub_tenant_purge'; tenantId: string; subTenantId: string; contentMode: 'reassign' | 'delete' }
-  | { type: 'edge.sync.reconcile'; tenantId: string; reason: 'initial' | 'manual' | 'scheduled' };
+  | { type: 'edge.sync.entity'; tenantId: string; projectId?: string | null; entityType: EdgeSyncEntityType; entityId: string; version: number }
+  | { type: 'edge.sync.grant'; tenantId: string; projectId?: string | null; entityType: EdgeSyncEntityType; entityId: string; version: number }
+  | { type: 'edge.sync.policy'; tenantId: string; projectId?: string | null; scopeKey: string; roleName: string }
+  | { type: 'edge.sync.schema'; tenantId: string; projectId?: string | null; schemaId: string }
+  | { type: 'edge.sync.sub_tenant_purge'; tenantId: string; projectId?: string | null; subTenantId: string; contentMode: 'reassign' | 'delete' }
+  | { type: 'edge.sync.reconcile'; tenantId: string; projectId?: string | null; reason: 'initial' | 'manual' | 'scheduled' };
 
 /**
  * Enqueue any message onto the core-owned edge-sync queue.

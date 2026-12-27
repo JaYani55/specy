@@ -160,6 +160,8 @@ export interface PluginHookDescriptor {
   kind: PluginHookKind;
   /** Lower numbers run earlier; defaults to 100. */
   order?: number;
+  /** Optional contribution-level role gate; without it the plugin baseline applies. */
+  requiredRole?: string;
   /** Owning plugin id — stamped by the registry generator (register-plugins)
    *  so core-side collectors can attribute contributions without plugins
    *  self-declaring their identity. Optional on hand-written descriptors. */

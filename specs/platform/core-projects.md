@@ -1,0 +1,224 @@
+# Core Projects, Content Scope & Resource Lifecycle
+
+**Status:** implemented in development on 2026-12-27; live migration and external rollout gates remain open  
+**Plan:** [`../plans/core-projects-resource-access.md`](../plans/core-projects-resource-access.md)
+
+## 1. Purpose and boundaries
+
+`public.projects` is the stable Core application identity for content, resource
+bindings and deploy targets. A project can exist without a repository and can
+hold resources from multiple providers. A binding or deploy target belongs to
+exactly one project; a project can have many of each.
+
+Project scope is an organizational and synchronization boundary. It does **not**
+replace workspace tenancy, root/sub-workspace membership, entry grants, object
+read projection, publish tokens or public-delivery authorization. Existing
+content remains workspace-shared unless it is explicitly assigned.
+
+Provider implementations remain in their own repositories. This document defines
+only Core-owned identity, authorization, API, lifecycle and hook contracts.
+
+## 2. Data model
+
+### 2.1 Projects and evidence
+
+- `public.projects`: UUID identity, tenant, unique-per-tenant DNS slug and name,
+  `active|archived` status, temporary `legacy_key`, creator and timestamps.
+- `public.project_audit_log`: safe create/rename/scope/archive/restore/preflight/
+  detach/external-cleanup/delete evidence. History survives project deletion.
+  Recursive metadata-key screening rejects configs, secrets, tokens, baselines,
+  credentials and private keys, including nested objects.
+- `public.project_lifecycle_operations`: idempotent detach/external-delete
+  ledger keyed by project, operation, provider and external resource ID.
+
+Direct browser deletion is denied. Archive/restore requires a workspace admin;
+delegated `projects.write` cannot change lifecycle status.
+
+### 2.2 Expand/contract identity
+
+`project_bindings`, `project_deploy_targets` and `project_binding_audit_log`
+gained nullable `project_id` during expansion. Core backfills projects only from
+Core-owned `(tenant_id, project_key)` pairs. Unmatched current binding/target
+rows abort the migration. Composite tenant/project foreign keys use
+`ON DELETE RESTRICT`.
+
+Old `project_key` columns and indexes remain during compatibility. Write triggers
+resolve either `projects.id::text` or `legacy_key` and keep both representations
+synchronized. Project-ID-aware service RPCs are available for new writers.
+Removal of legacy columns is a separately reviewed breaking change, not part of
+this rollout.
+
+Compiler receipts now use **version 2 / compilerVersion 2** and require a Core
+`projectId`. Version-1 receipts fail closed instead of being reinterpreted.
+
+### 2.3 Nullable content scope
+
+`pages`, `forms`, `page_schemas` and `objects` have nullable `project_id`:
+
+| Tenant / project | Meaning |
+|---|---|
+| tenant set, project `NULL` | Workspace-shared content |
+| tenant and project set | Content owned by that project in the same workspace |
+| tenant `NULL`, project `NULL` | Existing global/system row, not workspace-shared |
+| tenant `NULL`, project set | Invalid |
+
+Composite foreign keys are restrictive. Triggers enforce tenant consistency,
+page/schema reference compatibility, registration-form sharing, and
+`projects.write` in addition to the existing content-write permission whenever
+scope is assigned or changed. System-projected objects inherit scope from their
+source page and cannot be manually reorganized. Forms answers and notifications
+derive scope through `form_id`; no mutable duplicate project column is added.
+
+Existing slug, share-slug, public API identifier and routing uniqueness rules are
+unchanged.
+
+## 3. Workspace RBAC
+
+The existing authority model is reused; there is no project membership or role
+table. `has_tenant_permission()` requires an active **root** membership, exact
+permission-tag matching and live support grants. `is_project_tenant_admin()`
+uses `tenant_users.is_tenant_admin`, not the reserved role name.
+
+| Capability | Purpose |
+|---|---|
+| `projects.read` | List/view safe project metadata and counts |
+| `projects.write` | Create/rename projects and assign content scope |
+| `projects.resources.read` | View sanitized bindings and deploy targets |
+| `projects.resources.manage` | Create/verify/detach bindings and configure targets |
+| `projects.deploy` | Compile/deploy an authorized active target |
+
+Tenant admins implicitly hold all capabilities. Archive/restore/delete remains
+admin-only. Global `admin` and `super-admin` roles grant no implicit workspace
+access; support access stops on revocation or expiry. Sub-tenant/SSO sessions
+receive no project administration access.
+
+The same matrix guards project routes and the existing binding service. The
+super-admin `/api/admin/bindings/*` cross-workspace surface remains separate.
+
+## 4. API and dashboard
+
+Core mounts tenant/project routes in `api/routes/projects.ts`:
+
+- `GET/POST /api/tenants/:tenantId/projects`
+- `POST /api/tenants/:tenantId/projects/map-legacy`
+- `GET/PATCH /api/projects/:projectId`
+- `PUT /api/projects/:projectId/content-scope`
+- `GET/POST /api/projects/:projectId/bindings`
+- `POST /api/projects/:projectId/bindings/:bindingId/verify`
+- `POST /api/projects/:projectId/bindings/:bindingId/detach`
+- `GET/POST /api/projects/:projectId/deploy-targets`
+- `POST /api/projects/:projectId/deploy`
+- `POST /api/projects/:projectId/archive|restore|delete`
+
+Every binding mutation verifies that the binding belongs to the project in the
+URL. List/detail DTOs exclude raw configs, target configs, baselines, secret
+references, tokens, credentialed URLs and raw vendor errors. `hasSecretRef` is a
+boolean and status messages are generic German text.
+
+Lazy German pages are available at `/projects` and `/projects/:projectId`.
+Navigation appears only after the server confirms read capability. The pages
+include metadata, counts, content-scope assignment, safe resources, deploy and
+lifecycle confirmations. Existing content-creation flows keep their shared
+default until a scope is explicitly assigned.
+
+## 5. Lifecycle
+
+### Archive and restore
+
+Archive runs fail-closed preflight, locks the project, marks it archived and
+disables deploy targets without detaching bindings or deleting external
+resources. Compilation and new resource creation require an active project.
+Restore reactivates metadata but leaves targets disabled and marks live bindings
+pending with incremented evidence generations. Fresh verification and explicit
+target opt-in are required.
+
+### Hard delete
+
+Hard delete is an explicit saga:
+
+1. Archive first and choose content disposition (`reassign`, `share`, `delete`)
+   plus a disposition for every live binding (`detach` or `external_delete`).
+2. Core and plugin preflights fail closed on denial, exception, timeout, unknown
+   provider, registry drift or budget overflow.
+3. The operation ledger distinguishes newly created work from an existing
+   `requested` row. Existing unconfirmed external work is never repeated merely
+   because a Worker retried.
+4. Provider deletion, where requested, is confirmed before Core records it.
+   Detach alone never claims external deletion. Confirmation-write failure stops
+   automatic repetition for manual reconciliation.
+5. The final transaction rechecks live bindings, targets, content references and
+   projected objects, applies the explicit content disposition, preserves audit
+   history and only then deletes the project. Any failure leaves the project
+   archived and restorable with an incomplete-step error.
+
+## 6. Build-time hooks
+
+- **`projects.sections`** — UI `transform`, dispatched by
+  `src/components/projects/ProjectSections.tsx`. Trusted React cards are filtered
+  by contribution role and server capabilities, deduplicated, capped at 12 and
+  isolated with ErrorBoundaries. This is not a runtime slot.
+- **`projects.lifecycle`** — API `transform`, dispatched by
+  `api/lib/projectHooks.ts`. Handlers return read-only descriptions/decisions.
+  A 5s timeout and bounded handlers/output apply; failures deny archive/delete.
+  `guard` is not a valid Core hook kind.
+
+The authoritative dispatch table is
+[`../agents/plugin-hooks.md`](../agents/plugin-hooks.md). Annotation lint passes;
+database backfill and `--check` still require a Supabase PAT.
+
+## 7. Dedicated project Edge-DB contract
+
+The selected synchronization model is **one exclusive DB per Core project**, not
+shared multi-project use of one DB. Each DB mirrors shared rows plus its own
+project's rows. Shared events fan out to all workspace DBs; project events route
+only to the matching DB. Scope moves emit old and new envelopes so mirrors
+converge. Reconcile reads only allowed entry IDs and prunes other rows in the
+verified target DB.
+
+`expected_tenant_id` and `expected_project_id` are pinned in
+`_specy_project_config`. Edge-runtime `0.2.0` fails closed on a missing or
+mismatched pin and applies shared-or-current-project predicates to content and
+grant queries. Legacy unmapped DBs receive shared rows only until their
+service-led mapping completes.
+
+This does not authorize shared multi-project use of one DB. Such a model would
+require a separate design for grants, policies, routing and public delivery.
+
+## 8. Blob/R2 contract
+
+Core already supports `kind: 'blob'`; no Core vendor implementation was added.
+The generic provider contract now supports explicit idempotent external deletion
+and versioned blob artifacts. Customer-repository `r2_buckets` are compiled and
+merged by binding handle, separately from the Specy Worker's Core-owned BIPS
+`r2_buckets` configuration.
+
+Edge-runtime `0.2.0` also provides a server-side R2 adapter with shared JWT/JWKS
+authentication, tenant/project pins, operation allowlists (`read`/`list` by
+default), relative-prefix allowlists and safe-key validation. Raw buckets and
+object bodies must never be exposed to browsers. Dedicated provider credentials,
+bucket ownership registry, registration and live Cloudflare verification remain
+plugin responsibilities.
+
+## 9. Verification and open rollout gates
+
+Implemented-local evidence includes Core, plugin, UI, compiler, runtime, hook
+lint, production build and bundle-budget suites. Two-project/two-tenant consumer
+fixtures cover direct/queued reconcile, forged events, scope moves and stale
+cleanup. R2 tests cover ownership, failed probes, deterministic artifacts,
+unknown-bucket denial and explicit deletion.
+
+Still required before production rollout:
+
+- apply Core/plugin migrations twice on disposable staging and run real
+  Postgres RLS/RPC/concurrency tests;
+- run authenticated two-workspace/two-project D1 and GitHub flows;
+- run `hooks:sync` and `hooks:sync -- --check` with a Supabase PAT;
+- publish or mirror `@specy/edge-runtime@0.2.0`, then perform a clean external
+  install/build/deploy (the local workspace link is insufficient);
+- verify real R2 credentials, bucket ownership, allowed/denied operations and a
+  deployed customer Worker;
+- complete the manual runbook in the plan, including redaction and cross-tenant
+  denial checks.
+
+No live migration, external publication or customer deployment is claimed by
+this development implementation.

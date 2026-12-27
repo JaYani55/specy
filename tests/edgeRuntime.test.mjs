@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   canAccessEntity,
   createSpecyD1Binding,
+  createSpecyR2Binding,
   projectByReadPaths,
 } from '../packages/edge-runtime/index.ts';
 
@@ -81,6 +82,8 @@ const pages = [
   { id: 'page-2', tenant_id: 'tenant-2', sub_tenant_id: null, visibility: 'public', status: 'published', name: 'Other tenant' },
   { id: 'page-3', tenant_id: 'tenant-1', sub_tenant_id: 'sub-1', visibility: 'sub_tenant', status: 'published', name: 'Own sub' },
   { id: 'page-4', tenant_id: 'tenant-1', sub_tenant_id: 'sub-2', visibility: 'sub_tenant', status: 'published', name: 'Other sub' },
+  { id: 'page-5', tenant_id: 'tenant-1', project_id: 'project-1', sub_tenant_id: null, visibility: 'public', status: 'published', name: 'Project one' },
+  { id: 'page-6', tenant_id: 'tenant-1', project_id: 'project-2', sub_tenant_id: null, visibility: 'public', status: 'published', name: 'Project two' },
 ];
 
 const objects = [
@@ -89,6 +92,8 @@ const objects = [
   { id: 'obj-3', tenant_id: 'tenant-1', sub_tenant_id: null, visibility: 'granted', requires_auth: true, api_enabled: 1, status: 'published', data: JSON.stringify({ secret: 'hidden' }) },
   { id: 'obj-4', tenant_id: 'tenant-1', sub_tenant_id: 'sub-1', visibility: 'sub_tenant', requires_auth: true, api_enabled: 1, status: 'published', data: JSON.stringify({ title: 'Own sub' }) },
   { id: 'obj-5', tenant_id: 'tenant-1', sub_tenant_id: 'sub-2', visibility: 'sub_tenant', requires_auth: true, api_enabled: 1, status: 'published', data: JSON.stringify({ title: 'Other sub' }) },
+  { id: 'obj-6', tenant_id: 'tenant-1', project_id: 'project-1', sub_tenant_id: null, visibility: 'public', requires_auth: false, api_enabled: 1, status: 'published', data: JSON.stringify({ title: 'Project one' }) },
+  { id: 'obj-7', tenant_id: 'tenant-1', project_id: 'project-2', sub_tenant_id: null, visibility: 'public', requires_auth: false, api_enabled: 1, status: 'published', data: JSON.stringify({ title: 'Project two' }) },
 ];
 
 const grants = [
@@ -101,13 +106,20 @@ const policies = [
 
 function fakeDb() {
   return new FakeDb((query, params) => {
+    if (query.includes('FROM _specy_project_config')) {
+      return [{ value: params[0] === 'expected_tenant_id' ? 'tenant-1' : 'project-1' }];
+    }
     if (query.includes('FROM _specy_entry_grants')) return grants;
     if (query.includes('FROM _specy_role_policies')) return policies;
     if (query.includes('FROM pages')) {
-      return pages.filter((row) => row.tenant_id === params[0] && (params.length < 2 || row.id === params[1]));
+      return pages.filter((row) => row.tenant_id === params[0]
+        && ((row.project_id ?? null) === null || row.project_id === params[1])
+        && (params.length < 3 || row.id === params[2]));
     }
     if (query.includes('FROM objects')) {
-      return objects.filter((row) => row.tenant_id === params[0] && (params.length < 2 || row.id === params[1]));
+      return objects.filter((row) => row.tenant_id === params[0]
+        && ((row.project_id ?? null) === null || row.project_id === params[1])
+        && (params.length < 3 || row.id === params[2]));
     }
     throw new Error(`Unexpected query: ${query}`);
   });
@@ -118,6 +130,7 @@ async function runtime(identity, tokenOverrides = {}) {
   const token = await idp.token(tokenOverrides);
   const binding = createSpecyD1Binding(fakeDb(), {
     expectedTenantId: 'tenant-1',
+    expectedProjectId: 'project-1',
     jwksUrl: 'https://identity.test/jwks',
     fetchFn: async () => new Response(JSON.stringify({ keys: [idp.jwk] }), { status: 200 }),
     now: () => NOW,
@@ -129,6 +142,7 @@ test('authenticates a signed customer-app JWT with tenant and audience pinning',
   const { identity } = await runtime();
   assert.equal(identity.userId, 'user-1');
   assert.equal(identity.tenantId, 'tenant-1');
+  assert.equal(identity.projectId, 'project-1');
   assert.deepEqual(identity.tenantRoles, ['reader']);
 });
 
@@ -139,9 +153,12 @@ test('rejects wrong tenant, wrong audience, expired and tampered tokens', async 
 
   const idp = await identityProvider();
   const token = await idp.token();
-  const tampered = `${token.slice(0, -2)}xx`;
+  const parts = token.split('.');
+  parts[2] = `${parts[2][0] === 'A' ? 'B' : 'A'}${parts[2].slice(1)}`;
+  const tampered = parts.join('.');
   const binding = createSpecyD1Binding(fakeDb(), {
     expectedTenantId: 'tenant-1',
+    expectedProjectId: 'project-1',
     jwksUrl: 'https://identity.test/jwks',
     fetchFn: async () => new Response(JSON.stringify({ keys: [idp.jwk] }), { status: 200 }),
     now: () => NOW,
@@ -155,7 +172,8 @@ test('rejects wrong tenant, wrong audience, expired and tampered tokens', async 
 test('enforces page visibility, grants and sub-workspace isolation', async () => {
   const { binding, identity } = await runtime(null, { sub_tenant_id: 'sub-1' });
   const visible = await binding.listPages(identity);
-  assert.deepEqual(visible.map((row) => row.id).sort(), ['page-1', 'page-3']);
+  assert.deepEqual(visible.map((row) => row.id).sort(), ['page-1', 'page-3', 'page-5']);
+  assert.equal(visible.some((row) => row.id === 'page-6'), false);
   assert.equal(await binding.getPage(identity, 'page-4'), null);
   assert.equal(await binding.getPage(identity, 'page-2'), null);
 });
@@ -164,7 +182,8 @@ test('root granted objects require grants and restricted roles receive only read
   const { binding, identity } = await runtime(null, { sub_tenant_id: 'sub-1' });
   const visible = await binding.listObjects(identity);
   const ids = visible.map((row) => row.id).sort();
-  assert.deepEqual(ids, ['obj-1', 'obj-2', 'obj-4']);
+  assert.deepEqual(ids, ['obj-1', 'obj-2', 'obj-4', 'obj-6']);
+  assert.equal(ids.includes('obj-7'), false);
   const granted = visible.find((row) => row.id === 'obj-2');
   assert.deepEqual(granted.data, { title: 'Granted', nested: { publicField: 'yes' } });
   assert.equal(visible.find((row) => row.id === 'obj-3'), undefined);
@@ -192,4 +211,69 @@ test('entity authorization fails closed for root granted rows without a grant', 
   const identity = { userId: 'user-1', tenantId: 'tenant-1', subTenantId: null, tenantRoles: [], isTenantAdmin: false, audiences: [], expiresAt: 1, claims: {} };
   assert.equal(canAccessEntity(row, 'object', identity, []), false);
   assert.equal(canAccessEntity(row, 'object', identity, [{ entity_type: 'object', entity_id: 'obj-x', grantee_kind: 'user', grantee_id: 'user-1' }]), true);
+});
+
+test('rejects a mismatched D1 project config pin', async () => {
+  const idp = await identityProvider();
+  const token = await idp.token();
+  const binding = createSpecyD1Binding(fakeDb(), {
+    expectedTenantId: 'tenant-1',
+    expectedProjectId: 'project-2',
+    jwksUrl: 'https://identity.test/jwks',
+    fetchFn: async () => new Response(JSON.stringify({ keys: [idp.jwk] }), { status: 200 }),
+    now: () => NOW,
+  });
+  await assert.rejects(
+    binding.authenticate(new Request('https://app.test', { headers: { Authorization: `Bearer ${token}` } })),
+    (error) => error.code === 'project_config_mismatch',
+  );
+});
+
+test('R2 enforces project prefixes and explicit operation allowlists', async () => {
+  const idp = await identityProvider();
+  const token = await idp.token();
+  const calls = [];
+  const bucket = {
+    async get(key) {
+      calls.push(['get', key]);
+      return {
+        key,
+        size: 1,
+        uploaded: new Date(0),
+        arrayBuffer: async () => new ArrayBuffer(0),
+        text: async () => 'ok',
+        blob: async () => new Blob(['ok']),
+      };
+    },
+    async put(key) { calls.push(['put', key]); return { key }; },
+    async delete(keys) { calls.push(['delete', keys]); },
+    async list(options) { calls.push(['list', options.prefix]); return { objects: [], truncated: false }; },
+  };
+  const options = {
+    expectedTenantId: 'tenant-1',
+    expectedProjectId: 'project-1',
+    jwksUrl: 'https://identity.test/jwks',
+    fetchFn: async () => new Response(JSON.stringify({ keys: [idp.jwk] }), { status: 200 }),
+    now: () => NOW,
+  };
+  const binding = createSpecyR2Binding(bucket, options);
+  const request = () => new Request('https://app.test', { headers: { Authorization: `Bearer ${token}` } });
+  const ownKey = 'tenants/tenant-1/projects/project-1/file.txt';
+  const otherKey = 'tenants/tenant-1/projects/project-2/file.txt';
+
+  assert.equal((await binding.get(request(), ownKey)).key, ownKey);
+  assert.deepEqual(await binding.list(request()), { objects: [], truncated: false });
+  await assert.rejects(binding.get(request(), otherKey), (error) => error.code === 'prefix_denied');
+  await assert.rejects(binding.put(request(), ownKey, 'x'), (error) => error.code === 'operation_denied');
+  await assert.rejects(binding.delete(request(), ownKey), (error) => error.code === 'operation_denied');
+  assert.equal(calls.some(([operation]) => operation === 'put' || operation === 'delete'), false);
+
+  const writer = createSpecyR2Binding(bucket, { ...options, allowedOperations: ['write', 'delete'] });
+  await writer.put(request(), ownKey, 'x');
+  await writer.delete(request(), ownKey);
+  await assert.rejects(writer.get(request(), ownKey), (error) => error.code === 'operation_denied');
+  assert.throws(
+    () => createSpecyR2Binding(bucket, { ...options, allowedPrefixes: ['../'] }),
+    (error) => error.code === 'invalid_r2_prefix',
+  );
 });

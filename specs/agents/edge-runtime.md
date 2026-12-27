@@ -1,9 +1,9 @@
 # `@specy/edge-runtime` — customer Worker contract
 
-**Package:** `packages/edge-runtime` · **Version:** 0.1.0 · **Status:** implemented (dev)
+**Package:** `packages/edge-runtime` · **Version:** 0.2.0 · **Status:** implemented (dev)
 
-Use this package inside a customer Worker, never in a browser. It turns a
-native D1 binding into an authenticated, tenant-pinned Specy content reader.
+Use this package inside a customer Worker, never in a browser. It turns native
+D1/R2 bindings into authenticated, tenant/project-pinned Specy resources.
 It does not call Specy to resolve bindings at runtime.
 
 ## Generated adapter
@@ -14,6 +14,7 @@ import { createSpecyD1Binding, type SpecyBindingEnv } from '@specy/edge-runtime'
 export const createBinding = (env: SpecyBindingEnv) =>
   createSpecyD1Binding(env.APP_DB, {
     expectedTenantId: '<workspace-uuid>',
+    expectedProjectId: '<core-project-uuid>',
     jwksUrl: 'https://<project>.supabase.co/auth/v1/.well-known/jwks.json',
     specyApiOrigin: 'https://<specy-worker-origin>',
   });
@@ -34,7 +35,9 @@ hand-edit those generated files; change the binding/manifest and push again.
   clock tolerance;
 - `token_audiences` containing `specy-customer-app`;
 - standard `aud` containing `authenticated`;
-- `tenant_id` exactly equal to `expectedTenantId` and a non-empty `sub`.
+- `tenant_id` exactly equal to `expectedTenantId` and a non-empty `sub`;
+- `_specy_project_config` values exactly matching `expected_tenant_id` and
+  `expected_project_id` (missing or different pins fail closed).
 
 JWKS is cached for five minutes by default and refreshed once after a signature
 failure or key rotation. `fetchFn`, `now`, and `jwksCacheTtlMs` are injectable
@@ -46,7 +49,10 @@ role changes apply at the next token mint, so keep token lifetimes short.
 `listPages`, `getPage`, `listObjects`, and `getObject` enforce all of the
 following in SQL and again in JavaScript:
 
-- exact tenant and `status = 'published'`;
+- exact tenant, `status = 'published'`, and shared-or-pinned-project scope
+  (`project_id IS NULL OR project_id = expectedProjectId`);
+- identity objects passed back into D1 methods must match the generated
+  tenant/project pin;
 - object `api_enabled` and public `requires_auth` rules;
 - explicit `_specy_entry_grants` for tenant, role, user, or sub-workspace
   grantees;
@@ -69,9 +75,21 @@ Object `data` is projected **inside the worker before the response**:
 Unprojected payloads must never be sent to a browser. Keep the D1 binding and
 this package server-side.
 
+## R2 adapter
+
+`createSpecyR2Binding` uses the same authenticator and adds server-side operation
+and key-prefix allowlists. `read` and `list` are the only default operations;
+the default prefix is `tenants/<tenant>/projects/<project>/`. Write/delete and
+shared prefixes require explicit configuration. Keys reject absolute paths,
+backslashes, control characters and `..` segments. `configDatabase` can
+cross-check the same D1 project config when available. Raw buckets and object
+bodies must never be exposed to browsers.
+
 ## Verification
 
-`tests/edgeRuntime.test.mjs` uses real RS256 signatures and an in-memory D1
-double to cover valid/tampered/expired tokens, wrong tenant/audience, grants,
-sub-workspace isolation, root/full reads, restricted read paths, and pointer
-escaping. Live Cloudflare D1 and a deployed customer Worker remain unverified.
+`tests/edgeRuntime.test.mjs` contains **9 passing tests** using real RS256
+signatures and in-memory D1/R2 doubles. Coverage includes valid/tampered/expired
+tokens, wrong tenant/audience, wrong project config, two-project isolation,
+grants, sub-workspace isolation, root/full reads, restricted read paths,
+pointer escaping, and R2 prefix/operation denial plus explicit opt-in success.
+Live Cloudflare D1/R2 and a deployed customer Worker remain unverified.

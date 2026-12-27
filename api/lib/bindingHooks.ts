@@ -1,18 +1,19 @@
 import type { ZodType } from 'zod';
-import { getRegisteredApiPluginHooks } from '../plugin-hooks';
+import { getRegisteredApiPluginHooks } from '../plugin-hooks.ts';
 import type { Env } from './supabase';
 import type { VerifiedAuthSession } from './auth';
-import type { ProjectDeployTargetRow } from './deployTargetHooks';
-import type { BindingKind, BindingStatus, LiveBindingStatus, ProviderHealthStatus } from './bindingTypes';
-import { validateBindingProvider } from './bindingProviderValidation';
+import type { ProjectDeployTargetRow } from './deployTargetHooks.ts';
+import type { BindingKind, BindingStatus, LiveBindingStatus, ProviderHealthStatus } from './bindingTypes.ts';
+import { validateBindingProvider } from './bindingProviderValidation.ts';
 
-export type { BindingKind, BindingStatus, LiveBindingStatus, ProviderHealthStatus } from './bindingTypes';
-export { BINDING_KINDS } from './bindingTypes';
+export type { BindingKind, BindingStatus, LiveBindingStatus, ProviderHealthStatus } from './bindingTypes.ts';
+export { BINDING_KINDS } from './bindingTypes.ts';
 
 export interface ProjectBindingRow {
   id: string;
   tenant_id: string;
   project_key: string;
+  project_id?: string | null;
   handle: string;
   kind: BindingKind;
   provider_key: string;
@@ -43,6 +44,7 @@ export interface ProviderCallContext {
 export interface DeployResolveContext extends ProviderCallContext {
   tenantId: string;
   projectKey: string;
+  projectId?: string;
   target: ProjectDeployTargetRow;
 }
 
@@ -50,6 +52,7 @@ export interface DeployResolveContext extends ProviderCallContext {
 export interface BindingVerificationTarget {
   tenantId: string;
   projectKey: string;
+  projectId?: string;
   handle: string;
   kind: BindingKind;
   providerKey: string;
@@ -86,6 +89,7 @@ export interface BindingVerification {
 }
 
 export interface ResolvedBinding {
+  projectId?: string;
   handle: string;
   kind: BindingKind;
   providerKey: string;
@@ -155,6 +159,12 @@ export interface BindingProvider<TConfig = Record<string, unknown>> {
     ctx: DeployResolveContext,
     row: ProjectBindingRow,
   ): Promise<Record<string, string>>;
+
+  /** Explicit, idempotent external deletion; detach alone never calls this. */
+  deleteExternalResource?(
+    ctx: ProviderCallContext,
+    target: BindingVerificationTarget,
+  ): Promise<{ evidenceRef: string }>;
 
   compileArtifacts?(
     resolved: ResolvedBinding,

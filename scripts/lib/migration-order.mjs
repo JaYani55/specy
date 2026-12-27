@@ -378,6 +378,17 @@ export const MIGRATION_ORDER_CORE = [
   // generation-fenced status/audit RPCs. Depends on tenants and the shared
   // updated_at trigger; must stay above the catalogue repair-RPC tail.
   '202612260001_project_resource_bindings.sql',
+  // Core Projects: stable project identity, workspace RBAC, audit/lifecycle
+  // evidence and guarded metadata RPCs. Identity/content expansion follows.
+  '202612270001_core_projects_foundation.sql',
+  // Expand/contract binding identity plus nullable content scope and integrity
+  // triggers. Legacy keys/columns remain during the compatibility window.
+  '202612270002_project_identity_content_scope.sql',
+  // Non-destructive archive/restore and explicit, evidence-led hard-delete saga.
+  '202612270003_project_lifecycle.sql',
+  // Dedicated project Edge-DB routing: old/new scope events and projectId
+  // envelopes for entity, grant and schema messages.
+  '202612270004_project_edge_sync_scope.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification

@@ -9,11 +9,12 @@ afterEach(() => { globalThis.fetch = originalFetch; });
 const edgeDb = {
   id: 'db-row',
   tenant_id: 'tenant-1',
+  project_id: 'project-1',
   name: 'specy-acme',
   cf_account_id: 'account-1',
   cf_database_id: 'db-1',
   status: 'active',
-  schema_version: 5,
+  schema_version: 7,
   sync_entities: ['page', 'object'],
   enabled_features: ['pluradash.pages', 'pluradash.objects'],
   last_synced_at: '2026-12-26T09:00:00.000Z',
@@ -26,6 +27,7 @@ const edgeDb = {
 const target = {
   tenantId: 'tenant-1',
   projectKey: 'project-1',
+  projectId: 'project-1',
   handle: 'APP_DB',
   kind: 'sql',
   providerKey: 'pluradash.cf_d1',
@@ -37,6 +39,7 @@ const bindingRow = {
   id: 'binding-1',
   tenant_id: 'tenant-1',
   project_key: 'project-1',
+  project_id: 'project-1',
   handle: 'APP_DB',
   kind: 'sql',
   provider_key: 'pluradash.cf_d1',
@@ -102,7 +105,7 @@ test('verification ticket and pure probe return ready without completing a backg
   assert.deepEqual(ticket, { generation: 6 });
   const verification = await cfD1BindingProvider.verifyBinding(ctx, target);
   assert.equal(verification.status, 'ready');
-  assert.equal(verification.revision, 'v1.0.0:db-1:5');
+  assert.equal(verification.revision, 'v2.0.0:project-1:db-1:7');
   assert.equal(calls.some((call) => call.url.includes('complete_edge_db_operation')), false);
 });
 
@@ -152,9 +155,16 @@ test('inventory reports unbound and degraded resources', async () => {
 
 test('deploy resolution and artifacts contain native configuration but never the platform token', async () => {
   mockBoundary();
-  const resolved = await cfD1BindingProvider.resolveForDeploy(ctx, bindingRow);
+  const resolved = await cfD1BindingProvider.resolveForDeploy({
+    ...ctx,
+    tenantId: 'tenant-1',
+    projectKey: 'project-1',
+    projectId: 'project-1',
+    target: {},
+  }, bindingRow);
   assert.equal(resolved.config.cfDatabaseId, 'db-1');
   assert.equal(resolved.config.expectedTenantId, 'tenant-1');
+  assert.equal(resolved.config.expectedProjectId, 'project-1');
   assert.equal(resolved.config.jwksUrl, 'https://supabase.test/auth/v1/.well-known/jwks.json');
   assert.equal(JSON.stringify(resolved).includes('cf-token'), false);
 
@@ -162,10 +172,11 @@ test('deploy resolution and artifacts contain native configuration but never the
     target: {}, baseline: {}, baselineHash: '', packageBaseline: {}, packageBaselineHash: '', compilerOwnedPaths: [],
   });
   assert.equal(artifacts.wranglerPatch.d1_databases[0].database_id, 'db-1');
-  assert.equal(artifacts.packageJsonPatch.dependencies['@specy/edge-runtime'], '0.1.0');
+  assert.equal(artifacts.packageJsonPatch.dependencies['@specy/edge-runtime'], '0.2.0');
   const adapter = artifacts.generatedFiles['.specy/generated/bindings/APP_DB.ts'];
   assert.match(adapter, /createBinding/);
   assert.match(adapter, /env\.APP_DB/);
   assert.match(adapter, /@specy\/edge-runtime/);
+  assert.match(adapter, /expectedProjectId/);
   assert.equal(adapter.includes('cf-token'), false);
 });

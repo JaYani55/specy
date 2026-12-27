@@ -1,4 +1,4 @@
-import { Activity, Webhook, Bot, Box, Calendar, Settings, Users, User, List, LogOut, HelpCircle, Moon, Sun, ChevronUp, FileText, SlidersHorizontal, Puzzle, Globe, ClipboardList, ChevronDown, Building2, Mail, Package } from "lucide-react"
+import { Activity, Webhook, Bot, Box, Calendar, Settings, Users, User, List, LogOut, HelpCircle, Moon, Sun, ChevronUp, FileText, SlidersHorizontal, Puzzle, Globe, ClipboardList, ChevronDown, Building2, Mail, Package, FolderKanban } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useLocation, Link, useNavigate } from "react-router-dom"
 import { useAuth } from "@/contexts/AuthContext"
@@ -10,6 +10,7 @@ import { useFeatureFlags } from "@/contexts/FeatureFlagsContext"
 import { usePluginVisibility } from "@/contexts/PluginVisibilityContext"
 import { getPluginSidebarTree } from "@/plugins/loader"
 import { fetchWorkspaceState, type WorkspaceState } from "@/services/selfWorkspaceService"
+import { listProjects as fetchProjectList } from "@/services/projectService"
 import Logo from "@/components/shared/Logo"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import {
@@ -49,6 +50,19 @@ export function AppSidebar() {
   // switcher lists root memberships only, so a root-session user needs this
   // passive entry point to reach their "Externe Zugänge" again.
   const [workspaceState, setWorkspaceState] = useState<WorkspaceState | null>(null)
+  const [canReadProjects, setCanReadProjects] = useState(false)
+
+  useEffect(() => {
+    if (!activeTenantId) {
+      setCanReadProjects(false)
+      return
+    }
+    let cancelled = false
+    fetchProjectList(activeTenantId)
+      .then((result) => { if (!cancelled) setCanReadProjects(result.capabilities.read) })
+      .catch(() => { if (!cancelled) setCanReadProjects(false) })
+    return () => { cancelled = true }
+  }, [activeTenantId, user?.id])
 
   useEffect(() => {
     if (!user) return
@@ -90,6 +104,14 @@ export function AppSidebar() {
       icon: List,
     },
   ]
+
+  if (canReadProjects) {
+    items.push({
+      title: language === "en" ? "Projects" : "Projekte",
+      url: "/projects",
+      icon: FolderKanban,
+    })
+  }
 
   if (canAccessVerwaltung) {
     items.push(

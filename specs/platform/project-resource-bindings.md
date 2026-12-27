@@ -1,6 +1,6 @@
 # Project Resource Bindings
 
-**Status:** implemented (dev) 2026-12-26 · **Live Postgres/Cloudflare/GitHub verification pending**
+**Status:** implemented (dev) 2026-12-26; Core project identity/lifecycle added 2026-12-27 · **Live rollout verification pending**
 
 Provider-agnostic resource bindings for customer projects, a super-admin
 operations overview, and the PluraDash D1/GitHub implementations. Design and
@@ -17,8 +17,8 @@ artifact compilation. Tenant binding rows are runtime data, not
 `deployment_state` components.
 
 Core's new binding modules contain no Cloudflare/D1/GitHub implementation and
-no `pluradash.*` SQL or provider keys. Plugins integrate through two build-time
-hook targets and restricted Core-owned SQL RPCs. Existing Core Cloudflare
+no `pluradash.*` SQL or provider keys. Plugins integrate through build-time
+provider/target/project hook targets and restricted Core-owned SQL RPCs. Existing Core Cloudflare
 secrets/BIPS code is outside that boundary claim.
 
 ## 2. Postgres contract
@@ -242,15 +242,17 @@ secret provider is included because native D1 needs no runtime token.
 
 ## 8. Runtime package
 
-`@specy/edge-runtime` is implemented in `packages/edge-runtime` and linked as a
-workspace dependency. Generated adapters export `createBinding(env)` and the
-compiler emits the `@specy/edge-runtime` dependency. Contract and security
+`@specy/edge-runtime@0.2.0` is implemented in `packages/edge-runtime` and linked
+as a workspace dependency. Generated adapters export `createBinding(env)` and
+the compiler emits the `@specy/edge-runtime` dependency. Contract and security
 guide: [`../agents/edge-runtime.md`](../agents/edge-runtime.md).
 
 It verifies RS256 JWTs against cached JWKS, requires `specy-customer-app` and
-`authenticated` audiences, pins `tenant_id`, enforces entry grants and
-sub-workspace visibility, and projects object data in the worker using Core
-read-path semantics. It performs no runtime binding-resolution call to Specy.
+`authenticated` audiences, pins `tenant_id` and `expected_project_id`, enforces
+entry grants and sub-workspace visibility, and projects object data in the worker
+using Core read-path semantics. D1 queries allow shared rows plus the pinned
+project. The server-side R2 adapter adds operation and relative-prefix
+allowlists. It performs no runtime binding-resolution call to Specy.
 
 ## 9. Verification and rollout limits
 
@@ -258,8 +260,9 @@ read-path semantics. It performs no runtime binding-resolution call to Specy.
 - `npm run typecheck:edge-runtime` — passed.
 - `npm run typecheck:api` — new Core/package/PluraDash files have no filtered
   errors; existing plugin-workspace debt remains.
-- `npm test` — **918/918 passed**, including post-build bundle checks.
-- `npm run test:ui` — **19/19 passed**.
+- `npm test` — **941/941 passed**, including post-build bundle checks.
+- `npm run test:ui` — **23/23 passed**.
+- Actual PluraDash suite — **34/34 passed**.
 - `npm run build` — passed, including generated registries and hook lint.
 - Local smoke: Vite returned HTTP 200 for `/admin/bindings` (port 8080);
   Wrangler returned the expected HTTP 401 for an unauthenticated overview call.
@@ -275,5 +278,15 @@ one repository before testing a dev push and production deploy.
 
 **Package rollout prerequisite:** the workspace link works only inside this
 repository. Before an external customer build, publish
-`@specy/edge-runtime@0.1.0` to the chosen package registry or supply the same
+`@specy/edge-runtime@0.2.0` to the chosen package registry or supply the same
 package artifact through the customer's approved dependency mirror.
+
+## 10. Core Projects expansion (2026-12-27)
+
+`public.projects` is now the stable application identity. Binding/target rows
+carry `project_id` with legacy-key compatibility, content tables have nullable
+project scope, and compilation receipts require version 2 + Core `projectId`.
+Project capabilities, lifecycle evidence and `projects.sections` /
+`projects.lifecycle` hooks are documented in [`core-projects.md`](core-projects.md).
+The original opaque-key indexes above remain only for the compatibility window;
+project-ID indexes and restrictive composite foreign keys are additive.

@@ -21,6 +21,7 @@ const target = {
   id: 'target-1',
   tenant_id: 'tenant-1',
   project_key: 'project-1',
+  project_id: 'project-1',
   deploy_target_key: 'pluradash.github_app',
   target_config: { compilerOwnedPaths: ['wrangler.jsonc', 'package.json', '.specy/generated/**'] },
   is_default: true,
@@ -36,11 +37,12 @@ const manifest = {
 };
 
 const receipt = {
-  version: 1,
-  compilerVersion: 1,
+  version: 2,
+  compilerVersion: 2,
   targetKey: 'pluradash.github_app',
   tenantId: 'tenant-1',
   projectKey: 'project-1',
+  projectId: 'project-1',
   baselineHash: 'a'.repeat(64),
   packageBaselineHash: 'b'.repeat(64),
   bindings: [],

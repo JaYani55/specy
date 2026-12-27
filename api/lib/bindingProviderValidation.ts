@@ -46,7 +46,7 @@ export function validateBindingProvider(
       errors.push(`${providerKey || pluginId}: missing required method ${method}()`);
     }
   }
-  for (const method of ['getInventorySummary', 'recover', 'resolveSecretsForDeploy', 'compileArtifacts'] as const) {
+  for (const method of ['getInventorySummary', 'recover', 'resolveSecretsForDeploy', 'deleteExternalResource', 'compileArtifacts'] as const) {
     if (raw[method] !== undefined && typeof raw[method] !== 'function') {
       errors.push(`${providerKey || pluginId}: ${method} must be a function when provided`);
     }

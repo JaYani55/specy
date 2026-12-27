@@ -136,3 +136,19 @@ the entry — derived from DB truth, not from the asking user's own permissions:
   card; renders nothing when the entity is unsaved or the lookup is
   unavailable. Integrated into the object, form, MCP (spec), page-schema, page
   builder, product and event editors.
+
+## Project capabilities (2026-12-27)
+
+Core Projects reuse this same two-tier model rather than introducing project
+memberships. `has_tenant_permission()` requires an active root membership,
+exact permission-tag matching in `tenant_role_definitions.permissions`, and a
+live support grant when present. Tenant admins derive authority from
+`tenant_users.is_tenant_admin`; the reserved `tenant-admin` role name is not an
+alternative authority path.
+
+Assignable tags are `projects.read`, `projects.write`,
+`projects.resources.read`, `projects.resources.manage`, and `projects.deploy`.
+Archive/restore/delete remains workspace-admin-only. Global platform roles do
+not imply workspace access, and sub-tenant/SSO sessions receive no project
+administration. Project scope does not alter the entity-visibility rules above.
+Full matrix and API contract: [`../platform/core-projects.md`](../platform/core-projects.md) §3.

@@ -72,6 +72,13 @@ Supported kinds: `queues`, `kv_namespaces`, `secrets_store_secrets`, `vars`,
 `ai`, `durable_objects`. `r2_buckets` is core-owned (plugins consume the shared
 `MEDIA_BUCKET` binding) and rejected.
 
+This reservation applies only to the **Specy Worker's own BIPS configuration**.
+A customer-project compiler may emit `r2_buckets` into a customer repository as
+a Project Resource Binding artifact. Those two Wrangler surfaces must never be
+merged or confused. Plugin secrets such as a dedicated R2 API token still use
+`secrets_store_secrets` intents; no plugin-owned BIPS `r2_buckets` intent is
+allowed. See [`core-projects.md`](core-projects.md) §8.
+
 **Intents never name instances:** `namespace_id` on a kv intent triggers a
 deprecation warning; queue intents without `purpose` are rejected (a concrete
 `queue` name in the manifest is exactly the bug class this system removes).

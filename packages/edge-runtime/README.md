@@ -1,8 +1,8 @@
 # @specy/edge-runtime
 
-Customer-worker primitives for native Specy D1 bindings. Version `0.1.0`.
+Customer-worker primitives for native Specy D1 and R2 bindings. Version `0.2.0`.
 
-## Contract
+## D1
 
 ```ts
 import { createSpecyD1Binding, type SpecyBindingEnv } from '@specy/edge-runtime';
@@ -10,6 +10,7 @@ import { createSpecyD1Binding, type SpecyBindingEnv } from '@specy/edge-runtime'
 export const createBinding = (env: SpecyBindingEnv) =>
   createSpecyD1Binding(env.APP_DB, {
     expectedTenantId: '<workspace-uuid>',
+    expectedProjectId: '<core-project-uuid>',
     jwksUrl: 'https://<supabase-project>.supabase.co/auth/v1/.well-known/jwks.json',
     specyApiOrigin: 'https://<specy-worker-origin>',
   });
@@ -17,29 +18,66 @@ export const createBinding = (env: SpecyBindingEnv) =>
 
 - `authenticate(request)` requires an RS256 Bearer JWT with `kid`, a valid
   signature, acceptable time window, `token_audiences` containing
-  `specy-customer-app`, standard `aud` containing `authenticated`, and
-  `tenant_id` exactly matching `expectedTenantId`.
+  `specy-customer-app`, standard `aud` containing `authenticated`, and `tenant_id`
+  exactly matching `expectedTenantId`.
+- `_specy_project_config` must contain matching `expected_tenant_id` and
+  `expected_project_id` values. Missing or different pins fail closed.
+- Dedicated project databases contain shared rows (`project_id IS NULL`) plus the
+  pinned project's rows. Every page/object/grant query enforces that scope in SQL
+  and again in the entity authorization helper.
+- `listPages` / `getPage` and `listObjects` / `getObject` enforce tenant,
+  publication, entry-grant, and sub-workspace visibility. Root objects with
+  `visibility = 'granted'` always require an explicit grant.
+- Object data is projected in the worker, never in the browser. Root members and
+  tenant admins receive full reads; other roles receive the union of their
+  matching `_specy_role_policies.read_paths_json` entries. Empty path sets deny
+  field access by default.
+- Identity objects passed back into D1 methods must match the generated
+  tenant/project pin; arbitrary identity objects are rejected.
+
+## R2
+
+```ts
+import { createSpecyR2Binding } from '@specy/edge-runtime';
+
+export const createBinding = (env: SpecyBindingEnv) =>
+  createSpecyR2Binding(env.PROJECT_FILES, {
+    expectedTenantId: '<workspace-uuid>',
+    expectedProjectId: '<core-project-uuid>',
+    jwksUrl: 'https://<supabase-project>.supabase.co/auth/v1/.well-known/jwks.json',
+    // Optional least-privilege grants; defaults are read/list only.
+    allowedOperations: ['read', 'list'],
+    // Defaults to tenants/<workspace>/projects/<project>/ only.
+    allowedPrefixes: ['tenants/<workspace>/projects/<project>/'],
+    // Optional when the customer Worker also binds the config D1 database.
+    configDatabase: env.CONFIG_DB,
+  });
+```
+
+R2 methods (`get`, `put`, `delete`, `list`) authenticate the request on every
+operation and enforce:
+
+- the same JWT/JWKS/audience/tenant contract as D1;
+- the generated project pin and, when `configDatabase` is supplied, matching
+  `_specy_project_config` values;
+- explicit operation allowlists (`read`/`list` by default);
+- explicit relative key-prefix allowlists (only the project namespace by default);
+- safe keys without absolute paths, backslashes, control characters or `..` segments.
+
+The adapter is a **server-side** primitive. Never expose the bucket, this adapter,
+or raw object bodies to a browser. Shared prefixes and write/delete operations
+require explicit configuration; they are not enabled implicitly.
+
+## Shared guarantees
+
 - JWKS responses are cached for five minutes by default and refreshed once on
   signature failure or key rotation. `fetchFn`, `now`, and `jwksCacheTtlMs` are
   injectable for tests.
-- `listPages` / `getPage` and `listObjects` / `getObject` enforce tenant,
-  publication, entry-grant, and sub-workspace visibility in both SQL and JS.
-  Root objects with `visibility = 'granted'` always require an explicit grant.
-- Object data is projected in the worker, never in the browser. Root members
-  and tenant admins receive full reads; other roles receive the union of their
-  matching `_specy_role_policies.read_paths_json` entries. Empty path sets deny
-  field access by default.
-
-The package performs **no binding-resolution calls to Specy** at runtime. D1 is
-accessed through the native binding supplied by the customer Worker. JWKS is
-the only identity-network dependency and is cached.
-
-## Security notes
-
-- Access checks are not a substitute for keeping the D1 binding server-side.
-  Never expose the native binding or this package's raw database handle to a
-  browser.
-- JWTs are leases, not revocation lists. Suspension and role changes are
-  reflected at the next token mint; use short-lived tokens.
-- Generated adapters must retain `expectedTenantId` and the audience checks.
+- The packages perform no binding-resolution calls to Specy at runtime. JWKS is
+  the only identity-network dependency and is cached.
+- Access checks are not a substitute for keeping native bindings server-side.
+  Never expose a raw D1/R2 handle to a browser.
+- JWTs are leases, not revocation lists. Suspension and role changes are reflected
+  at the next token mint; use short-lived tokens.
+- Generated adapters must retain expected tenant/project IDs and audience checks.
   Removing them is an unsupported and insecure configuration.

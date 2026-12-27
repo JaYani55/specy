@@ -236,7 +236,15 @@ export function getPluginHooks(
   userRoles?: string[],
   tokenClaims?: Record<string, unknown> | null,
 ): PluginHookContribution[] {
-  const hooks = getPlugins(userRoles, tokenClaims).flatMap((plugin) => plugin.hooks ?? []);
+  const hooks = registeredPlugins.flatMap((plugin) => (plugin.hooks ?? []).filter((hook) => {
+    if (hook.requiredRole) {
+      if (!rolesMatch([hook.requiredRole], userRoles)) return false;
+      const requiredClaims = plugin.access?.claims;
+      return !requiredClaims || Object.keys(requiredClaims).length === 0
+        || pluginClaimMatches(plugin.id, requiredClaims, tokenClaims);
+    }
+    return isPluginAccessible(plugin, userRoles, tokenClaims);
+  }));
   if (!target) return hooks;
   return hooks.filter((hook) => hook.target === target);
 }

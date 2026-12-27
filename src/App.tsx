@@ -78,6 +78,8 @@ const VerwaltungUiHooks = lazy(() => import("./pages/VerwaltungUiHooks"));
 const VerwaltungBranding = lazy(() => import("./pages/VerwaltungBranding"));
 const VerwaltungBindings = lazy(() => import("./pages/VerwaltungBindings"));
 const Plugins = lazy(() => import("./pages/Plugins"));
+const Projects = lazy(() => import("./pages/Projects"));
+const ProjectDetail = lazy(() => import("./pages/ProjectDetail"));
 
 /**
  * Suspense boundary for lazy route chunks outside ProtectedRoute (public
@@ -398,6 +400,9 @@ const AppContent = () => {
           <Route path="/specs" element={<Navigate to="/mcp" replace />} />
           <Route path="/specs/new" element={<Navigate to="/mcp/new" replace />} />
           <Route path="/specs/:specSlug" element={<LegacySpecDetailRedirect />} />
+
+          <Route path="/projects" element={<ProtectedRoute requiredRole="user"><Projects /></ProtectedRoute>} />
+          <Route path="/projects/:projectId" element={<ProtectedRoute requiredRole="user"><ProjectDetail /></ProtectedRoute>} />
 
           {/* Admin Routes */}
           <Route path="/admin" element={<ProtectedRoute requiredRole="user"><Verwaltung /></ProtectedRoute>} />

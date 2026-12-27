@@ -40,12 +40,19 @@ const BUDGETS = {
    *  2026-12-26: raised 3,730,000 → 3,770,000 — measured growth (+15,904 bytes)
    *  is Project Resource Bindings: 14,578 bytes for the new lazy
    *  VerwaltungBindings overview chunk and ~1.3 KB for Edge-DB linking/main
-   *  changes. No lost code-split boundary (main and largest-lazy budgets hold). */
-  totalJs: 3_770_000,
+   *  changes. No lost code-split boundary (main and largest-lazy budgets hold).
+   *  2026-12-27: raised 3,770,000 → 4,000,000 — measured total 3,945,185 bytes.
+   *  The PluraDash flowchart adds 198,202 bytes in two lazy chunks (180,061
+   *  canvas + 18,141 page/list); the eager chunk is 1,118,234 bytes and remains
+   *  below its existing ceiling. No layout engine was added. A dedicated lazy
+   *  flowchart ceiling below prevents unreviewed growth in this feature. */
+  totalJs: 4_000_000,
   /** Largest single eager chunk (index-*.js = main/auth shell + shared UI + plugin registry contribution). Measured: 1,049 KB. */
   mainChunk: 1_150_000,
   /** Largest lazy chunk. Measured: PageBuilderPage 559 KB (Tiptap/dnd-kit cluster). */
   largestLazyChunk: 650_000,
+  /** PluraDash React Flow canvas only (page/list fallback is a separate chunk). Measured: 180,061 bytes. */
+  bindingsFlowchartChunk: 200_000,
   /** Minimum number of JS chunks — proves route-level splitting is active. */
   minChunks: 20,
 };
@@ -104,6 +111,21 @@ describe('frontend bundle budget (Phase 1, needs `npm run build` first)', () => 
       `budget ${(BUDGETS.largestLazyChunk / 1024).toFixed(0)} KB — ` +
       'split the page or move heavy deps into manualChunks',
     );
+  });
+
+  it('keeps React Flow out of the eager chunk and within its dedicated lazy ceiling', { skip: skipWithoutBuild }, () => {
+    const main = jsChunks
+      .filter((c) => c.name.startsWith('index-'))
+      .sort((a, b) => b.size - a.size)[0];
+    const flowchart = jsChunks.find((c) => /^BindingsFlowchart-(?!Page)/.test(c.name));
+    assert.ok(main, 'no index-*.js main chunk found');
+    assert.ok(flowchart, 'no lazy BindingsFlowchart chunk found');
+    assert.ok(
+      flowchart.size <= BUDGETS.bindingsFlowchartChunk,
+      `flowchart chunk ${flowchart.name} is ${flowchart.size} bytes, budget ${BUDGETS.bindingsFlowchartChunk}`,
+    );
+    const mainSource = readFileSync(path.join(assetsDir, main.name), 'utf8');
+    assert.doesNotMatch(mainSource, /react-flow__|@xyflow|ReactFlowProvider/);
   });
 
   it('App.tsx routes stay lazy: no static page imports besides NotFound', { skip: skipWithoutBuild }, () => {

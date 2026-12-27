@@ -137,6 +137,7 @@ async function resolveSecrets(
       actor: ctx.actor,
       tenantId: row.tenant_id,
       projectKey: row.project_key,
+      projectId: row.project_id ?? undefined,
       target,
     }, row));
   if (!secrets || typeof secrets !== 'object' || Array.isArray(secrets)) {
@@ -159,14 +160,17 @@ export async function compileProjectBindings(
   options: CompileOptions = {},
 ): Promise<CompiledProject> {
   const deps = await resolveDependencies(options.deps);
-  if (target.tenant_id !== tenantId || target.project_key !== projectKey) {
-    throw new BindingValidationError('Deploy-Ziel und Projektidentität stimmen nicht überein.', 403, 'target_tenant_mismatch');
+  if (target.tenant_id !== tenantId
+    || !target.project_id
+    || (target.project_id !== projectKey && target.project_key !== projectKey)) {
+    throw new BindingValidationError('Deploy-Ziel und Core-Projektidentität stimmen nicht überein.', 403, 'target_tenant_mismatch');
   }
+  const projectId = target.project_id;
   if (target.status !== 'ready') {
     throw new BindingValidationError('Deploy-Ziel ist nicht bereit.', 409, 'deploy_target_not_ready');
   }
   const targetProvider = await deps.deployTargetProvider(target.deploy_target_key);
-  const drift = await deps.reconcile(ctx, tenantId, projectKey, manifest);
+  const drift = await deps.reconcile(ctx, tenantId, projectId, manifest);
   if (!drift.ready) {
     throw new BindingValidationError(`Binding-Manifest ist nicht konsistent: ${canonicalJson(drift)}`, 409, 'manifest_drift');
   }
@@ -181,7 +185,7 @@ export async function compileProjectBindings(
     throw new BindingValidationError('Trusted Baseline hat sich seit der Freigabe verändert.', 409, 'baseline_drift');
   }
   const packageBaseline = scrubBaseline(target.target_config.packageBaseline ?? {
-    name: projectKey,
+    name: projectId,
     private: true,
     type: 'module',
     dependencies: {},
@@ -198,7 +202,7 @@ export async function compileProjectBindings(
     throw new BindingValidationError(`compilerOwnedPaths muss ${RECEIPT_PATH} enthalten.`, 409, 'compiler_paths_invalid');
   }
 
-  const rows = (await deps.listRows(ctx, tenantId, projectKey))
+  const rows = (await deps.listRows(ctx, tenantId, projectId))
     .filter((row) => row.status === 'ready')
     .sort((left, right) => left.handle.localeCompare(right.handle));
   const generatedFiles: Record<string, string> = {};
@@ -225,10 +229,14 @@ export async function compileProjectBindings(
         signal,
         actor: ctx.actor,
         tenantId,
-        projectKey,
+        projectKey: row.project_key,
+        projectId,
         target,
       }, row));
     validateResolved(row, resolved);
+    if (resolved.projectId !== projectId) {
+      throw new BindingValidationError(`Anbieter '${row.provider_key}' lieferte eine abweichende Core-Projektidentität.`, 409, 'resolved_identity_mismatch');
+    }
     const artifacts = await withBindingTimeout(callSignal, 5_000, (signal) =>
       provider.compileArtifacts!(resolved, {
         target,
@@ -293,7 +301,8 @@ export async function compileProjectBindings(
         signal,
         actor: ctx.actor,
         tenantId,
-        projectKey,
+        projectKey: projectId,
+        projectId,
       }, target, secrets));
   }
 
@@ -302,11 +311,12 @@ export async function compileProjectBindings(
     : `${rows.map((row) => `export { createBinding as ${row.handle} } from './bindings/${row.handle}';`).join('\n')}\n`;
 
   const receiptBase = {
-    version: 1 as const,
-    compilerVersion: 1 as const,
+    version: 2 as const,
+    compilerVersion: 2 as const,
     targetKey: target.deploy_target_key,
     tenantId,
-    projectKey,
+    projectKey: projectId,
+    projectId,
     baselineHash,
     packageBaselineHash,
     bindings: receiptBindings,

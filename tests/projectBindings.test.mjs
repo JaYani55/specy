@@ -47,6 +47,7 @@ function fakeProvider(overrides = {}) {
     beginVerification: async () => ({ generation: 1 }),
     verifyBinding: async () => ({ status: 'ready', revision: 'v1:db-1:1' }),
     resolveForDeploy: async (_ctx, row) => ({
+      projectId: row.project_id ?? _ctx.projectId,
       handle: row.handle,
       kind: row.kind,
       providerKey: row.provider_key,
@@ -81,6 +82,7 @@ const target = {
   id: 'target-1',
   tenant_id: 'tenant-1',
   project_key: 'project-1',
+  project_id: 'project-1',
   deploy_target_key: 'core.git',
   target_config: {
     baseline: { name: 'app', d1_databases: [] },
@@ -98,6 +100,7 @@ const row = {
   id: 'binding-1',
   tenant_id: 'tenant-1',
   project_key: 'project-1',
+  project_id: 'project-1',
   handle: 'APP_DB',
   kind: 'sql',
   provider_key: 'core.fake',
@@ -230,9 +233,10 @@ test('compiler produces deterministic native artifacts and stable receipts acros
   const second = await compileProjectBindings(systemContext, 'tenant-1', 'project-1', target, manifest, { deps: deps(provider) });
   assert.equal(first.receipt.receiptHash, second.receipt.receiptHash);
   assert.deepEqual(first.generatedFiles, second.generatedFiles);
-  assert.equal(first.receipt.compilerVersion, 1);
+  assert.equal(first.receipt.compilerVersion, 2);
+  assert.equal(first.receipt.projectId, 'project-1');
   assert.equal(first.wranglerConfig.d1_databases[0].database_id, 'db-1');
-  assert.ok(first.generatedFiles['.specy/generated/compilation-receipt.json'].includes('"compilerVersion": 1'));
+  assert.ok(first.generatedFiles['.specy/generated/compilation-receipt.json'].includes('"compilerVersion": 2'));
   assert.deepEqual(await verifyCompilationReceipt(systemContext, 'tenant-1', 'project-1', target, manifest, first.receipt, { deps: deps(provider) }), first.receipt);
 });
 
@@ -241,11 +245,11 @@ test('compiler emits the central runtime index and deterministic package depende
   const compile = provider.compileArtifacts;
   provider.compileArtifacts = async (resolved) => ({
     ...await compile(resolved),
-    packageJsonPatch: { dependencies: { '@specy/edge-runtime': '0.1.0' } },
+    packageJsonPatch: { dependencies: { '@specy/edge-runtime': '0.2.0' } },
   });
   const compiled = await compileProjectBindings(systemContext, 'tenant-1', 'project-1', target, manifest, { deps: deps(provider) });
   assert.ok(compiled.generatedFiles['.specy/generated/runtime.ts'].includes('export { createBinding as APP_DB }'));
-  assert.ok(compiled.generatedFiles['package.json'].includes('"@specy/edge-runtime": "0.1.0"'));
+  assert.ok(compiled.generatedFiles['package.json'].includes('"@specy/edge-runtime": "0.2.0"'));
   assert.equal(compiled.receipt.packageBaselineHash.length, 64);
 });
 
@@ -253,6 +257,7 @@ test('artifact-affecting revision drift is rejected as stale-bindings', async ()
   const provider = fakeProvider();
   const first = await compileProjectBindings(systemContext, 'tenant-1', 'project-1', target, manifest, { deps: deps(provider) });
   provider.resolveForDeploy = async (_ctx, row) => ({
+    projectId: row.project_id ?? _ctx.projectId,
     handle: row.handle,
     kind: row.kind,
     providerKey: row.provider_key,

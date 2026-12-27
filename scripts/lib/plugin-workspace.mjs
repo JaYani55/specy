@@ -33,8 +33,10 @@ const WRANGLER_BINDING_TYPES = [
   'secrets_store_secrets',
 ];
 
-function stripExtension(filePath) {
-  return filePath.replace(/\.[^.]+$/, '');
+function importPath(filePath) {
+  // Vite accepts explicit TypeScript extensions and Node's direct TS tests
+  // require them. Keep .ts/.tsx instead of stripping them from generated imports.
+  return /\.[cm]?tsx?$/.test(filePath) ? filePath : filePath.replace(/\.[^.]+$/, '');
 }
 
 function toImportVariable(dirName, suffix = 'Plugin') {
@@ -272,7 +274,7 @@ export function rebuildWorkspacePluginArtifacts() {
 
   const registryImports = plugins
     .filter((plugin) => existsSync(join(plugin.dir, plugin.entrypoint)))
-    .map((plugin, index) => `import plugin${index} from '../../plugins/${plugin.dirName}/${stripExtension(plugin.entrypoint)}';`)
+    .map((plugin, index) => `import plugin${index} from '../../plugins/${plugin.dirName}/${importPath(plugin.entrypoint)}';`)
     .join('\n');
   const registryItems = plugins
     .filter((plugin) => existsSync(join(plugin.dir, plugin.entrypoint)))
@@ -297,7 +299,7 @@ export default registeredPlugins;
 
   const uiHooksImports = plugins
     .filter((plugin) => existsSync(join(plugin.dir, plugin.entrypoint)))
-    .map((plugin, index) => `import plugin${index} from '../../plugins/${plugin.dirName}/${stripExtension(plugin.entrypoint)}';`)
+    .map((plugin, index) => `import plugin${index} from '../../plugins/${plugin.dirName}/${importPath(plugin.entrypoint)}';`)
     .join('\n');
   const uiHooksItems = plugins
     .filter((plugin) => existsSync(join(plugin.dir, plugin.entrypoint)))
@@ -322,7 +324,7 @@ export default registeredHooks;
 
   const routePlugins = plugins.filter((plugin) => plugin.apiEntrypoint && existsSync(join(plugin.dir, plugin.apiEntrypoint)));
   const routeImports = routePlugins
-    .map((plugin) => `import ${toImportVariable(plugin.dirName)} from '../plugins/${plugin.dirName}/${stripExtension(plugin.apiEntrypoint)}';`)
+    .map((plugin) => `import ${toImportVariable(plugin.dirName)} from '../plugins/${plugin.dirName}/${importPath(plugin.apiEntrypoint)}';`)
     .join('\n');
   const routeMounts = routePlugins
     .map((plugin) => `  app.route('/api/plugin/${plugin.id}', ${toImportVariable(plugin.dirName)});`)
@@ -367,7 +369,7 @@ export function getRegisteredPluginMetadata(): RegisteredPluginMetadata[] {
 
   const apiHookPlugins = plugins.filter((plugin) => plugin.apiHooksEntrypoint && existsSync(join(plugin.dir, plugin.apiHooksEntrypoint)));
   const apiHookImports = apiHookPlugins
-    .map((plugin) => `import ${toImportVariable(plugin.dirName, 'Hooks')} from '../plugins/${plugin.dirName}/${stripExtension(plugin.apiHooksEntrypoint)}';`)
+    .map((plugin) => `import ${toImportVariable(plugin.dirName, 'Hooks')} from '../plugins/${plugin.dirName}/${importPath(plugin.apiHooksEntrypoint)}';`)
     .join('\n');
   const apiHookItems = apiHookPlugins
     .map((plugin) => `  ...${toImportVariable(plugin.dirName, 'Hooks')}.map((h) => ({ ...h, pluginId: ${JSON.stringify(plugin.dirName)} })),`)

@@ -46,3 +46,14 @@ export const KNOWLEDGE_BASE_AFTER_CREATE_HOOK = 'knowledgeBase.entity.afterCreat
  * surface is currently provided via plugin routes/admin sections instead.
  */
 export const WORKSPACE_ORGANIZATION_HOOK = 'workspace.organization';
+
+/**
+ * Core hook target: `projects.sections`
+ * Scope: ui · Kind: transform · Status: wired
+ * Dispatch: src/components/projects/ProjectSections.tsx
+ * Context: ProjectsSectionsHookContext — { project, capabilities, sections }
+ *
+ * Build-time trusted React configuration cards for the Core project detail page.
+ * This is not a runtime tier slot and never exposes service-role clients or secrets.
+ */
+export const PROJECTS_SECTIONS_HOOK = 'projects.sections';

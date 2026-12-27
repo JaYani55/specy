@@ -1,5 +1,5 @@
-import { createSupabaseAdminClient, type Env } from './supabase';
-import type { VerifiedAuthSession } from './auth';
+import { createSupabaseAdminClient, type Env } from './supabase.ts';
+import type { VerifiedAuthSession } from './auth.ts';
 import {
   collectBindingProviders,
   requireBindingProvider,
@@ -11,11 +11,14 @@ import {
   type LiveBindingStatus,
   type ProjectBindingRow,
   type ProviderCallContext,
-} from './bindingHooks';
+} from './bindingHooks.ts';
 import {
   requireDeployTargetProvider,
   type ProjectDeployTargetRow,
-} from './deployTargetHooks';
+} from './deployTargetHooks.ts';
+import { getProjectCapabilities, assertProjectCapability } from './projectAuthz.ts';
+import { requireActiveProject, resolveCoreProject } from './projectIdentity.ts';
+import type { ProjectCapability } from './projectTypes.ts';
 import {
   assertHandle,
   assertNoSensitiveData,
@@ -32,7 +35,7 @@ import {
   scrubBaseline,
   sha256Hex,
   withBindingTimeout,
-} from './bindingValidation';
+} from './bindingValidation.ts';
 
 export interface BindingServiceContext {
   env: Env;
@@ -43,6 +46,7 @@ export interface BindingServiceContext {
 export interface CreateProjectBindingInput {
   tenantId: string;
   projectKey: string;
+  projectId?: string;
   handle: string;
   kind: BindingKind;
   providerKey: string;
@@ -69,6 +73,7 @@ export interface BindingStatusPatch {
 
 export interface BindingListFilter {
   tenantId?: string;
+  projectId?: string;
   providerKey?: string;
   kind?: BindingKind;
   status?: BindingStatus;
@@ -89,6 +94,7 @@ export interface ManifestDrift {
 export interface ReconcileDeployTargetInput {
   tenantId: string;
   projectKey: string;
+  projectId?: string;
   deployTargetKey: string;
   targetConfig: Record<string, unknown>;
   isDefault: boolean;
@@ -107,7 +113,12 @@ function providerContext(ctx: BindingServiceContext): ProviderCallContext {
   };
 }
 
-function userAuth(ctx: BindingServiceContext, tenantId: string, superAdminOnly = false): VerifiedAuthSession {
+async function userAuth(
+  ctx: BindingServiceContext,
+  tenantId: string,
+  superAdminOnly = false,
+  capability: ProjectCapability = 'resourcesManage',
+): Promise<VerifiedAuthSession> {
   if (ctx.actor.kind !== 'user') {
     throw new BindingValidationError('Benutzerkontext erforderlich.', 403, 'user_context_required');
   }
@@ -115,13 +126,14 @@ function userAuth(ctx: BindingServiceContext, tenantId: string, superAdminOnly =
   if (!hasRootConsoleSession(auth)) {
     throw new BindingValidationError('Eine aktuelle Root-Konsolen-Sitzung ist erforderlich.', 403, 'console_scope_required');
   }
-  const isSuperAdmin = auth.roles.includes('super-admin');
-  if (superAdminOnly && !isSuperAdmin) {
-    throw new BindingValidationError('Super-Admin-Berechtigung erforderlich.', 403, 'super_admin_required');
+  if (superAdminOnly) {
+    if (!auth.roles.includes('super-admin')) {
+      throw new BindingValidationError('Super-Admin-Berechtigung erforderlich.', 403, 'super_admin_required');
+    }
+    return auth;
   }
-  if (!superAdminOnly && !isSuperAdmin && (!auth.isTenantAdmin || auth.tenantId !== tenantId)) {
-    throw new BindingValidationError('Nur Workspace-Administratoren des eigenen Arbeitsbereichs dürfen diese Bindung verwalten.', 403, 'tenant_admin_required');
-  }
+  const capabilities = await getProjectCapabilities(ctx.env, auth, tenantId);
+  assertProjectCapability(capabilities, capability);
   return auth;
 }
 
@@ -135,48 +147,28 @@ function assertSystemProvider(ctx: BindingServiceContext, providerKey: string): 
   assertSafeText(ctx.actor.reason, 'system reason');
 }
 
-function assertReadWriteActor(ctx: BindingServiceContext, tenantId: string): void {
+async function assertReadWriteActor(ctx: BindingServiceContext, tenantId: string): Promise<void> {
   if (ctx.actor.kind === 'system') {
     assertSafeText(ctx.actor.reason, 'system reason');
     return;
   }
-  userAuth(ctx, tenantId);
+  await userAuth(ctx, tenantId);
 }
 
-/** Deploy compilation also accepts root-scoped OAuth agents; config writes do not. */
-function assertDeployActor(ctx: BindingServiceContext, tenantId: string): void {
+/** Deploy compilation requires the explicit projects.deploy capability. */
+async function assertDeployActor(ctx: BindingServiceContext, tenantId: string): Promise<void> {
   if (ctx.actor.kind === 'system') {
     assertSafeText(ctx.actor.reason, 'system reason');
     return;
   }
-  const auth = ctx.actor.auth;
-  if (auth.legacyClaims) {
-    const allowed = auth.subTenantId === null && (
-      auth.roles.includes('super-admin') || auth.tenantId === tenantId
-    );
-    if (!allowed) {
-      throw new BindingValidationError('Legacy deploy session has insufficient tenant scope.', 403, 'console_scope_required');
-    }
-    return;
-  }
-  if (auth.subTenantId === null && auth.roles.includes('super-admin')
-    && auth.audiences.includes('specy-console')) {
-    return;
-  }
-  // Existing sync routes authorize repository access through RLS. Deploy reads
-  // and compilation preserve that root-member/agent access; config writes and
-  // binding mutations use the stricter userAuth() path above.
-  if (auth.subTenantId === null && auth.tenantId === tenantId
-    && (auth.audiences.includes('specy-console') || auth.audiences.includes('specy-mcp'))) {
-    return;
-  }
-  userAuth(ctx, tenantId);
+  await userAuth(ctx, tenantId, false, 'deploy');
 }
 
 export function toBindingVerificationTarget(row: ProjectBindingRow): BindingVerificationTarget {
   return {
     tenantId: row.tenant_id,
     projectKey: row.project_key,
+    projectId: row.project_id ?? undefined,
     handle: row.handle,
     kind: row.kind,
     providerKey: row.provider_key,
@@ -225,9 +217,15 @@ export async function createProjectBinding(
   ctx: BindingServiceContext,
   input: CreateProjectBindingInput,
 ): Promise<ProjectBindingRow> {
-  const auth = userAuth(ctx, input.tenantId);
+  const auth = await userAuth(ctx, input.tenantId, false, 'resourcesManage');
   const tenantId = input.tenantId;
-  const projectKey = assertProjectKey(input.projectKey);
+  const requestedProjectKey = assertProjectKey(input.projectKey);
+  const project = requireActiveProject(await resolveCoreProject(
+    ctx.env,
+    tenantId,
+    input.projectId ?? requestedProjectKey,
+  ));
+  const projectKey = project.legacy_key ?? project.id;
   const handle = assertHandle(input.handle);
   const providerKey = assertProviderKey(input.providerKey);
   const provider = await requireBindingProvider(providerKey);
@@ -258,7 +256,7 @@ export async function createProjectBinding(
     .from('project_bindings')
     .select('*')
     .eq('tenant_id', tenantId)
-    .eq('project_key', projectKey)
+    .eq('project_id', project.id)
     .eq('handle', handle)
     .neq('status', 'detached');
   if (handleError) throw mapRpcError(handleError, 'Binding-Vorkonfliktprüfung fehlgeschlagen.');
@@ -292,6 +290,7 @@ export async function createProjectBinding(
   const target: BindingVerificationTarget = {
     tenantId,
     projectKey,
+    projectId: project.id,
     handle,
     kind: input.kind,
     providerKey,
@@ -316,9 +315,9 @@ export async function createProjectBinding(
   }
 
   const now = new Date().toISOString();
-  const { data: createdId, error: createError } = await admin.rpc('create_project_binding', {
+  const { data: createdId, error: createError } = await admin.rpc('create_core_project_binding', {
+    p_project_id: project.id,
     p_tenant_id: tenantId,
-    p_project_key: projectKey,
     p_handle: handle,
     p_kind: input.kind,
     p_provider_key: providerKey,
@@ -350,7 +349,7 @@ export async function updateProjectBindingStatus(
   if (ctx.actor.kind === 'system') {
     assertSystemProvider(ctx, providerKey);
   } else {
-    userAuth(ctx, tenantId);
+    await userAuth(ctx, tenantId, false, 'resourcesManage');
   }
   const mode = patch.mode ?? 'provider_sync';
   if (!['provider_sync', 'explicit_verify'].includes(mode)) {
@@ -387,7 +386,8 @@ export async function verifyProjectBinding(
   bindingId: string,
 ): Promise<ProjectBindingRow> {
   const row = await getBindingRow(ctx.env, bindingId);
-  userAuth(ctx, row.tenant_id, true);
+  await userAuth(ctx, row.tenant_id, false, 'resourcesManage');
+  if (row.project_id) requireActiveProject(await resolveCoreProject(ctx.env, row.tenant_id, row.project_id));
   if (row.status === 'detached') {
     throw new BindingValidationError('Detached Bindings sind unveränderliche Historie und können nicht reaktiviert werden.', 409, 'detached_immutable');
   }
@@ -434,7 +434,9 @@ export async function detachProjectBinding(
   reason: string,
 ): Promise<ProjectBindingRow> {
   const row = await getBindingRow(ctx.env, bindingId);
-  userAuth(ctx, row.tenant_id, true);
+  await userAuth(ctx, row.tenant_id, false, 'resourcesManage');
+  // Detach remains available in the archived delete saga and never deletes the
+  // external resource. Verification and creation still require an active project.
   if (row.status === 'detached') return row;
   const safeReason = assertSafeText(reason, 'reason');
   await updateProjectBindingStatus(ctx, {
@@ -455,7 +457,8 @@ export async function listProjectBindings(
   ctx: BindingServiceContext,
   filter: BindingListFilter = {},
 ): Promise<{ rows: ProjectBindingRow[]; total: number }> {
-  userAuth(ctx, filter.tenantId ?? '', true);
+  if (filter.tenantId) await userAuth(ctx, filter.tenantId, false, 'resourcesRead');
+  else await userAuth(ctx, '', true);
   const env = ctx.env;
   const limit = Math.min(Math.max(filter.limit ?? 50, 1), 100);
   const offset = Math.max(filter.offset ?? 0, 0);
@@ -464,6 +467,7 @@ export async function listProjectBindings(
     .order('created_at', { ascending: false })
     .range(offset, offset + limit - 1);
   if (filter.tenantId) query = query.eq('tenant_id', assertProjectKey(filter.tenantId));
+  if (filter.projectId) query = query.eq('project_id', filter.projectId);
   if (filter.providerKey) query = query.eq('provider_key', assertProviderKey(filter.providerKey));
   if (filter.kind) query = query.eq('kind', filter.kind);
   if (filter.status) query = query.eq('status', filter.status);
@@ -480,10 +484,10 @@ export async function listProjectBindings(
 
 export async function listDeployTargets(
   ctx: BindingServiceContext,
-  filter: { tenantId?: string; projectKey?: string; deployTargetKey?: string; status?: string; limit?: number; offset?: number } = {},
+  filter: { tenantId?: string; projectId?: string; projectKey?: string; deployTargetKey?: string; status?: string; limit?: number; offset?: number } = {},
 ): Promise<{ rows: ProjectDeployTargetRow[]; total: number }> {
-  if (filter.tenantId) userAuth(ctx, filter.tenantId);
-  else if (ctx.actor.kind === 'user') userAuth(ctx, '', true);
+  if (filter.tenantId) await userAuth(ctx, filter.tenantId, false, 'resourcesRead');
+  else if (ctx.actor.kind === 'user') await userAuth(ctx, '', true);
   else assertSafeText(ctx.actor.reason, 'system reason');
   const env = ctx.env;
   const limit = Math.min(Math.max(filter.limit ?? 100, 1), 200);
@@ -493,7 +497,16 @@ export async function listDeployTargets(
     .order('created_at', { ascending: false })
     .range(offset, offset + limit - 1);
   if (filter.tenantId) query = query.eq('tenant_id', assertProjectKey(filter.tenantId));
-  if (filter.projectKey) query = query.eq('project_key', assertProjectKey(filter.projectKey));
+  if (filter.projectKey) {
+    const requestedKey = assertProjectKey(filter.projectKey);
+    if (filter.tenantId) {
+      const project = await resolveCoreProject(ctx.env, filter.tenantId, requestedKey);
+      query = query.eq('project_id', project.id);
+    } else {
+      query = query.eq('project_key', requestedKey);
+    }
+  }
+  if (filter.projectId) query = query.eq('project_id', filter.projectId);
   if (filter.deployTargetKey) query = query.eq('deploy_target_key', assertProviderKey(filter.deployTargetKey));
   if (filter.status) query = query.eq('status', filter.status);
   const { data, error, count } = await query;
@@ -505,8 +518,15 @@ export async function reconcileProjectDeployTarget(
   ctx: BindingServiceContext,
   input: ReconcileDeployTargetInput,
 ): Promise<ProjectDeployTargetRow> {
-  userAuth(ctx, input.tenantId);
-  const projectKey = assertProjectKey(input.projectKey);
+  await userAuth(ctx, input.tenantId, false, 'resourcesManage');
+  const requestedProjectKey = assertProjectKey(input.projectKey);
+  const project = await resolveCoreProject(
+    ctx.env,
+    input.tenantId,
+    input.projectId ?? requestedProjectKey,
+  );
+  if (input.status !== 'disabled') requireActiveProject(project);
+  const projectKey = project.legacy_key ?? project.id;
   const targetKey = assertProviderKey(input.deployTargetKey);
   const provider = await requireDeployTargetProvider(targetKey);
   const config = provider.targetConfigSchema.parse(input.targetConfig) as Record<string, unknown>;
@@ -525,9 +545,9 @@ export async function reconcileProjectDeployTarget(
   const packageBaselineHash = await sha256Hex(canonicalJson(packageBaseline));
   const normalizedConfig = { ...config, baseline, baselineHash, packageBaseline, packageBaselineHash };
   const admin = await createSupabaseAdminClient(ctx.env);
-  const { data: targetId, error } = await admin.rpc('reconcile_project_deploy_target', {
+  const { data: targetId, error } = await admin.rpc('reconcile_core_project_deploy_target', {
+    p_project_id: project.id,
     p_tenant_id: input.tenantId,
-    p_project_key: projectKey,
     p_deploy_target_key: targetKey,
     p_target_config: normalizedConfig,
     p_is_default: input.isDefault,
@@ -543,13 +563,14 @@ export async function reconcileManifestIntents(
   projectKey: string,
   manifestInput: unknown,
 ): Promise<ManifestDrift> {
-  assertDeployActor(ctx, tenantId);
+  await assertDeployActor(ctx, tenantId);
+  const project = requireActiveProject(await resolveCoreProject(ctx.env, tenantId, projectKey));
   const manifest = parseBindingsManifest(manifestInput);
   const registry: BindingProviderRegistry = await collectBindingProviders();
   if (registry.errors.length > 0) throw new BindingValidationError(registry.errors.join('; '), 409, 'provider_registry_invalid');
   const admin = await createSupabaseAdminClient(ctx.env);
   const { data, error } = await admin.from('project_bindings').select('*')
-    .eq('tenant_id', tenantId).eq('project_key', projectKey).limit(1000);
+    .eq('tenant_id', tenantId).eq('project_id', project.id).limit(1000);
   if (error) throw new BindingValidationError(safeErrorMessage(error, 'Manifest-Abgleich fehlgeschlagen.'), 500, 'manifest_reconcile_failed');
   const rows = (data ?? []).map(asBindingRow);
   const byHandle = new Map(rows.map((row) => [row.handle, row]));
@@ -585,16 +606,17 @@ export async function reconcileManifestIntents(
   return drift;
 }
 
-/** Deploy-scoped reads; unlike overview lists these also allow root OAuth agents. */
+/** Deploy-scoped reads require projects.deploy and an active Core project. */
 export async function listProjectBindingsForDeploy(
   ctx: BindingServiceContext,
   tenantId: string,
   projectKey: string,
 ): Promise<ProjectBindingRow[]> {
-  assertDeployActor(ctx, tenantId);
+  await assertDeployActor(ctx, tenantId);
+  const project = requireActiveProject(await resolveCoreProject(ctx.env, tenantId, projectKey));
   const admin = await createSupabaseAdminClient(ctx.env);
   const { data, error } = await admin.from('project_bindings').select('*')
-    .eq('tenant_id', tenantId).eq('project_key', projectKey).limit(1000);
+    .eq('tenant_id', tenantId).eq('project_id', project.id).limit(1000);
   if (error) throw new BindingValidationError(safeErrorMessage(error, 'Deploy-Bindings konnten nicht geladen werden.'), 500, 'deploy_binding_list_failed');
   return (data ?? []).map(asBindingRow);
 }
@@ -605,10 +627,11 @@ export async function getDeployTargetForCompile(
   projectKey: string,
   deployTargetKey: string,
 ): Promise<ProjectDeployTargetRow> {
-  assertDeployActor(ctx, tenantId);
+  await assertDeployActor(ctx, tenantId);
+  const project = requireActiveProject(await resolveCoreProject(ctx.env, tenantId, projectKey));
   const admin = await createSupabaseAdminClient(ctx.env);
   const { data, error } = await admin.from('project_deploy_targets').select('*')
-    .eq('tenant_id', tenantId).eq('project_key', projectKey)
+    .eq('tenant_id', tenantId).eq('project_id', project.id)
     .eq('deploy_target_key', deployTargetKey).maybeSingle();
   if (error) throw new BindingValidationError(safeErrorMessage(error, 'Deploy-Ziel konnte nicht geladen werden.'), 500, 'deploy_target_read_failed');
   if (!data) throw new BindingValidationError('Deploy-Ziel nicht gefunden.', 404, 'deploy_target_not_found');
@@ -622,7 +645,8 @@ export async function markDeployTargetDeployed(
   deployedAt = new Date().toISOString(),
 ): Promise<ProjectDeployTargetRow> {
   const target = await getDeployTargetRow(ctx.env, targetId);
-  assertDeployActor(ctx, target.tenant_id);
+  await assertDeployActor(ctx, target.tenant_id);
+  if (target.project_id) requireActiveProject(await resolveCoreProject(ctx.env, target.tenant_id, target.project_id));
   const admin = await createSupabaseAdminClient(ctx.env);
   const { error } = await admin.from('project_deploy_targets')
     .update({ last_deployed_at: deployedAt })
@@ -638,7 +662,7 @@ export async function countLiveBindingResources(
 ): Promise<number> {
   const key = assertProviderKey(providerKey);
   if (ctx.actor.kind === 'system') assertSystemProvider(ctx, key);
-  else userAuth(ctx, '', true);
+  else await userAuth(ctx, '', true);
   const admin = await createSupabaseAdminClient(ctx.env);
   const { data, error } = await admin.from('project_bindings')
     .select('provider_resource_id').eq('provider_key', key).neq('status', 'detached');
@@ -648,7 +672,7 @@ export async function countLiveBindingResources(
 
 /** Returns all rows for overview aggregation; callers must be super-admin. */
 export async function listAllBindingStatusRows(ctx: BindingServiceContext): Promise<ProjectBindingRow[]> {
-  userAuth(ctx, '', true);
+  await userAuth(ctx, '', true);
   const admin = await createSupabaseAdminClient(ctx.env);
   const { data, error } = await admin.from('project_bindings').select('*').limit(10_000);
   if (error) throw new BindingValidationError(safeErrorMessage(error, 'Binding-Übersicht fehlgeschlagen.'), 500, 'binding_overview_failed');

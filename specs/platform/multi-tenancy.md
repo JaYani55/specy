@@ -1360,6 +1360,21 @@ Recommended next steps:
 
 ---
 
+## Project Scope Is Not a Third Tenancy Layer (2026-12-27)
+
+`public.projects` and nullable `project_id` columns organize content and resource
+synchronization inside the existing workspace boundary. `tenant_id` remains the
+isolation key. For tenant-owned rows, `project_id IS NULL` means workspace-shared;
+it does not mean public or cross-workspace access. Global/system rows remain
+distinct and cannot be assigned to a project.
+
+Existing membership, sub-workspace, ownership, entry-grant, object-projection and
+publish-token checks remain authoritative. Project capabilities govern only
+project metadata/resource APIs and require active root membership plus live
+support grants. Composite project/tenant foreign keys are restrictive, so project
+deletion cannot silently turn owned content into shared content. See
+[`core-projects.md`](core-projects.md) for the complete contract.
+
 ## Final Note
 
 This change set is intentionally conservative where ownership is ambiguous and intentionally strict where secrets or system configuration are concerned.

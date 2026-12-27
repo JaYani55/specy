@@ -10,18 +10,23 @@ export interface D1DatabaseLike {
   prepare(query: string): D1PreparedStatementLike;
 }
 
-export interface SpecyD1BindingOptions {
+export interface SpecyAuthOptions {
   expectedTenantId: string;
   jwksUrl: string;
-  specyApiOrigin?: string;
   jwksCacheTtlMs?: number;
   fetchFn?: typeof fetch;
   now?: () => number;
 }
 
+export interface SpecyD1BindingOptions extends SpecyAuthOptions {
+  expectedProjectId: string;
+  specyApiOrigin?: string;
+}
+
 export interface SpecyIdentity {
   userId: string;
   tenantId: string;
+  projectId?: string;
   subTenantId: string | null;
   tenantRoles: string[];
   isTenantAdmin: boolean;
@@ -33,11 +38,12 @@ export interface SpecyIdentity {
 interface EntityRow {
   id: string;
   tenant_id: string;
+  project_id?: string | null;
   sub_tenant_id: string | null;
   visibility?: string | null;
   requires_auth?: boolean | number | null;
   api_enabled?: boolean | number | null;
-  status?: string | null;
+  status: string;
   data?: unknown;
   [key: string]: unknown;
 }
@@ -110,9 +116,8 @@ function base64UrlJson(value: string): Record<string, unknown> {
 }
 
 function stringClaim(claims: Record<string, unknown>, key: string): string | null {
-  return typeof claims[key] === 'string' && (claims[key] as string).length > 0
-    ? claims[key] as string
-    : null;
+  const value = claims[key];
+  return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
 function stringArrayClaim(claims: Record<string, unknown>, key: string): string[] {
@@ -126,117 +131,19 @@ function audienceClaim(claims: Record<string, unknown>): string[] {
   return [...custom, ...(typeof standard === 'string' ? [standard] : stringArrayClaim(claims, 'aud'))];
 }
 
-function pointerEscape(value: string): string {
-  return value.replace(/~/g, '~0').replace(/\//g, '~1');
-}
-
-function fullyCovered(target: string, paths: string[]): boolean {
-  return paths.some((path) => path === '' || path === '/' || target === path || target.startsWith(`${path}/`));
-}
-
-function overlaps(target: string, paths: string[]): boolean {
-  return paths.some((path) => path === '' || path === '/' || target === path
-    || target.startsWith(`${path}/`) || path.startsWith(`${target}/`));
-}
-
-/** Recursive JSON-pointer read projection; uncovered object keys are omitted. */
-export function projectByReadPaths<T>(value: T, paths: string[], base = ''): T | undefined {
-  if (value === null || value === undefined) return value;
-  if (fullyCovered(base, paths)) return value;
-  if (Array.isArray(value)) {
-    const result: unknown[] = [];
-    value.forEach((entry, index) => {
-      const child = `${base}/${index}`;
-      if (fullyCovered(child, paths)) result.push(entry);
-      else if (overlaps(child, paths)) {
-        const projected = projectByReadPaths(entry, paths, child);
-        if (projected !== undefined) result.push(projected);
-      }
-    });
-    return result as T;
-  }
-  if (typeof value === 'object') {
-    const result: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      const child = `${base}/${pointerEscape(key)}`;
-      if (fullyCovered(child, paths)) result[key] = entry;
-      else if (overlaps(child, paths)) {
-        const projected = projectByReadPaths(entry, paths, child);
-        if (projected !== undefined) result[key] = projected;
-      }
-    }
-    return result as T;
-  }
-  return undefined;
-}
-
-function parseJsonData(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-  try {
-    return JSON.parse(value) as unknown;
-  } catch {
-    throw new SpecyDataError('Mirrored JSON data is malformed.', 'invalid_mirror_json');
-  }
-}
-
-function grantMatches(grant: GrantRow, identity: SpecyIdentity): boolean {
-  switch (grant.grantee_kind) {
-    case 'tenant': return grant.grantee_id === identity.tenantId;
-    case 'user': return grant.grantee_id === identity.userId;
-    case 'sub_tenant': return identity.subTenantId !== null && grant.grantee_id === identity.subTenantId;
-    case 'tenant_role': return identity.tenantRoles.includes(grant.grantee_id);
-    default: return false;
-  }
-}
-
-export function canAccessEntity(
-  row: EntityRow,
-  entityType: 'page' | 'object',
-  identity: SpecyIdentity,
-  grants: GrantRow[],
-): boolean {
-  if (row.tenant_id !== identity.tenantId || row.status !== 'published') return false;
-  if (entityType === 'object' && !(row.api_enabled === true || row.api_enabled === 1)) return false;
-  const explicit = grants.some((grant) => grant.entity_type === entityType
-    && grant.entity_id === row.id && grantMatches(grant, identity));
-  if (explicit) return true;
-  if (row.sub_tenant_id !== null) {
-    return identity.subTenantId === row.sub_tenant_id
-      && (row.visibility === 'sub_tenant' || row.visibility === 'public');
-  }
-  if (row.visibility === 'granted') return false;
-  if (row.visibility !== 'public') return false;
-  return entityType === 'page' || row.requires_auth === false || row.requires_auth === 0;
-}
-
-export class SpecyD1Binding {
-  private readonly database: D1DatabaseLike;
-  private readonly options: SpecyD1BindingOptions;
+/** Shared RS256/JWKS/audience/tenant authentication for D1 and R2 adapters. */
+export class SpecyAuthenticator {
+  protected readonly options: SpecyAuthOptions;
   private readonly fetchFn: typeof fetch;
   private readonly now: () => number;
 
-  constructor(database: unknown, options: SpecyD1BindingOptions) {
-    if (!database || typeof database !== 'object' || typeof (database as D1DatabaseLike).prepare !== 'function') {
-      throw new SpecyDataError('A native D1 database binding is required.', 'invalid_d1_binding');
-    }
+  constructor(options: SpecyAuthOptions) {
     if (!options.expectedTenantId || !options.jwksUrl) {
       throw new SpecyDataError('expectedTenantId and jwksUrl are required.', 'invalid_runtime_config');
     }
-    this.database = database as D1DatabaseLike;
     this.options = options;
     this.fetchFn = options.fetchFn ?? fetch;
     this.now = options.now ?? Date.now;
-  }
-
-  private async all<T>(sql: string, params: unknown[]): Promise<T[]> {
-    const statement = this.database.prepare(sql).bind(...params);
-    const result = await statement.all<T>();
-    return result.results ?? [];
-  }
-
-  private async first<T>(sql: string, params: unknown[]): Promise<T | null> {
-    const statement = this.database.prepare(sql).bind(...params);
-    return statement.first<T>();
   }
 
   private async jwks(): Promise<Jwk[]> {
@@ -310,15 +217,14 @@ export class SpecyD1Binding {
     }
     const tenantId = stringClaim(claims, 'tenant_id');
     if (!tenantId || tenantId !== this.options.expectedTenantId) {
-      throw new SpecyAuthError('JWT tenant does not match this Edge-DB.', 'tenant_mismatch', 403);
+      throw new SpecyAuthError('JWT tenant does not match this binding.', 'tenant_mismatch', 403);
     }
     const userId = stringClaim(claims, 'sub');
     if (!userId) throw new SpecyAuthError('JWT subject is missing.', 'invalid_subject');
-    const subTenantId = stringClaim(claims, 'sub_tenant_id');
     return {
       userId,
       tenantId,
-      subTenantId,
+      subTenantId: stringClaim(claims, 'sub_tenant_id'),
       tenantRoles: stringArrayClaim(claims, 'tenant_roles'),
       isTenantAdmin: claims.is_tenant_admin === true,
       audiences,
@@ -326,35 +232,191 @@ export class SpecyD1Binding {
       claims,
     };
   }
+}
+
+async function assertProjectConfig(
+  database: D1DatabaseLike,
+  expectedTenantId: string,
+  expectedProjectId: string,
+): Promise<void> {
+  const read = async (key: string): Promise<string | null> => {
+    const row = await database.prepare('SELECT value FROM _specy_project_config WHERE key = ?').bind(key).first<{ value: string }>();
+    return row?.value ?? null;
+  };
+  const [tenantId, projectId] = await Promise.all([read('expected_tenant_id'), read('expected_project_id')]);
+  if (tenantId !== expectedTenantId || projectId !== expectedProjectId) {
+    throw new SpecyAuthError('Binding tenant/project configuration does not match.', 'project_config_mismatch', 403);
+  }
+}
+
+function pointerEscape(value: string): string {
+  return value.replace(/~/g, '~0').replace(/\//g, '~1');
+}
+
+function fullyCovered(target: string, paths: string[]): boolean {
+  return paths.some((path) => path === '' || path === '/' || target === path || target.startsWith(`${path}/`));
+}
+
+function overlaps(target: string, paths: string[]): boolean {
+  return paths.some((path) => path === '' || path === '/' || target === path
+    || target.startsWith(`${path}/`) || path.startsWith(`${target}/`));
+}
+
+/** Recursive JSON-pointer read projection; uncovered object keys are omitted. */
+export function projectByReadPaths<T>(value: T, paths: string[], base = ''): T | undefined {
+  if (value === null || value === undefined) return value;
+  if (fullyCovered(base, paths)) return value;
+  if (Array.isArray(value)) {
+    const result: unknown[] = [];
+    value.forEach((entry, index) => {
+      const child = `${base}/${index}`;
+      if (fullyCovered(child, paths)) result.push(entry);
+      else if (overlaps(child, paths)) {
+        const projected = projectByReadPaths(entry, paths, child);
+        if (projected !== undefined) result.push(projected);
+      }
+    });
+    return result as T;
+  }
+  if (typeof value === 'object') {
+    const result: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      const child = `${base}/${pointerEscape(key)}`;
+      if (fullyCovered(child, paths)) result[key] = entry;
+      else if (overlaps(child, paths)) {
+        const projected = projectByReadPaths(entry, paths, child);
+        if (projected !== undefined) result[key] = projected;
+      }
+    }
+    return result as T;
+  }
+  return undefined;
+}
+
+function parseJsonData(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    throw new SpecyDataError('Mirrored JSON data is malformed.', 'invalid_mirror_json');
+  }
+}
+
+function grantMatches(grant: GrantRow, identity: SpecyIdentity): boolean {
+  switch (grant.grantee_kind) {
+    case 'tenant': return grant.grantee_id === identity.tenantId;
+    case 'user': return grant.grantee_id === identity.userId;
+    case 'sub_tenant': return identity.subTenantId !== null && grant.grantee_id === identity.subTenantId;
+    case 'tenant_role': return identity.tenantRoles.includes(grant.grantee_id);
+    default: return false;
+  }
+}
+
+export function canAccessEntity(
+  row: EntityRow,
+  entityType: 'page' | 'object',
+  identity: SpecyIdentity,
+  grants: GrantRow[],
+): boolean {
+  if (row.tenant_id !== identity.tenantId || row.status !== 'published') return false;
+  const rowProjectId = row.project_id ?? null;
+  if (identity.projectId && rowProjectId !== null && rowProjectId !== identity.projectId) return false;
+  if (entityType === 'object' && !(row.api_enabled === true || row.api_enabled === 1)) return false;
+  const explicit = grants.some((grant) => grant.entity_type === entityType
+    && grant.entity_id === row.id && grantMatches(grant, identity));
+  if (explicit) return true;
+  if (row.sub_tenant_id !== null) {
+    return identity.subTenantId === row.sub_tenant_id
+      && (row.visibility === 'sub_tenant' || row.visibility === 'public');
+  }
+  if (row.visibility === 'granted') return false;
+  if (row.visibility !== 'public') return false;
+  return entityType === 'page' || row.requires_auth === false || row.requires_auth === 0;
+}
+
+export class SpecyD1Binding {
+  private readonly database: D1DatabaseLike;
+  private readonly options: SpecyD1BindingOptions;
+  private readonly authenticator: SpecyAuthenticator;
+  private configPromise?: Promise<void>;
+
+  constructor(database: unknown, options: SpecyD1BindingOptions) {
+    if (!database || typeof database !== 'object' || typeof (database as D1DatabaseLike).prepare !== 'function') {
+      throw new SpecyDataError('A native D1 database binding is required.', 'invalid_d1_binding');
+    }
+    if (!options.expectedProjectId) {
+      throw new SpecyDataError('expectedProjectId is required.', 'invalid_runtime_config');
+    }
+    this.database = database as D1DatabaseLike;
+    this.options = options;
+    this.authenticator = new SpecyAuthenticator(options);
+  }
+
+  private async all<T>(sql: string, params: unknown[]): Promise<T[]> {
+    const result = await this.database.prepare(sql).bind(...params).all<T>();
+    return result.results ?? [];
+  }
+
+  private async first<T>(sql: string, params: unknown[]): Promise<T | null> {
+    return this.database.prepare(sql).bind(...params).first<T>();
+  }
+
+  private assertIdentity(identity: SpecyIdentity): void {
+    if (identity.tenantId !== this.options.expectedTenantId || identity.projectId !== this.options.expectedProjectId) {
+      throw new SpecyAuthError('Identity does not match this D1 binding.', 'tenant_mismatch', 403);
+    }
+  }
+
+  async authenticate(request: Request): Promise<SpecyIdentity> {
+    const identity = await this.authenticator.authenticate(request);
+    this.configPromise ??= assertProjectConfig(this.database, this.options.expectedTenantId, this.options.expectedProjectId);
+    await this.configPromise;
+    return { ...identity, projectId: this.options.expectedProjectId };
+  }
+
+  private scope(): string {
+    return 'tenant_id = ? AND (project_id IS NULL OR project_id = ?)';
+  }
+
+  private scopeParams(): unknown[] {
+    return [this.options.expectedTenantId, this.options.expectedProjectId];
+  }
 
   private async grants(entityType: 'page' | 'object', identity: SpecyIdentity): Promise<GrantRow[]> {
+    this.assertIdentity(identity);
     const table = entityType === 'page' ? 'pages' : 'objects';
     return this.all<GrantRow>(
       `SELECT g.entity_type, g.entity_id, g.grantee_kind, g.grantee_id
        FROM _specy_entry_grants g
        JOIN ${table} e ON e.id = g.entity_id AND g.entity_type = '${entityType}'
-       WHERE e.tenant_id = ?`,
-      [identity.tenantId],
+       WHERE e.tenant_id = ? AND (e.project_id IS NULL OR e.project_id = ?)`,
+      this.scopeParams(),
     );
   }
 
   async listPages(identity: SpecyIdentity): Promise<EntityRow[]> {
+    this.assertIdentity(identity);
     const [rows, grants] = await Promise.all([
-      this.all<EntityRow>('SELECT * FROM pages WHERE tenant_id = ? AND status = \'published\'', [identity.tenantId]),
+      this.all<EntityRow>(`SELECT * FROM pages WHERE ${this.scope()} AND status = 'published'`, this.scopeParams()),
       this.grants('page', identity),
     ]);
     return rows.filter((row) => canAccessEntity(row, 'page', identity, grants));
   }
 
   async getPage(identity: SpecyIdentity, pageId: string): Promise<EntityRow | null> {
-    const row = await this.first<EntityRow>('SELECT * FROM pages WHERE tenant_id = ? AND id = ? AND status = \'published\'', [identity.tenantId, pageId]);
+    this.assertIdentity(identity);
+    const row = await this.first<EntityRow>(
+      `SELECT * FROM pages WHERE ${this.scope()} AND id = ? AND status = 'published'`,
+      [...this.scopeParams(), pageId],
+    );
     if (!row) return null;
     const grants = await this.grants('page', identity);
     return canAccessEntity(row, 'page', identity, grants) ? row : null;
   }
 
   private async readPaths(identity: SpecyIdentity): Promise<string[] | null> {
-    if (identity.subTenantId === null || identity.isTenantAdmin) return null; // null = full root/admin read
+    this.assertIdentity(identity);
+    if (identity.subTenantId === null || identity.isTenantAdmin) return null;
     const scopes = ['', identity.subTenantId];
     const policies = await this.all<PolicyRow>(
       'SELECT scope_key, role_name, read_paths_json FROM _specy_role_policies WHERE scope_key IN (?, ?)',
@@ -376,15 +438,13 @@ export class SpecyD1Binding {
   private async projectObject(row: EntityRow, identity: SpecyIdentity, paths?: string[] | null): Promise<EntityRow> {
     const resolvedPaths = paths === undefined ? await this.readPaths(identity) : paths;
     const data = parseJsonData(row.data);
-    return {
-      ...row,
-      data: resolvedPaths === null ? data : projectByReadPaths(data, resolvedPaths),
-    };
+    return { ...row, data: resolvedPaths === null ? data : projectByReadPaths(data, resolvedPaths) };
   }
 
   async listObjects(identity: SpecyIdentity): Promise<EntityRow[]> {
+    this.assertIdentity(identity);
     const [rows, grants, paths] = await Promise.all([
-      this.all<EntityRow>('SELECT * FROM objects WHERE tenant_id = ? AND status = \'published\' AND api_enabled = 1', [identity.tenantId]),
+      this.all<EntityRow>(`SELECT * FROM objects WHERE ${this.scope()} AND status = 'published' AND api_enabled = 1`, this.scopeParams()),
       this.grants('object', identity),
       this.readPaths(identity),
     ]);
@@ -395,9 +455,10 @@ export class SpecyD1Binding {
   }
 
   async getObject(identity: SpecyIdentity, objectId: string): Promise<EntityRow | null> {
+    this.assertIdentity(identity);
     const row = await this.first<EntityRow>(
-      'SELECT * FROM objects WHERE tenant_id = ? AND id = ? AND status = \'published\' AND api_enabled = 1',
-      [identity.tenantId, objectId],
+      `SELECT * FROM objects WHERE ${this.scope()} AND id = ? AND status = 'published' AND api_enabled = 1`,
+      [...this.scopeParams(), objectId],
     );
     if (!row) return null;
     const grants = await this.grants('object', identity);
@@ -405,6 +466,127 @@ export class SpecyD1Binding {
   }
 }
 
+export type SpecyR2Operation = 'read' | 'write' | 'delete' | 'list';
+
+export interface R2ObjectBodyLike {
+  key: string;
+  size: number;
+  uploaded: Date;
+  httpMetadata?: { contentType?: string };
+  arrayBuffer(): Promise<ArrayBuffer>;
+  text(): Promise<string>;
+  blob(): Promise<Blob>;
+}
+
+export interface R2BucketLike {
+  get?(key: string): Promise<R2ObjectBodyLike | null>;
+  put?(key: string, value: ArrayBuffer | ArrayBufferView | string | Blob, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
+  delete?(keys: string | string[]): Promise<void>;
+  list?(options?: { prefix?: string; delimiter?: string; limit?: number }): Promise<{ objects: Array<{ key: string; size: number; uploaded: Date }>; truncated: boolean }>;
+}
+
+export interface SpecyR2BindingOptions extends SpecyAuthOptions {
+  expectedProjectId: string;
+  /** Prefixes default to only this project's namespace. Shared prefixes require explicit opt-in. */
+  allowedPrefixes?: readonly string[];
+  /** Defaults to read/list only. Write/delete require explicit opt-in. */
+  allowedOperations?: readonly SpecyR2Operation[];
+  /** Optional D1 config cross-check for installations that also bind the config DB. */
+  configDatabase?: D1DatabaseLike;
+}
+
+function validKey(key: string): boolean {
+  return key.length > 0 && key.length <= 1024 && !key.startsWith('/') && !key.includes('\\')
+    && !key.split('/').includes('..') && !/[\u0000-\u001f\u007f]/.test(key);
+}
+
+export class SpecyR2Binding {
+  private readonly bucket: R2BucketLike;
+  private readonly options: SpecyR2BindingOptions;
+  private readonly authenticator: SpecyAuthenticator;
+  private readonly prefixes: string[];
+  private readonly operations: Set<SpecyR2Operation>;
+  private configPromise?: Promise<void>;
+
+  constructor(bucket: unknown, options: SpecyR2BindingOptions) {
+    if (!bucket || typeof bucket !== 'object') throw new SpecyDataError('An R2 bucket binding is required.', 'invalid_r2_binding');
+    if (!options.expectedProjectId) throw new SpecyDataError('expectedProjectId is required.', 'invalid_runtime_config');
+    this.bucket = bucket as R2BucketLike;
+    this.options = options;
+    this.authenticator = new SpecyAuthenticator(options);
+    this.prefixes = [...(options.allowedPrefixes ?? [`tenants/${options.expectedTenantId}/projects/${options.expectedProjectId}/`])];
+    if (this.prefixes.length === 0 || this.prefixes.some((prefix) => !validKey(prefix) || !prefix.endsWith('/'))) {
+      throw new SpecyDataError('R2 prefixes must be non-empty, safe, relative paths ending in /.', 'invalid_r2_prefix');
+    }
+    this.operations = new Set(options.allowedOperations ?? ['read', 'list']);
+    for (const operation of this.operations) {
+      if (!['read', 'write', 'delete', 'list'].includes(operation)) {
+        throw new SpecyDataError('Unsupported R2 operation.', 'invalid_r2_operation');
+      }
+    }
+    if (this.operations.has('read') && typeof this.bucket.get !== 'function'
+      || this.operations.has('write') && typeof this.bucket.put !== 'function'
+      || this.operations.has('delete') && typeof this.bucket.delete !== 'function'
+      || this.operations.has('list') && typeof this.bucket.list !== 'function') {
+      throw new SpecyDataError('R2 binding does not implement an allowed operation.', 'invalid_r2_binding');
+    }
+  }
+
+  async authenticate(request: Request): Promise<SpecyIdentity> {
+    const identity = await this.authenticator.authenticate(request);
+    if (this.options.configDatabase) {
+      this.configPromise ??= assertProjectConfig(
+        this.options.configDatabase,
+        this.options.expectedTenantId,
+        this.options.expectedProjectId,
+      );
+      await this.configPromise;
+    }
+    return { ...identity, projectId: this.options.expectedProjectId };
+  }
+
+  private authorize(identity: SpecyIdentity, operation: SpecyR2Operation, key: string, allowExactPrefix = false): void {
+    if (identity.tenantId !== this.options.expectedTenantId || identity.projectId !== this.options.expectedProjectId) {
+      throw new SpecyAuthError('Identity does not match this R2 binding.', 'tenant_mismatch', 403);
+    }
+    if (!this.operations.has(operation)) throw new SpecyAuthError('R2 operation is not allowed.', 'operation_denied', 403);
+    if (!validKey(key)) throw new SpecyDataError('Invalid R2 key.', 'invalid_r2_key');
+    const allowed = this.prefixes.some((prefix) => key.startsWith(prefix) && (allowExactPrefix || key.length > prefix.length));
+    if (!allowed) throw new SpecyAuthError('R2 key prefix is not allowed.', 'prefix_denied', 403);
+  }
+
+  async get(request: Request, key: string): Promise<R2ObjectBodyLike | null> {
+    const identity = await this.authenticate(request);
+    this.authorize(identity, 'read', key);
+    return this.bucket.get!(key);
+  }
+
+  async put(request: Request, key: string, value: ArrayBuffer | ArrayBufferView | string | Blob, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown> {
+    const identity = await this.authenticate(request);
+    this.authorize(identity, 'write', key);
+    return this.bucket.put!(key, value, options);
+  }
+
+  async delete(request: Request, keys: string | string[]): Promise<void> {
+    const identity = await this.authenticate(request);
+    const values = Array.isArray(keys) ? keys : [keys];
+    if (values.length === 0 || values.length > 100) throw new SpecyDataError('Invalid R2 delete batch.', 'invalid_r2_batch');
+    for (const key of values) this.authorize(identity, 'delete', key);
+    return this.bucket.delete!(values);
+  }
+
+  async list(request: Request, prefix?: string): Promise<{ objects: Array<{ key: string; size: number; uploaded: Date }>; truncated: boolean }> {
+    const identity = await this.authenticate(request);
+    const effective = prefix ?? this.prefixes[0];
+    this.authorize(identity, 'list', effective, true);
+    return this.bucket.list!({ prefix: effective, limit: 100 });
+  }
+}
+
 export function createSpecyD1Binding(database: unknown, options: SpecyD1BindingOptions): SpecyD1Binding {
   return new SpecyD1Binding(database, options);
+}
+
+export function createSpecyR2Binding(bucket: unknown, options: SpecyR2BindingOptions): SpecyR2Binding {
+  return new SpecyR2Binding(bucket, options);
 }

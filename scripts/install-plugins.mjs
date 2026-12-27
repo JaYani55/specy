@@ -807,15 +807,13 @@ async function _doInstall(entries, db) {
             pkgs.forEach((p) => log(`    ${c.cyan}+${c.reset} ${p}`));
             try {
               const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-              // --no-package-lock: resolve fresh from registry, not constrained by the
-              // CMS lockfile. Without this, npm's conservative lockfile-aware resolution
-              // picks the minimum satisfying version (e.g. 8.0.0 instead of 8.21.3),
-              // which can pull in unpublished transitive deps from early releases.
-              await runCmd(npmCmd, ['install', '--no-save', '--legacy-peer-deps', '--no-package-lock', ...pkgs], { cwd: ROOT });
+              // Preserve Core's committed dependency versions and bundle budgets.
+              // --no-save keeps plugin packages out of the Core manifest and lockfile.
+              await runCmd(npmCmd, ['install', '--no-save', '--legacy-peer-deps', ...pkgs], { cwd: ROOT });
               ok(`  npm dependencies installed (tracked in plugin-deps.json)`);
             } catch (e) {
               warn(`  npm install failed: ${e.message}`);
-              warn(`  Install manually: npm install --no-save --legacy-peer-deps --no-package-lock ${pkgs.join(' ')}`);
+              warn(`  Install manually: npm install --no-save --legacy-peer-deps ${pkgs.join(' ')}`);
             }
           } else {
             info(`  All npm dependencies already available.`);
