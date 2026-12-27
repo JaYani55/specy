@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { PROJECTS_SECTIONS_HOOK } from '@/lib/coreHookTargets';
@@ -36,19 +36,27 @@ class SectionErrorBoundary extends React.Component<
 export function ProjectSections(props: ProjectSectionProps) {
   const { user } = useAuth();
   const [sections, setSections] = useState<ProjectSectionDescriptor[]>([]);
-  const capabilityKey = useMemo(() => JSON.stringify(props.capabilities), [props.capabilities]);
-  const userRolesKey = (user?.roles ?? []).join(',');
-  const userClaimsKey = JSON.stringify(user?.claims ?? null);
+  // Content key (not object identity) drives reloads, so inline-literal callers can
+  // never cause an effect loop. Latest values reach the effect through a ref.
+  const sourceKey = JSON.stringify([
+    props.project.id,
+    props.capabilities,
+    user?.roles ?? [],
+    user?.claims ?? null,
+  ]);
+  const latest = useRef({ project: props.project, capabilities: props.capabilities, roles: user?.roles, claims: user?.claims });
+  latest.current = { project: props.project, capabilities: props.capabilities, roles: user?.roles, claims: user?.claims };
 
   useEffect(() => {
     let cancelled = false;
+    const { project, capabilities, roles, claims } = latest.current;
     const load = async () => {
-      const contributions = getPluginHooks(PROJECTS_SECTIONS_HOOK, user?.roles ?? [], user?.claims ?? null);
+      const contributions = getPluginHooks(PROJECTS_SECTIONS_HOOK, roles ?? [], claims ?? null);
       const descriptors: ProjectSectionDescriptor[] = [];
       for (const hook of contributions) {
         const context: ProjectsSectionsHookContext = {
-          project: props.project,
-          capabilities: props.capabilities,
+          project,
+          capabilities,
           sections: [],
         };
         try {
@@ -71,14 +79,14 @@ export function ProjectSections(props: ProjectSectionProps) {
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
-      }).filter((section) => !section.requiredCapability || props.capabilities[section.requiredCapability])
+      }).filter((section) => !section.requiredCapability || capabilities[section.requiredCapability])
         .sort((left, right) => (left.order ?? 100) - (right.order ?? 100) || left.title.localeCompare(right.title))
         .slice(0, MAX_SECTIONS);
       setSections(unique);
     };
     void load();
     return () => { cancelled = true; };
-  }, [props.project, props.refresh, capabilityKey, user?.id, userRolesKey, userClaimsKey]);
+  }, [sourceKey, props.refresh]);
 
   if (sections.length === 0) return null;
   return (

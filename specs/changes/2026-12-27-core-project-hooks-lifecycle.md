@@ -38,6 +38,15 @@ plus non-destructive archive/restore and an evidence-led hard-delete saga.
 - **Registry:** annotation lint passes with 32 targets. PAT backfill and `--check`
   remain pending and are not claimed as successful.
 
+## Lint conformance follow-up
+
+`npm run lint` initially flagged `ProjectSections` with
+`react-hooks/exhaustive-deps`. The component now derives a content key
+(project ID, capabilities, roles, claims) and reads the latest values through a
+ref, so inline-literal callers cannot cause an effect loop and the lint rule is
+satisfied without suppressions. The `PluradashProjectSection` lazy import in the
+plugin entrypoint was already component-file isolated.
+
 ## Verification
 
 - Lifecycle attribution, exception, timeout and description-failure tests passed.

@@ -35,6 +35,13 @@ needed by the R2 follow-on. Core contains no Cloudflare/R2 vendor implementation
 - **Package:** version `0.2.0` includes D1 and R2 adapters. npm currently returns
   E404; publication or an approved mirror is still required for external builds.
 
+## Lint conformance follow-up
+
+`npm run lint` flagged two `no-control-regex` errors in the new safe-key/prefix
+validation. Both now reject C0 controls and DEL by character code in a shared
+`hasControlCharacter()` loop, keeping the R2 security behavior identical while
+staying regex-clean. No rule suppressions were added.
+
 ## Verification
 
 - R2 runtime allowlist, prefix, wrong-config and explicit opt-in tests passed;

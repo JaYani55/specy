@@ -495,9 +495,18 @@ export interface SpecyR2BindingOptions extends SpecyAuthOptions {
   configDatabase?: D1DatabaseLike;
 }
 
+/** C0 controls and DEL are rejected by char code, keeping regexes control-free. */
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function validKey(key: string): boolean {
   return key.length > 0 && key.length <= 1024 && !key.startsWith('/') && !key.includes('\\')
-    && !key.split('/').includes('..') && !/[\u0000-\u001f\u007f]/.test(key);
+    && !key.split('/').includes('..') && !hasControlCharacter(key);
 }
 
 export class SpecyR2Binding {
