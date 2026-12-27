@@ -83,7 +83,7 @@ projects.post('/tenants/:tenantId/projects', async (c) => {
   return respond(c, async () => {
     const input = await body(c);
     return createProject(c.env, auth, c.req.param('tenantId'), {
-      slug: String(input.slug ?? ''),
+      slug: typeof input.slug === 'string' ? input.slug : undefined,
       name: String(input.name ?? ''),
     });
   }, 201);

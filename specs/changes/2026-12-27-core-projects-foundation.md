@@ -45,7 +45,7 @@ baseline; that gate is not marked as passed.
 
 ## Verification
 
-- Core project tests **7/7**, root UI **23/23**, full Core **941/941**.
-- Frontend typecheck and production build passed; total JS 3,971,356/4,000,000
+- Core project tests **8/8**, root UI **25/25**, full Core **942/942**.
+- Frontend typecheck and production build passed; total JS 3,973,563/4,000,000
   bytes and eager main 1,123,877/1,150,000 bytes.
 - Live cross-tenant/sub-tenant staging verification remains pending.

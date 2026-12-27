@@ -11,6 +11,7 @@ import {
   toSafeProjectDto,
 } from '../api/lib/projectTypes.ts';
 import { requireActiveProject } from '../api/lib/projectIdentity.ts';
+import { slugifyProjectName, uniqueProjectSlug } from '../api/lib/projectSlug.ts';
 import { runProjectLifecycleHooks } from '../api/lib/projectHooks.ts';
 
 const capabilities = {
@@ -66,6 +67,15 @@ test('project slug and name validation enforce stable boundaries', () => {
   assert.throws(() => normalizeProjectSlug('a'.repeat(81)), (error) => error.code === 'invalid_project_slug');
   assert.throws(() => normalizeProjectName(' Website'), (error) => error.code === 'invalid_project_name');
   assert.throws(() => normalizeProjectName('x'.repeat(121)), (error) => error.code === 'invalid_project_name');
+});
+
+test('project slugs are German-aware, safe and deterministic on collisions', () => {
+  assert.equal(slugifyProjectName('Ärger im Portal'), 'aerger-im-portal');
+  assert.equal(slugifyProjectName('  '), 'projekt');
+  assert.equal(uniqueProjectSlug('Website', ['website']), 'website-2');
+  assert.equal(uniqueProjectSlug('Website', ['website', 'website-2']), 'website-3');
+  const longBase = 'a'.repeat(80);
+  assert.equal(uniqueProjectSlug(longBase, [longBase]).length <= 80, true);
 });
 
 test('capability mapping is exact and cannot be escalated by unknown tags', () => {

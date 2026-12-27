@@ -31,7 +31,7 @@ Plugin implementation and its detailed record are in
 
 ## Verification
 
-- Plugin **39/39**, root UI **23/23**, Core **941/941**, typechecks, lint with zero
+- Plugin **43/43**, root UI **25/25**, Core **942/942**, typechecks, lint with zero
   errors, production build and all bundle-budget tests passed.
-- Final total JS **3,971,356/4,000,000** and eager main **1,123,877/1,150,000** bytes.
+- Final total JS **3,973,563/4,000,000** and eager main **1,123,877/1,150,000** bytes.
 - Authenticated live provisioning remains unverified.

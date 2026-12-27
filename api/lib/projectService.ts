@@ -5,6 +5,7 @@ import type { ProjectDeployTargetRow } from './deployTargetHooks.ts';
 import { BindingValidationError, safeErrorMessage, sha256Hex } from './bindingValidation.ts';
 import { authorizeCoreProject, authorizeProjectActor, type ProjectActor } from './projectAuthz.ts';
 import { getCoreProject, resolveCoreProject } from './projectIdentity.ts';
+import { slugifyProjectName, uniqueProjectSlug } from './projectSlug.ts';
 import {
   normalizeProjectName,
   normalizeProjectSlug,
@@ -154,15 +155,34 @@ export async function getProjectDetail(
   return { project: toSafeProjectDto(project, capabilities, counts), resources };
 }
 
+async function availableProjectSlug(
+  env: Env,
+  tenantId: string,
+  name: string,
+  requestedSlug?: string,
+): Promise<string> {
+  if (requestedSlug?.trim()) return normalizeProjectSlug(requestedSlug);
+  const admin = await createSupabaseAdminClient(env);
+  const { data, error } = await admin.from('projects').select('slug').eq('tenant_id', tenantId).limit(1000);
+  if (error) {
+    throw new BindingValidationError('Projekt-Slugs konnten nicht geprüft werden.', 500, 'project_slug_read_failed');
+  }
+  const rows = (data ?? []) as Array<{ slug: string }>;
+  if (rows.length >= 1000) {
+    throw new BindingValidationError('Zu viele Projekte für eine sichere Slug-Vergabe.', 409, 'project_slug_exhausted');
+  }
+  return uniqueProjectSlug(slugifyProjectName(name), rows.map((row) => row.slug));
+}
+
 export async function createProject(
   env: Env,
   auth: VerifiedAuthSession,
   tenantId: string,
-  input: { slug: string; name: string; legacyKey?: string | null },
+  input: { slug?: string; name: string; legacyKey?: string | null },
 ): Promise<SafeProjectDto> {
   const actor = await authorizeProjectActor(env, auth, tenantId, 'write');
-  const slug = normalizeProjectSlug(input.slug);
   const name = normalizeProjectName(input.name);
+  const slug = await availableProjectSlug(env, tenantId, name, input.slug);
   const admin = await createSupabaseAdminClient(env);
   const { data, error } = await admin.rpc('create_core_project', {
     p_tenant_id: tenantId,

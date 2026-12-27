@@ -806,17 +806,29 @@ baseline.
 
 ### Local evidence
 
-- **941/941 Core tests**, **34/34 plugin tests in 7 files**, **23/23 root UI tests**.
+- **942/942 Core tests**, **43/43 plugin tests in 9 files**, **25/25 root UI tests**.
 - **54/54 focused project/provider/runtime tests**; edge-runtime **9/9**, repeated
   successfully three times. D1 provider **6/6**, R2 provider **6/6**, Core project
   and lifecycle **7/7**.
 - Frontend and edge-runtime typechecks pass. `typecheck:api` retains the original
   **72 unrelated** metadata/plugin diagnostics; new Core files are clean.
-- Production build and every bundle-budget test pass. Total JS **3,971,356 /
+- Production build and every bundle-budget test pass. Total JS **3,973,563 /
   4,000,000 bytes**; eager main **1,123,877 / 1,150,000 bytes**; React Flow canvas
   **180,104 / 200,000 bytes**. No budget was raised for this implementation.
 - Hook lint passes with **32 targets**. `hooks:sync` and `--check` remain blocked
   by the missing Supabase PAT and are not claimed as successful.
+
+### Follow-up corrections (same day)
+
+- Live schema validation identified `pages.sub_tenant_id` as nonexistent in Core.
+  The consumer no longer selects it and projects workspace-root `NULL` into D1.
+  Grant reads are batched at 100 entry IDs, and source errors now distinguish
+  missing columns, permissions and oversized requests without leaking vendor data.
+- Project slugs auto-generate from names with German-aware normalization and
+  deterministic unique suffixes; manual edits override automation.
+- Active/archived project tabs are separate. Archived projects, their edges and
+  project-owned unbound resources are excluded from topology. Restore and
+  hard-delete actions are visible on archived cards and the detail header.
 
 ### External gates still open
 

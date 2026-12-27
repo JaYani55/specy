@@ -102,9 +102,26 @@ describe('Projects page', () => {
     render(<MemoryRouter><Projects /></MemoryRouter>);
     expect(await screen.findByText('Website')).toBeInTheDocument();
     await user.type(screen.getByLabelText('Projektname'), 'Portal');
-    await user.type(screen.getByLabelText('Projekt-Slug'), 'portal');
+    expect(screen.getByLabelText('Projekt-Slug')).toHaveValue('portal');
     await user.click(screen.getByRole('button', { name: 'Projekt erstellen' }));
-    await waitFor(() => expect(mocks.createProject).toHaveBeenCalledWith('tenant-1', { name: 'Portal', slug: 'portal' }));
+    await waitFor(() => expect(mocks.createProject).toHaveBeenCalledWith('tenant-1', { name: 'Portal', slug: undefined }));
+  });
+
+  it('auto-generates the slug until the user edits it manually', async () => {
+    const user = userEvent.setup();
+    render(<MemoryRouter><Projects /></MemoryRouter>);
+    await screen.findByText('Website');
+    await user.type(screen.getByLabelText('Projektname'), 'Ärger im Portal');
+    expect(screen.getByLabelText('Projekt-Slug')).toHaveValue('aerger-im-portal');
+    await user.clear(screen.getByLabelText('Projekt-Slug'));
+    await user.type(screen.getByLabelText('Projekt-Slug'), 'custom-slug');
+    await user.type(screen.getByLabelText('Projektname'), ' X');
+    expect(screen.getByLabelText('Projekt-Slug')).toHaveValue('custom-slug');
+    await user.click(screen.getByRole('button', { name: 'Projekt erstellen' }));
+    await waitFor(() => expect(mocks.createProject).toHaveBeenCalledWith(
+      'tenant-1',
+      expect.objectContaining({ slug: 'custom-slug' }),
+    ));
   });
 
   it('hides creation without projects.write', async () => {
@@ -113,6 +130,26 @@ describe('Projects page', () => {
     render(<MemoryRouter><Projects /></MemoryRouter>);
     expect(await screen.findByText('Keine Projekte gefunden.')).toBeInTheDocument();
     expect(screen.queryByLabelText('Projektname')).not.toBeInTheDocument();
+  });
+
+  it('separates archived projects and exposes restore and hard-delete actions', async () => {
+    const archived = { ...project, id: 'project-2', name: 'Altprojekt', slug: 'altprojekt', status: 'archived' as const };
+    mocks.listProjects.mockImplementation((_tenantId: string, filter?: { status?: string }) =>
+      Promise.resolve(filter?.status === 'archived'
+        ? { rows: [archived], total: 1, capabilities }
+        : { rows: [project], total: 1, capabilities }));
+    mocks.restoreProject.mockResolvedValue({ ...archived, status: 'active' });
+    const user = userEvent.setup();
+    render(<MemoryRouter><Projects /></MemoryRouter>);
+    expect(await screen.findByText('Website')).toBeInTheDocument();
+    expect(screen.queryByText('Altprojekt')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Archiviert' }));
+    expect(await screen.findByText('Altprojekt')).toBeInTheDocument();
+    expect(screen.queryByText('Website')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Endgültig löschen' })).toHaveAttribute('href', '/projects/project-2#project-delete');
+    await user.click(screen.getByRole('button', { name: 'Wiederherstellen' }));
+    await waitFor(() => expect(mocks.restoreProject).toHaveBeenCalledWith('project-2'));
   });
 });
 

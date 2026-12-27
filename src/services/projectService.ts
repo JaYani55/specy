@@ -58,7 +58,7 @@ export async function listProjects(tenantId: string, filter: { status?: string; 
   return request<ProjectListResponse>(`/api/tenants/${encodeURIComponent(tenantId)}/projects${suffix}`);
 }
 
-export async function createProject(tenantId: string, input: { slug: string; name: string }): Promise<SafeProjectDto> {
+export async function createProject(tenantId: string, input: { slug?: string; name: string }): Promise<SafeProjectDto> {
   return request<SafeProjectDto>(`/api/tenants/${encodeURIComponent(tenantId)}/projects`, mutation('POST', input));
 }
 

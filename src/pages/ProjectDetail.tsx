@@ -65,6 +65,12 @@ export default function ProjectDetail() {
 
   useEffect(() => { void refresh(); }, [refresh]);
 
+  useEffect(() => {
+    if (!loading && window.location.hash === '#project-delete') {
+      document.getElementById('project-delete')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [loading]);
+
   const run = async (action: () => Promise<unknown>, success: string, reload = true) => {
     setBusy(true);
     setError(null);
@@ -98,7 +104,16 @@ export default function ProjectDetail() {
         <div className="flex gap-2">
           <Button variant="outline" disabled={busy} onClick={() => void run(refresh, 'Projekt aktualisiert.', false)}><RefreshCw className="mr-2 h-4 w-4" />Aktualisieren</Button>
           {capabilities.admin && project.status === 'active' && <Button variant="outline" disabled={busy} onClick={() => { if (window.confirm('Projekt archivieren? Ressourcen und Inhalte bleiben erhalten.')) void run(() => archiveProject(project.id), 'Projekt archiviert.'); }}><Archive className="mr-2 h-4 w-4" />Archivieren</Button>}
-          {capabilities.admin && project.status === 'archived' && <Button variant="outline" disabled={busy} onClick={() => void run(() => restoreProject(project.id), 'Projekt wiederhergestellt. Ressourcen benötigen eine neue Prüfung.')}>Wiederherstellen</Button>}
+          {capabilities.admin && project.status === 'archived' && <>
+            <Button variant="outline" disabled={busy} onClick={() => void run(() => restoreProject(project.id), 'Projekt wiederhergestellt. Ressourcen benötigen eine neue Prüfung.')}>Wiederherstellen</Button>
+            <Button
+              variant="destructive"
+              disabled={busy}
+              onClick={() => document.getElementById('project-delete')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            >
+              <Trash2 className="mr-2 h-4 w-4" />Endgültig löschen
+            </Button>
+          </>}
         </div>
       </header>
 
@@ -183,7 +198,7 @@ export default function ProjectDetail() {
       )}
 
       {capabilities.admin && project.status === 'archived' && (
-        <section className="rounded-2xl border border-red-200 bg-white p-5 dark:border-red-900 dark:bg-slate-900">
+        <section id="project-delete" className="scroll-mt-6 rounded-2xl border border-red-200 bg-white p-5 dark:border-red-900 dark:bg-slate-900">
           <h2 className="flex items-center gap-2 text-lg font-semibold text-red-800 dark:text-red-300"><Trash2 className="h-5 w-5" />Projekt endgültig löschen</h2>
           <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); if (!window.confirm('Projekt und die ausgewählten Inhalte/Ressourcen endgültig behandeln?')) return; void run(async () => { await deleteProject(project.id, { contentDisposition: contentDisposition as 'reassign' | 'share' | 'delete', targetProjectId: targetProjectId || null, resourceDispositions, reason: deleteReason }); navigate('/projects'); }, 'Projekt gelöscht.', false); }}>
             <select aria-label="Content-Behandlung" className="w-full rounded-md border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700" value={contentDisposition} onChange={(event) => setContentDisposition(event.target.value)} required><option value="">Content-Behandlung wählen</option><option value="share">Workspace-weit freigeben</option><option value="reassign">An ein anderes Projekt übertragen</option><option value="delete">Content löschen</option></select>

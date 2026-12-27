@@ -121,6 +121,12 @@ include metadata, counts, content-scope assignment, safe resources, deploy and
 lifecycle confirmations. Existing content-creation flows keep their shared
 default until a scope is explicitly assigned.
 
+Project slugs auto-generate from display names with German-aware normalization
+and deterministic `-2`, `-3`, … suffixes on collisions. Manual slug edits override
+automation. Active and archived projects use separate tabs; archived cards and
+the detail header expose restore and hard-delete actions. Hard delete still
+requires the explicit content/resource disposition form.
+
 ## 5. Lifecycle
 
 ### Archive and restore
@@ -183,6 +189,10 @@ verified target DB. Legacy unmapped DBs receive shared rows only.
 mismatched pin and applies shared-or-current-project predicates to content and
 grant queries. Legacy unmapped DBs receive shared rows only until their
 service-led mapping completes.
+
+Archived projects and their bindings, deploy targets, edges and project-owned
+unbound resources are excluded from the topology DTO. Legacy unassigned
+resources remain visible, and archiving never deletes history or infrastructure.
 
 This does not authorize shared multi-project use of one DB. Such a model would
 require a separate design for grants, policies, routing and public delivery.
