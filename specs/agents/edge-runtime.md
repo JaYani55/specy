@@ -1,10 +1,11 @@
 # `@specy/edge-runtime` — customer Worker contract
 
-**Package:** `packages/edge-runtime` · **Version:** 0.2.0 · **Status:** implemented (dev)
+**Package:** `packages/edge-runtime` · **Version:** 0.3.0 · **Status:** implemented (dev)
 
 Use this package inside a customer Worker, never in a browser. It turns native
 D1/R2 bindings into authenticated, tenant/project-pinned Specy resources.
-It does not call Specy to resolve bindings at runtime.
+It does not call Specy to resolve identities or bindings at runtime. Optional
+catalog callbacks call Specy only for shared quota accounting.
 
 ## Generated adapter
 
@@ -85,11 +86,22 @@ backslashes, control characters and `..` segments. `configDatabase` can
 cross-check the same D1 project config when available. Raw buckets and object
 bodies must never be exposed to browsers.
 
+### Shared storage catalog (0.3.0)
+
+Write/delete-enabled adapters may receive a `catalog` implementation. `put`
+reserves owner/workspace quota before the native write, finalizes after confirmed
+success, and releases after failure. `delete` performs native deletion first and
+then reconciles the catalog row so usage is freed exactly once.
+`createHttpSpecyR2Catalog` forwards the customer Authorization header to the
+PluraDash reservation endpoints; object bytes never pass through Core. Read/list
+behavior is unchanged when no catalog is configured.
+
 ## Verification
 
-`tests/edgeRuntime.test.mjs` contains **9 passing tests** using real RS256
+`tests/edgeRuntime.test.mjs` contains **11 passing tests** using real RS256
 signatures and in-memory D1/R2 doubles. Coverage includes valid/tampered/expired
 tokens, wrong tenant/audience, wrong project config, two-project isolation,
 grants, sub-workspace isolation, root/full reads, restricted read paths,
-pointer escaping, and R2 prefix/operation denial plus explicit opt-in success.
+pointer escaping, R2 prefix/operation denial, catalog reserve/finalize/release,
+delete reconciliation, and HTTP catalog identity forwarding.
 Live Cloudflare D1/R2 and a deployed customer Worker remain unverified.

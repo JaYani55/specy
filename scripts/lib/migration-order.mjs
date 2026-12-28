@@ -389,6 +389,12 @@ export const MIGRATION_ORDER_CORE = [
   // Dedicated project Edge-DB routing: old/new scope events and projectId
   // envelopes for entity, grant and schema messages.
   '202612270004_project_edge_sync_scope.sql',
+  // Global live-binding deletion guards and standalone resource operations.
+  '202612280001_project_resource_deletion_guards.sql',
+  // Bucket-aware storage identity and atomic shared-quota reservations.
+  '202612280002_tenant_storage_bucket_accounting.sql',
+  // Atomic project content inventory assignment and content permissions.
+  '202612280003_project_content_inventory.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification

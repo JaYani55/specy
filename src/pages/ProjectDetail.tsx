@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Archive, RefreshCw, Trash2 } from 'lucide-react';
 import { ProjectSections } from '@/components/projects/ProjectSections';
+import { ProjectContentInventory } from '@/components/projects/ProjectContentInventory';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,7 +10,6 @@ import { Textarea } from '@/components/ui/textarea';
 import { LoadingState } from '@/components/ui/LoadingState';
 import {
   archiveProject,
-  assignContentScope,
   deleteProject,
   deployProject,
   detachProjectBinding,
@@ -19,14 +19,6 @@ import {
   verifyProjectBinding,
   type ProjectDetailResponse,
 } from '@/services/projectService';
-import type { ProjectContentTable } from '@/types/project';
-
-const contentTables: Array<{ value: ProjectContentTable; label: string }> = [
-  { value: 'pages', label: 'Seite' },
-  { value: 'forms', label: 'Formular' },
-  { value: 'page_schemas', label: 'Seitenschema' },
-  { value: 'objects', label: 'Objekt' },
-];
 
 export default function ProjectDetail() {
   const { projectId = '' } = useParams();
@@ -38,15 +30,13 @@ export default function ProjectDetail() {
   const [notice, setNotice] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
-  const [scopeTable, setScopeTable] = useState<ProjectContentTable>('pages');
-  const [scopeEntryId, setScopeEntryId] = useState('');
-  const [scopeTarget, setScopeTarget] = useState('current');
   const [deployTargetKey, setDeployTargetKey] = useState('');
   const [manifest, setManifest] = useState('');
   const [contentDisposition, setContentDisposition] = useState('');
   const [targetProjectId, setTargetProjectId] = useState('');
   const [deleteReason, setDeleteReason] = useState('');
   const [resourceDispositions, setResourceDispositions] = useState<Record<string, 'detach' | 'external_delete'>>({});
+  const [providerResourceDispositions, setProviderResourceDispositions] = useState<Record<string, 'retain' | 'external_delete'>>({});
 
   const refresh = useCallback(async () => {
     if (!projectId) return;
@@ -121,9 +111,9 @@ export default function ProjectDetail() {
       {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">{notice}</div>}
 
       {counts && (
-        <dl className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <dl className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-7">
           {([
-            ['Seiten', counts.pages], ['Formulare', counts.forms], ['Schemas', counts.pageSchemas],
+            ['Seiten', counts.pages], ['Formulare', counts.forms], ['Produkte', counts.products ?? 0], ['Schemas', counts.pageSchemas],
             ['Objekte', counts.objects], ['Bindungen', counts.bindings], ['Deploy-Ziele', counts.deployTargets],
           ] as Array<[string, number]>).map(([label, value]) => (
             <div key={label} className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"><dt className="text-xs text-slate-500">{label}</dt><dd className="mt-1 text-2xl font-semibold">{value}</dd></div>
@@ -152,7 +142,7 @@ export default function ProjectDetail() {
               <thead><tr className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800"><th className="py-2 pr-4">Handle</th><th className="py-2 pr-4">Art</th><th className="py-2 pr-4">Anbieter</th><th className="py-2 pr-4">Status</th><th className="py-2">Aktionen</th></tr></thead>
               <tbody>{resources.bindings.map((binding) => (
                 <tr key={binding.id} className="border-b border-slate-100 last:border-0 dark:border-slate-800">
-                  <td className="py-3 pr-4 font-medium">{binding.handle}</td><td className="py-3 pr-4">{binding.kind}</td><td className="py-3 pr-4">{binding.providerKey}</td><td className="py-3 pr-4">{binding.statusMessage}</td>
+                  <td className="py-3 pr-4 font-medium">{binding.handle}</td><td className="py-3 pr-4">{binding.kind}</td><td className="py-3 pr-4">{binding.providerDisplayName ?? binding.providerKey}</td><td className="py-3 pr-4">{binding.statusMessage}</td>
                   <td className="py-3"><div className="flex flex-wrap gap-2">
                     {capabilities.resourcesManage && project.status === 'active' && binding.status !== 'detached' && <>
                       <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => verifyProjectBinding(project.id, binding.id), 'Bindung geprüft.')}>Prüfen</Button>
@@ -174,17 +164,7 @@ export default function ProjectDetail() {
         </section>
       )}
 
-      {capabilities.write && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="text-lg font-semibold">Content-Bereich ändern</h2>
-          <form className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-[1fr_1.5fr_1fr_auto]" onSubmit={(event) => { event.preventDefault(); void run(() => assignContentScope(project.id, { table: scopeTable, entryId: scopeEntryId, projectId: scopeTarget === 'shared' ? null : project.id }), 'Content-Bereich geändert.'); }}>
-            <select aria-label="Content-Art" className="rounded-md border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700" value={scopeTable} onChange={(event) => setScopeTable(event.target.value as ProjectContentTable)}>{contentTables.map((table) => <option key={table.value} value={table.value}>{table.label}</option>)}</select>
-            <Input aria-label="Content-ID" placeholder="UUID des Inhalts" value={scopeEntryId} onChange={(event) => setScopeEntryId(event.target.value)} required />
-            <select aria-label="Neuer Bereich" className="rounded-md border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700" value={scopeTarget} onChange={(event) => setScopeTarget(event.target.value)}><option value="current">Diesem Projekt zuweisen</option><option value="shared">Workspace-weit freigeben</option></select>
-            <Button type="submit" disabled={busy || project.status !== 'active'}>Bereich ändern</Button>
-          </form>
-        </section>
-      )}
+      <ProjectContentInventory projectId={project.id} capabilities={capabilities} onChanged={refresh} />
 
       {capabilities.deploy && project.status === 'active' && (
         <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
@@ -200,12 +180,50 @@ export default function ProjectDetail() {
       {capabilities.admin && project.status === 'archived' && (
         <section id="project-delete" className="scroll-mt-6 rounded-2xl border border-red-200 bg-white p-5 dark:border-red-900 dark:bg-slate-900">
           <h2 className="flex items-center gap-2 text-lg font-semibold text-red-800 dark:text-red-300"><Trash2 className="h-5 w-5" />Projekt endgültig löschen</h2>
-          <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); if (!window.confirm('Projekt und die ausgewählten Inhalte/Ressourcen endgültig behandeln?')) return; void run(async () => { await deleteProject(project.id, { contentDisposition: contentDisposition as 'reassign' | 'share' | 'delete', targetProjectId: targetProjectId || null, resourceDispositions, reason: deleteReason }); navigate('/projects'); }, 'Projekt gelöscht.', false); }}>
+          <form className="mt-4 space-y-3" onSubmit={(event) => { event.preventDefault(); if (!window.confirm('Projekt und die ausgewählten Inhalte/Ressourcen endgültig behandeln?')) return; void run(async () => { await deleteProject(project.id, { contentDisposition: contentDisposition as 'reassign' | 'share' | 'delete', targetProjectId: targetProjectId || null, resourceDispositions, providerResourceDispositions, reason: deleteReason }); navigate('/projects'); }, 'Projekt gelöscht.', false); }}>
             <select aria-label="Content-Behandlung" className="w-full rounded-md border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700" value={contentDisposition} onChange={(event) => setContentDisposition(event.target.value)} required><option value="">Content-Behandlung wählen</option><option value="share">Workspace-weit freigeben</option><option value="reassign">An ein anderes Projekt übertragen</option><option value="delete">Content löschen</option></select>
             {contentDisposition === 'reassign' && <Input aria-label="Zielprojekt-ID" value={targetProjectId} onChange={(event) => setTargetProjectId(event.target.value)} required />}
             {resources.bindings.filter((binding) => binding.status !== 'detached').map((binding) => <label key={binding.id} className="grid gap-2 text-sm md:grid-cols-[1fr_1fr] md:items-center"><span>{binding.handle}</span><select aria-label={`Ressourcenbehandlung ${binding.handle}`} className="rounded-md border border-slate-300 bg-transparent px-3 py-2 dark:border-slate-700" value={resourceDispositions[binding.id] ?? ''} onChange={(event) => setResourceDispositions((current) => ({ ...current, [binding.id]: event.target.value as 'detach' | 'external_delete' }))} required><option value="">Ressourcenbehandlung wählen</option><option value="detach">Nur getrennt, extern behalten</option><option value="external_delete">Extern löschen</option></select></label>)}
+            {(resources.providerResources ?? []).map((resource) => {
+              const key = `${resource.providerKey}:${resource.providerResourceId}`;
+              return (
+                <label key={key} className="grid gap-2 text-sm md:grid-cols-[1fr_1fr] md:items-center">
+                  <span>{resource.label} <span className="text-xs text-slate-500">({resource.resourceKind === 'deploy_target' ? 'Deploy-Ziel' : 'Registrierte Ressource'})</span></span>
+                  <select
+                    aria-label={`Behandlung ${resource.label}`}
+                    className="rounded-md border border-slate-300 bg-transparent px-3 py-2 dark:border-slate-700"
+                    value={providerResourceDispositions[key] ?? ''}
+                    onChange={(event) => setProviderResourceDispositions((current) => ({ ...current, [key]: event.target.value as 'retain' | 'external_delete' }))}
+                    required
+                  >
+                    <option value="">Behandlung wählen</option>
+                    <option value="retain">Behalten und Zuordnung lösen</option>
+                    {resource.deleteSupported && <option value="external_delete">Extern löschen</option>}
+                  </select>
+                </label>
+              );
+            })}
+            {(resources.lifecycleOperations ?? []).length > 0 && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                <p className="font-medium">Offene Lebenszyklusoperationen</p>
+                <ul className="mt-2 space-y-1 text-xs">
+                  {(resources.lifecycleOperations ?? []).map((operation) => (
+                    <li key={operation.id}>{operation.providerKey} · {operation.operation} · {operation.status} · Generation {operation.generation}</li>
+                  ))}
+                </ul>
+                {(resources.lifecycleOperations ?? []).some((operation) => operation.status !== 'confirmed') && (
+                  <p className="mt-2">Offene oder fehlgeschlagene Operationen erfordern zuerst eine manuelle Abstimmung.</p>
+                )}
+              </div>
+            )}
             <Textarea aria-label="Löschgrund" value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} required rows={3} />
-            <Button type="submit" variant="destructive" disabled={busy}>Endgültig löschen</Button>
+            <Button
+              type="submit"
+              variant="destructive"
+              disabled={busy || (resources.lifecycleOperations ?? []).some((operation) => operation.status !== 'confirmed')}
+            >
+              Endgültig löschen
+            </Button>
           </form>
         </section>
       )}

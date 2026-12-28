@@ -242,7 +242,7 @@ secret provider is included because native D1 needs no runtime token.
 
 ## 8. Runtime package
 
-`@specy/edge-runtime@0.2.0` is implemented in `packages/edge-runtime` and linked
+`@specy/edge-runtime@0.3.0` is implemented in `packages/edge-runtime` and linked
 as a workspace dependency. Generated adapters export `createBinding(env)` and
 the compiler emits the `@specy/edge-runtime` dependency. Contract and security
 guide: [`../agents/edge-runtime.md`](../agents/edge-runtime.md).
@@ -252,7 +252,8 @@ It verifies RS256 JWTs against cached JWKS, requires `specy-customer-app` and
 entry grants and sub-workspace visibility, and projects object data in the worker
 using Core read-path semantics. D1 queries allow shared rows plus the pinned
 project. The server-side R2 adapter adds operation and relative-prefix
-allowlists. It performs no runtime binding-resolution call to Specy.
+allowlists. Identity/binding resolution is local; optional catalog callbacks
+call Specy only for shared quota accounting, never for object-byte transport.
 
 ## 9. Verification and rollout limits
 
@@ -278,7 +279,7 @@ one repository before testing a dev push and production deploy.
 
 **Package rollout prerequisite:** the workspace link works only inside this
 repository. Before an external customer build, publish
-`@specy/edge-runtime@0.2.0` to the chosen package registry or supply the same
+`@specy/edge-runtime@0.3.0` to the chosen package registry or supply the same
 package artifact through the customer's approved dependency mirror.
 
 ## 10. Core Projects expansion (2026-12-27)
@@ -290,3 +291,24 @@ Project capabilities, lifecycle evidence and `projects.sections` /
 `projects.lifecycle` hooks are documented in [`core-projects.md`](core-projects.md).
 The original opaque-key indexes above remain only for the compatibility window;
 project-ID indexes and restrictive composite foreign keys are additive.
+
+## 11. Edge-Cloud registry, storage and topology (2026-12-28)
+
+- PluraDash migrations `044_edge_cloud_storage_lifecycle.sql` and
+  `045_edge_db_retain.sql` add nullable registry assignment, deleting state,
+  generation-fenced reassign/retain/delete RPCs and matching downmigration guards.
+- `GET/POST /r2/buckets` and `/:registryId/bind|reassign|delete` expose safe
+  registered-unbound/bound inventory, explicit reassignment and deletion. Safe
+  DTOs include masked accounts, binding state and per-bucket usage, never raw
+  configs or vendor errors.
+- `POST /r2/storage/reservations`, `/:objectId/finalize|release` and
+  `/objects/delete` authorize customer-app writes against the ready project
+  binding and its operation allowlist. Customer workers perform object I/O;
+  PluraDash records only catalog metadata.
+- External deletion requires workspace admin, zero global live bindings and zero
+  tracked objects. Retain/reassignment preserves objects and workspace usage.
+- `storage.mount.resolve` supplies default aliases and safe Edge-Cloud labels.
+  Unhandled external mounts fail closed rather than using `MEDIA_BUCKET`.
+- PluraDash project sections and `WelcomePage` show per-bucket bytes/object counts
+  beside one workspace total. The bindings topology is vertical and hierarchical
+  with an equivalent accessible list and a separate unassigned tray.

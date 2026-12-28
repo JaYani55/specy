@@ -485,6 +485,25 @@ export interface R2BucketLike {
   list?(options?: { prefix?: string; delimiter?: string; limit?: number }): Promise<{ objects: Array<{ key: string; size: number; uploaded: Date }>; truncated: boolean }>;
 }
 
+export interface SpecyR2CatalogReservation {
+  id: string;
+  generation: number;
+  reservationKey: string;
+}
+
+export interface SpecyR2Catalog {
+  reserve(input: {
+    request: Request;
+    key: string;
+    sizeBytes: number;
+    contentType?: string;
+    reservationKey: string;
+  }): Promise<SpecyR2CatalogReservation>;
+  finalize(input: { request: Request; reservation: SpecyR2CatalogReservation }): Promise<void>;
+  release(input: { request: Request; reservation: SpecyR2CatalogReservation }): Promise<void>;
+  onDelete(input: { request: Request; key: string }): Promise<void>;
+}
+
 export interface SpecyR2BindingOptions extends SpecyAuthOptions {
   expectedProjectId: string;
   /** Prefixes default to only this project's namespace. Shared prefixes require explicit opt-in. */
@@ -493,6 +512,8 @@ export interface SpecyR2BindingOptions extends SpecyAuthOptions {
   allowedOperations?: readonly SpecyR2Operation[];
   /** Optional D1 config cross-check for installations that also bind the config DB. */
   configDatabase?: D1DatabaseLike;
+  /** Optional shared Specy storage catalog for write/delete accounting. */
+  catalog?: SpecyR2Catalog;
 }
 
 /** C0 controls and DEL are rejected by char code, keeping regexes control-free. */
@@ -570,10 +591,29 @@ export class SpecyR2Binding {
     return this.bucket.get!(key);
   }
 
-  async put(request: Request, key: string, value: ArrayBuffer | ArrayBufferView | string | Blob, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown> {
+  async put(request: Request, key: string, value: ArrayBuffer | ArrayBufferView | string | Blob, options?: { httpMetadata?: { contentType?: string }; reservationKey?: string }): Promise<unknown> {
     const identity = await this.authenticate(request);
     this.authorize(identity, 'write', key);
-    return this.bucket.put!(key, value, options);
+    const catalog = this.options.catalog;
+    if (!catalog) return this.bucket.put!(key, value, options);
+    const sizeBytes = typeof value === 'string'
+      ? new TextEncoder().encode(value).byteLength
+      : value instanceof Blob ? value.size : value.byteLength;
+    const reservation = await catalog.reserve({
+      request,
+      key,
+      sizeBytes,
+      contentType: options?.httpMetadata?.contentType,
+      reservationKey: options?.reservationKey ?? crypto.randomUUID(),
+    });
+    try {
+      const result = await this.bucket.put!(key, value, options);
+      await catalog.finalize({ request, reservation });
+      return result;
+    } catch (error) {
+      await catalog.release({ request, reservation });
+      throw error;
+    }
   }
 
   async delete(request: Request, keys: string | string[]): Promise<void> {
@@ -581,7 +621,10 @@ export class SpecyR2Binding {
     const values = Array.isArray(keys) ? keys : [keys];
     if (values.length === 0 || values.length > 100) throw new SpecyDataError('Invalid R2 delete batch.', 'invalid_r2_batch');
     for (const key of values) this.authorize(identity, 'delete', key);
-    return this.bucket.delete!(values);
+    await this.bucket.delete!(values);
+    if (this.options.catalog) {
+      for (const key of values) await this.options.catalog.onDelete({ request, key });
+    }
   }
 
   async list(request: Request, prefix?: string): Promise<{ objects: Array<{ key: string; size: number; uploaded: Date }>; truncated: boolean }> {
@@ -590,6 +633,61 @@ export class SpecyR2Binding {
     this.authorize(identity, 'list', effective, true);
     return this.bucket.list!({ prefix: effective, limit: 100 });
   }
+}
+
+export interface HttpSpecyR2CatalogOptions {
+  apiOrigin: string;
+  registryId: string;
+  projectId: string;
+  fetchFn?: typeof fetch;
+}
+
+/** HTTP catalog adapter for customer workers; object bytes never pass through Core. */
+export function createHttpSpecyR2Catalog(options: HttpSpecyR2CatalogOptions): SpecyR2Catalog {
+  const fetchFn = options.fetchFn ?? fetch;
+  const origin = options.apiOrigin.replace(/\/$/, '');
+  const call = async (request: Request, path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const authorization = request.headers.get('Authorization');
+    if (!authorization) throw new SpecyAuthError('Catalog request requires authentication.', 'catalog_auth_required', 401);
+    const response = await fetchFn(`${origin}/api/plugin/pluradash/r2/storage${path}`, {
+      method: 'POST',
+      headers: { Authorization: authorization, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ ...body, registryId: options.registryId, projectId: options.projectId }),
+    });
+    const payload = await response.json().catch(() => null) as (Record<string, unknown> & { error?: string; code?: string }) | null;
+    if (!response.ok) {
+      throw new SpecyAuthError(
+        payload?.error ?? `Catalog request failed with HTTP ${response.status}.`,
+        payload?.code ?? 'catalog_request_failed',
+        response.status,
+      );
+    }
+    return payload ?? {};
+  };
+  return {
+    async reserve({ request, key, sizeBytes, contentType, reservationKey }) {
+      const result = await call(request, '/reservations', {
+        objectKey: key,
+        sizeBytes,
+        contentType,
+        reservationKey,
+      });
+      return {
+        id: String(result.id ?? ''),
+        generation: Number(result.generation ?? 0),
+        reservationKey: String(result.reservationKey ?? reservationKey),
+      };
+    },
+    async finalize({ request, reservation }) {
+      await call(request, `/${encodeURIComponent(reservation.id)}/finalize`, { generation: reservation.generation });
+    },
+    async release({ request, reservation }) {
+      await call(request, `/${encodeURIComponent(reservation.id)}/release`, { generation: reservation.generation });
+    },
+    async onDelete({ request, key }) {
+      await call(request, '/objects/delete', { objectKey: key });
+    },
+  };
 }
 
 export function createSpecyD1Binding(database: unknown, options: SpecyD1BindingOptions): SpecyD1Binding {

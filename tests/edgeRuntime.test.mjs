@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   canAccessEntity,
+  createHttpSpecyR2Catalog,
   createSpecyD1Binding,
   createSpecyR2Binding,
   projectByReadPaths,
@@ -276,4 +277,80 @@ test('R2 enforces project prefixes and explicit operation allowlists', async () 
     () => createSpecyR2Binding(bucket, { ...options, allowedPrefixes: ['../'] }),
     (error) => error.code === 'invalid_r2_prefix',
   );
+});
+
+test('R2 catalog reserves, finalizes, releases and reconciles delete operations', async () => {
+  const idp = await identityProvider();
+  const token = await idp.token();
+  const events = [];
+  const catalog = {
+    async reserve(input) {
+      events.push(['reserve', input.key, input.sizeBytes]);
+      return { id: 'reservation-1', generation: 1, reservationKey: input.reservationKey };
+    },
+    async finalize(input) { events.push(['finalize', input.reservation.id]); },
+    async release(input) { events.push(['release', input.reservation.id]); },
+    async onDelete(input) { events.push(['delete', input.key]); },
+  };
+  const options = {
+    expectedTenantId: 'tenant-1',
+    expectedProjectId: 'project-1',
+    jwksUrl: 'https://identity.test/jwks',
+    fetchFn: async () => new Response(JSON.stringify({ keys: [idp.jwk] }), { status: 200 }),
+    now: () => NOW,
+    allowedOperations: ['write', 'delete'],
+    catalog,
+  };
+  const key = 'tenants/tenant-1/projects/project-1/file.txt';
+  const request = () => new Request('https://app.test', { headers: { Authorization: `Bearer ${token}` } });
+  const bucket = {
+    async put() { return { ok: true }; },
+    async delete() {},
+  };
+  const writer = createSpecyR2Binding(bucket, options);
+  await writer.put(request(), key, 'abc');
+  await writer.delete(request(), key);
+  assert.deepEqual(events, [
+    ['reserve', key, 3],
+    ['finalize', 'reservation-1'],
+    ['delete', key],
+  ]);
+
+  events.length = 0;
+  const failing = createSpecyR2Binding({
+    async put() { throw new Error('write failed'); },
+    async delete() {},
+  }, options);
+  await assert.rejects(failing.put(request(), key, 'abc'), /write failed/);
+  assert.deepEqual(events, [
+    ['reserve', key, 3],
+    ['release', 'reservation-1'],
+  ]);
+});
+
+test('HTTP R2 catalog forwards customer authorization and reservation identity', async () => {
+  const calls = [];
+  const catalog = createHttpSpecyR2Catalog({
+    apiOrigin: 'https://cms.test/',
+    registryId: 'bucket-1',
+    projectId: 'project-1',
+    fetchFn: async (url, init) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ id: 'reservation-1', generation: 2, reservationKey: 'reserved-1' }), { status: 201 });
+    },
+  });
+  const request = new Request('https://app.test', { headers: { Authorization: 'Bearer customer-token' } });
+  const reservation = await catalog.reserve({
+    request,
+    key: 'tenants/tenant-1/projects/project-1/file.txt',
+    sizeBytes: 3,
+    reservationKey: 'reserved-1',
+  });
+  assert.deepEqual(reservation, { id: 'reservation-1', generation: 2, reservationKey: 'reserved-1' });
+  assert.equal(calls[0].url, 'https://cms.test/api/plugin/pluradash/r2/storage/reservations');
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer customer-token');
+  const body = JSON.parse(calls[0].init.body);
+  assert.equal(body.registryId, 'bucket-1');
+  assert.equal(body.projectId, 'project-1');
+  assert.equal(body.sizeBytes, 3);
 });

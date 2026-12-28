@@ -1,6 +1,6 @@
 {
   "name": "@specy/edge-runtime",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Specy customer-worker D1 authentication, visibility and read-projection primitives",
   "type": "module",
   "exports": {

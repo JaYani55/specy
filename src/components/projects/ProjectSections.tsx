@@ -3,6 +3,7 @@ import { AlertTriangle } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { PROJECTS_SECTIONS_HOOK } from '@/lib/coreHookTargets';
 import { getPluginHooks } from '@/plugins/loader';
+import { hasRoleOrAbove } from '@/plugins/roleHierarchy';
 import type {
   ProjectSectionDescriptor,
   ProjectsSectionsHookContext,
@@ -39,8 +40,9 @@ export function ProjectSections(props: ProjectSectionProps) {
   // Content key (not object identity) drives reloads, so inline-literal callers can
   // never cause an effect loop. Latest values reach the effect through a ref.
   const sourceKey = JSON.stringify([
-    props.project.id,
+    props.project,
     props.capabilities,
+    user?.id,
     user?.roles ?? [],
     user?.claims ?? null,
   ]);
@@ -80,6 +82,7 @@ export function ProjectSections(props: ProjectSectionProps) {
         seen.add(key);
         return true;
       }).filter((section) => !section.requiredCapability || capabilities[section.requiredCapability])
+        .filter((section) => !section.requiredRole || hasRoleOrAbove(section.requiredRole, roles))
         .sort((left, right) => (left.order ?? 100) - (right.order ?? 100) || left.title.localeCompare(right.title))
         .slice(0, MAX_SECTIONS);
       setSections(unique);

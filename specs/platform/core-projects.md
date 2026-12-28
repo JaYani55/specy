@@ -122,10 +122,17 @@ lifecycle confirmations. Existing content-creation flows keep their shared
 default until a scope is explicitly assigned.
 
 Project slugs auto-generate from display names with German-aware normalization
-and deterministic `-2`, `-3`, … suffixes on collisions. Manual slug edits override
-automation. Active and archived projects use separate tabs; archived cards and
-the detail header expose restore and hard-delete actions. Hard delete still
-requires the explicit content/resource disposition form.
+and deterministic `-2`, `-3`, … suffixes on collisions. Suffix-aware truncation
+preserves valid slug syntax at the 80-character boundary. Manual slug edits
+override automation. Active and archived projects use separate tabs; archived
+cards and the detail header expose restore and hard-delete actions only to
+workspace admins. Hard delete still requires the explicit content/resource
+disposition form.
+
+The project list uses 50-row pages with German previous/next controls. Changing
+the workspace, search text or status tab returns to the first page. Filter
+controls remain mounted during reloads, and stale responses cannot replace a
+newer query's results.
 
 ## 5. Lifecycle
 
@@ -161,8 +168,11 @@ Hard delete is an explicit saga:
 
 - **`projects.sections`** — UI `transform`, dispatched by
   `src/components/projects/ProjectSections.tsx`. Trusted React cards are filtered
-  by contribution role and server capabilities, deduplicated, capped at 12 and
-  isolated with ErrorBoundaries. This is not a runtime slot.
+  by contribution role (`requiredRole`: minimum platform tier or exact custom
+  role) and server capabilities (`requiredCapability`), deduplicated, capped at
+  12 and isolated with ErrorBoundaries. Contributions reload when the safe
+  project DTO, capabilities or user identity/roles/claims change, while identical
+  inline-literal inputs do not cause effect loops. This is not a runtime slot.
 - **`projects.lifecycle`** — API `transform`, dispatched by
   `api/lib/projectHooks.ts`. Handlers return read-only descriptions/decisions.
   A 5s timeout and bounded handlers/output apply; failures deny archive/delete.
@@ -185,7 +195,7 @@ converge. Reconcile reads only allowed entry IDs and prunes other rows in the
 verified target DB. Legacy unmapped DBs receive shared rows only.
 
 `expected_tenant_id` and `expected_project_id` are pinned in
-`_specy_project_config`. Edge-runtime `0.2.0` fails closed on a missing or
+`_specy_project_config`. Edge-runtime `0.3.0` fails closed on a missing or
 mismatched pin and applies shared-or-current-project predicates to content and
 grant queries. Legacy unmapped DBs receive shared rows only until their
 service-led mapping completes.
@@ -205,7 +215,7 @@ and versioned blob artifacts. Customer-repository `r2_buckets` are compiled and
 merged by binding handle, separately from the Specy Worker's Core-owned BIPS
 `r2_buckets` configuration.
 
-Edge-runtime `0.2.0` also provides a server-side R2 adapter with shared JWT/JWKS
+Edge-runtime `0.3.0` also provides a server-side R2 adapter with shared JWT/JWKS
 authentication, tenant/project pins, operation allowlists (`read`/`list` by
 default), relative-prefix allowlists and safe-key validation. Raw buckets and
 object bodies must never be exposed to browsers. Dedicated provider credentials,
@@ -226,7 +236,7 @@ Still required before production rollout:
   Postgres RLS/RPC/concurrency tests;
 - run authenticated two-workspace/two-project D1 and GitHub flows;
 - run `hooks:sync` and `hooks:sync -- --check` with a Supabase PAT;
-- publish or mirror `@specy/edge-runtime@0.2.0`, then perform a clean external
+- publish or mirror `@specy/edge-runtime@0.3.0`, then perform a clean external
   install/build/deploy (the local workspace link is insufficient);
 - verify real R2 credentials, bucket ownership, allowed/denied operations and a
   deployed customer Worker;
@@ -235,3 +245,64 @@ Still required before production rollout:
 
 No live migration, external publication or customer deployment is claimed by
 this development implementation.
+
+## 10. Edge-Cloud storage and content assignment (implemented 2026-12-28)
+
+**Status:** code phases implemented; live staging and production rollout gates
+remain open. D1–D7 are confirmed in
+[`../plans/project-edge-cloud-content-lifecycle.md`](../plans/project-edge-cloud-content-lifecycle.md).
+
+### Deletion and provider lifecycle
+
+- `202612280001_project_resource_deletion_guards.sql` adds global live-binding
+  checks, per-resource advisory locks, generation-fenced operations and standalone
+  operations for legacy/unassigned resources. Binding creation shares the same
+  lock and rejects resources with requested/confirmed deletion.
+- Project deletion detaches Core bindings before retain finalization or external
+  deletion. Provider inventory includes registered-but-unbound resources, and
+  restrictive plugin references require explicit retain/delete dispositions.
+- External deletion requires workspace admin and zero live bindings in every
+  project. Detached history does not block deletion. Pending operations are
+  returned as safe DTOs and block final project deletion until reconciled.
+
+### Shared storage accounting
+
+- `202612280002_tenant_storage_bucket_accounting.sql` changes object identity to
+  `(source_mount_id, object_key)`, adds reservation state/generations and enforces
+  owner plus workspace quota in PostgreSQL. Default Specy and Edge-Cloud writes
+  use the same `public.tenant_storage_allocations`; no Edge-Cloud-specific quota
+  exists.
+- Reservation/finalize/release RPCs compensate failed vendor writes and restore
+  previous versions. Pending and active rows count toward usage. Unlimited access
+  comes only from the authoritative storage policy.
+- `GET /api/media/storage-usage` returns one workspace total and per-mount usage.
+  The `storage.mount.resolve` API transform hook supplies safe provider labels;
+  unhandled external mounts fail closed and never fall back to `MEDIA_BUCKET`.
+- Edge-Cloud object I/O stays in the customer worker. Edge-runtime `0.3.0`
+  catalog callbacks reserve/finalize/release metadata through PluraDash; object
+  bytes never pass through Core. Bucket deletion requires zero global live
+  bindings **and** zero tracked objects.
+
+### Content inventory and assignment
+
+- `GET /api/projects/:projectId/content-inventory` provides paginated safe
+  available/assigned inventory for forms, products, pages, page schemas and
+  objects. DTOs exclude content bodies, secrets and private product fields.
+- `POST /api/projects/:projectId/content-assignments` assigns bounded batches with
+  optimistic versions, `projects.write` plus the mapped content permission
+  (`forms.write`, `pages.write`, `objects.write` or `products.write`).
+- Registration forms and generated objects are not directly assignable. Product
+  assignment atomically moves the canonical page, generated object, linked event
+  pages and exclusively owned schemas, then revalidates all references.
+- `ProjectContentInventory` replaces raw UUID entry with German available/assigned
+  tabs, search, selection, dependency warnings and pagination. Project counts
+  include products.
+
+### Edge-Cloud and topology
+
+PluraDash owns Edge-Cloud registry/UI/mount implementations. Project sections
+show registered-unbound and bound buckets, per-bucket usage, bind/detach/
+reassign/delete actions and Edge-Cloud labels. The topology uses a deterministic
+vertical Workspace → Project → Binding → Deploy Target hierarchy with top/bottom
+handles and an equivalent accessible list; unassigned resources remain in a
+separate tray.

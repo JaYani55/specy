@@ -76,6 +76,14 @@ test('project slugs are German-aware, safe and deterministic on collisions', () 
   assert.equal(uniqueProjectSlug('Website', ['website', 'website-2']), 'website-3');
   const longBase = 'a'.repeat(80);
   assert.equal(uniqueProjectSlug(longBase, [longBase]).length <= 80, true);
+
+  // Regression: suffix truncation must not leave a separator before the suffix.
+  const hyphenAtBoundary = `${'a'.repeat(77)}-bb`;
+  const normalizedBase = slugifyProjectName(hyphenAtBoundary);
+  const collision = uniqueProjectSlug(normalizedBase, [normalizedBase]);
+  assert.equal(collision.length <= 80, true);
+  assert.equal(collision.includes('--'), false);
+  assert.equal(normalizeProjectSlug(collision), collision);
 });
 
 test('capability mapping is exact and cannot be escalated by unknown tags', () => {

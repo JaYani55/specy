@@ -13,6 +13,8 @@ import {
   type TenantStorageTenant,
 } from './tenantStorageHooks';
 import { createSupabaseAdminClient, createSupabaseClient, type Env } from './supabase';
+import { resolveAllMediaSourceMounts } from './mediaStorage.ts';
+import { asStorageMountLabel, resolveTenantStorageMount } from './tenantStorageMount.ts';
 
 interface TenantRow extends TenantStorageTenant {
   default_for_user_id: string | null;
@@ -37,6 +39,7 @@ interface StorageAllocationRow {
   quota_bytes: number;
   used_bytes_cached: number;
   status: 'active' | 'suspended';
+  is_unlimited?: boolean;
 }
 
 export interface TenantStorageObjectRow {
@@ -51,6 +54,9 @@ export interface TenantStorageObjectRow {
   content_type: string | null;
   size_bytes: number;
   created_at: string;
+  status?: 'pending' | 'active';
+  reservation_generation?: number;
+  reservation_key?: string | null;
 }
 
 export interface TenantStorageItem {
@@ -207,6 +213,30 @@ export async function ensureTenantStorageSummary(
 
   if (configuredSummary.isUnlimited) {
     const usedBytes = await readTenantStorageUsageBytes(env, tenant.id, auth.userId);
+    const admin = await createSupabaseAdminClient(env);
+    const { data: existing, error: readError } = await admin
+      .from('tenant_storage_allocations')
+      .select('tenant_id, user_id')
+      .eq('tenant_id', tenant.id)
+      .eq('user_id', auth.userId)
+      .maybeSingle();
+    if (readError) throw new Error(readError.message);
+    const result = existing
+      ? await admin.from('tenant_storage_allocations')
+        .update({ is_unlimited: true, used_bytes_cached: usedBytes, updated_at: new Date().toISOString() })
+        .eq('tenant_id', tenant.id)
+        .eq('user_id', auth.userId)
+      : await admin.from('tenant_storage_allocations')
+        .insert({
+          tenant_id: tenant.id,
+          user_id: auth.userId,
+          quota_bytes: 0,
+          used_bytes_cached: usedBytes,
+          status: 'active',
+          is_unlimited: true,
+          provisioned_by: auth.userId,
+        });
+    if (result.error) throw new Error(result.error.message);
     return {
       ...configuredSummary,
       tenantId: tenant.id,
@@ -236,7 +266,7 @@ export async function ensureTenantStorageSummary(
   const admin = await createSupabaseAdminClient(env);
   const { data: existing, error: existingError } = await admin
     .from('tenant_storage_allocations')
-    .select('tenant_id, user_id, quota_bytes, used_bytes_cached, status')
+    .select('tenant_id, user_id, quota_bytes, used_bytes_cached, status, is_unlimited')
     .eq('tenant_id', tenant.id)
     .eq('user_id', auth.userId)
     .maybeSingle();
@@ -261,9 +291,10 @@ export async function ensureTenantStorageSummary(
         quota_bytes: configuredQuotaBytes,
         used_bytes_cached: initialUsedBytes,
         status: 'active',
+        is_unlimited: false,
         provisioned_by: auth.userId,
       })
-      .select('tenant_id, user_id, quota_bytes, used_bytes_cached, status')
+      .select('tenant_id, user_id, quota_bytes, used_bytes_cached, status, is_unlimited')
       .single();
 
     if (insertError) {
@@ -287,6 +318,16 @@ export async function ensureTenantStorageSummary(
     }
 
     allocation = { ...allocation, quota_bytes: configuredQuotaBytes };
+  }
+
+  if (allocation.is_unlimited) {
+    const { error: finiteError } = await admin
+      .from('tenant_storage_allocations')
+      .update({ is_unlimited: false, updated_at: new Date().toISOString() })
+      .eq('tenant_id', tenant.id)
+      .eq('user_id', auth.userId);
+    if (finiteError) throw new Error(finiteError.message);
+    allocation = { ...allocation, is_unlimited: false };
   }
 
   const usedBytes = Number(allocation.used_bytes_cached ?? 0);
@@ -461,23 +502,23 @@ export async function getTenantStorageObjectByKey(
   auth: VerifiedAuthSession,
   objectKey: string,
   scope?: TenantStorageScope,
+  sourceMountId?: string,
 ): Promise<TenantStorageObjectRow | null> {
   const client = await createSupabaseClient(env, auth.token);
   let query = client
     .from('tenant_storage_objects')
     .select('id, tenant_id, user_id, source_mount_id, scope, folder_path, object_key, filename, content_type, size_bytes, created_at')
     .eq('object_key', objectKey)
-    .limit(1);
+    .limit(2);
 
-  if (scope) {
-    query = query.eq('scope', scope);
-  }
+  if (scope) query = query.eq('scope', scope);
+  if (sourceMountId) query = query.eq('source_mount_id', sourceMountId);
 
   const { data, error } = await query;
-  if (error) {
-    throw new Error(error.message);
+  if (error) throw new Error(error.message);
+  if (!sourceMountId && (data ?? []).length > 1) {
+    throw new Error('Storage object key is ambiguous across mounts; source is required.');
   }
-
   return ((data ?? [])[0] as TenantStorageObjectRow | undefined) ?? null;
 }
 
@@ -485,23 +526,23 @@ export async function getManagedTenantStorageObjectByKey(
   env: Env,
   objectKey: string,
   scope?: TenantStorageScope,
+  sourceMountId?: string,
 ): Promise<TenantStorageObjectRow | null> {
   const admin = await createSupabaseAdminClient(env);
   let query = admin
     .from('tenant_storage_objects')
     .select('id, tenant_id, user_id, source_mount_id, scope, folder_path, object_key, filename, content_type, size_bytes, created_at')
     .eq('object_key', objectKey)
-    .limit(1);
+    .limit(2);
 
-  if (scope) {
-    query = query.eq('scope', scope);
-  }
+  if (scope) query = query.eq('scope', scope);
+  if (sourceMountId) query = query.eq('source_mount_id', sourceMountId);
 
   const { data, error } = await query;
-  if (error) {
-    throw new Error(error.message);
+  if (error) throw new Error(error.message);
+  if (!sourceMountId && (data ?? []).length > 1) {
+    throw new Error('Storage object key is ambiguous across mounts; source is required.');
   }
-
   return ((data ?? [])[0] as TenantStorageObjectRow | undefined) ?? null;
 }
 
@@ -542,21 +583,31 @@ export async function isManagedTenantStorageObjectInScope(
 
 export async function deleteTenantStorageObject(env: Env, auth: VerifiedAuthSession, objectKey: string): Promise<void> {
   const row = await getTenantStorageObjectByKey(env, auth, objectKey);
-  if (!row) {
-    throw new Error('Storage object not found.');
+  if (!row) throw new Error('Storage object not found.');
+
+  const mounts = await resolveAllMediaSourceMounts(env);
+  const directDefault = mounts.some((mount) =>
+    mount.id === row.source_mount_id && mount.bindingName === 'MEDIA_BUCKET');
+  const resolved = directDefault
+    ? { bindingName: 'MEDIA_BUCKET' }
+    : asStorageMountLabel(await resolveTenantStorageMount(env, auth, {
+      sourceMountId: row.source_mount_id,
+      operation: 'delete',
+      objectKey,
+    }));
+  if (resolved.bindingName !== 'MEDIA_BUCKET') {
+    throw new Error('Storage object must be deleted through its actual mount.');
   }
 
   await env.MEDIA_BUCKET?.delete(row.object_key);
-
   const client = await createSupabaseClient(env, auth.token);
   const { error } = await client
     .from('tenant_storage_objects')
     .delete()
-    .eq('id', row.id);
+    .eq('id', row.id)
+    .eq('source_mount_id', row.source_mount_id);
 
-  if (error) {
-    throw new Error(error.message);
-  }
+  if (error) throw new Error(error.message);
 }
 
 export function assertTenantStorageAccess(summary: TenantStorageSummary): void {

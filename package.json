@@ -45,7 +45,7 @@
     "prebuild": "node scripts/ensure-registry.mjs"
   },
   "dependencies": {
-    "@specy/edge-runtime": "0.2.0",
+    "@specy/edge-runtime": "0.3.0",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/modifiers": "^9.0.0",
     "@dnd-kit/sortable": "^10.0.0",

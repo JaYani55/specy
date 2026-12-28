@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FolderKanban, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FolderKanban, Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { useActiveWorkspace } from '@/contexts/ActiveWorkspaceContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,6 +9,8 @@ import { LoadingState } from '@/components/ui/LoadingState';
 import { createProject, listProjects, restoreProject, type ProjectListResponse } from '@/services/projectService';
 import { slugifyProjectName } from '@/lib/projectSlug';
 
+const PROJECTS_PAGE_SIZE = 50;
+
 export default function Projects() {
   const { activeTenantId, activeTenant, loading: workspaceLoading } = useActiveWorkspace();
   const [result, setResult] = useState<ProjectListResponse | null>(null);
@@ -16,14 +18,17 @@ export default function Projects() {
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<'active' | 'archived'>('active');
   const [search, setSearch] = useState('');
+  const [offset, setOffset] = useState(0);
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [slugEdited, setSlugEdited] = useState(false);
   const [creating, setCreating] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const latestRequest = useRef(0);
 
   const load = useCallback(async () => {
+    const requestId = ++latestRequest.current;
     if (!activeTenantId) {
       setResult(null);
       setLoading(false);
@@ -32,15 +37,27 @@ export default function Projects() {
     setLoading(true);
     setError(null);
     try {
-      setResult(await listProjects(activeTenantId, { status, search }));
+      const next = await listProjects(activeTenantId, {
+        status,
+        search,
+        limit: PROJECTS_PAGE_SIZE,
+        offset,
+      });
+      if (requestId === latestRequest.current) setResult(next);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Projekte konnten nicht geladen werden.');
+      if (requestId === latestRequest.current) {
+        setError(reason instanceof Error ? reason.message : 'Projekte konnten nicht geladen werden.');
+      }
     } finally {
-      setLoading(false);
+      if (requestId === latestRequest.current) setLoading(false);
     }
-  }, [activeTenantId, status, search]);
+  }, [activeTenantId, status, search, offset]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { setOffset(0); }, [activeTenantId]);
+  useEffect(() => {
+    void load();
+    return () => { latestRequest.current += 1; };
+  }, [load]);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -67,7 +84,11 @@ export default function Projects() {
     try {
       await restoreProject(projectId);
       setNotice('Projekt wiederhergestellt. Ressourcen benötigen eine neue Prüfung.');
-      await load();
+      if (offset > 0 && result?.rows.length === 1) {
+        setOffset((current) => Math.max(0, current - PROJECTS_PAGE_SIZE));
+      } else {
+        await load();
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Wiederherstellung fehlgeschlagen.');
     } finally {
@@ -75,15 +96,18 @@ export default function Projects() {
     }
   };
 
-  if (workspaceLoading || loading) return <LoadingState fullHeight />;
+  const pageCount = result ? Math.max(1, Math.ceil(result.total / PROJECTS_PAGE_SIZE)) : 1;
+  const currentPage = Math.floor(offset / PROJECTS_PAGE_SIZE) + 1;
+
+  if (workspaceLoading || (loading && !result)) return <LoadingState fullHeight />;
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-6">
+    <div className="mx-auto max-w-6xl space-y-6 p-6" aria-busy={loading}>
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-semibold"><FolderKanban className="h-6 w-6" />Projekte</h1>
           <p className="mt-1 text-sm text-slate-500">{activeTenant?.name ?? 'Aktiver Workspace'}</p>
         </div>
-        <Button variant="outline" onClick={() => void load()}>Aktualisieren</Button>
+        <Button variant="outline" disabled={loading} onClick={() => void load()}>Aktualisieren</Button>
       </header>
 
       {result?.capabilities.write && (
@@ -119,7 +143,7 @@ export default function Projects() {
         <label className="relative min-w-64 flex-1">
           <span className="sr-only">Projekte durchsuchen</span>
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-          <Input className="pl-9" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name oder Slug" />
+          <Input className="pl-9" value={search} onChange={(event) => { setSearch(event.target.value); setOffset(0); }} placeholder="Name oder Slug" />
         </label>
         <div role="tablist" aria-label="Projektstatus" className="flex rounded-lg border border-slate-300 p-1 dark:border-slate-700">
           <button
@@ -127,7 +151,7 @@ export default function Projects() {
             role="tab"
             aria-selected={status === 'active'}
             className={`rounded-md px-3 py-1.5 text-sm ${status === 'active' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 dark:text-slate-300'}`}
-            onClick={() => setStatus('active')}
+            onClick={() => { setStatus('active'); setOffset(0); }}
           >
             Aktiv
           </button>
@@ -136,13 +160,14 @@ export default function Projects() {
             role="tab"
             aria-selected={status === 'archived'}
             className={`rounded-md px-3 py-1.5 text-sm ${status === 'archived' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900' : 'text-slate-600 dark:text-slate-300'}`}
-            onClick={() => setStatus('archived')}
+            onClick={() => { setStatus('archived'); setOffset(0); }}
           >
             Archiviert
           </button>
         </div>
       </div>
 
+      {loading && result && <p role="status" className="text-sm text-slate-500">Projekte werden geladen…</p>}
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">{error}</div>}
       {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">{notice}</div>}
 
@@ -168,7 +193,7 @@ export default function Projects() {
                   </dl>
                 )}
               </Link>
-              {project.status === 'archived' && (
+              {project.capabilities.admin && project.status === 'archived' && (
                 <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
                   <Button size="sm" variant="outline" disabled={busyId === project.id} onClick={() => void restore(project.id)}>
                     <RotateCcw className="mr-2 h-3.5 w-3.5" />Wiederherstellen
@@ -180,6 +205,32 @@ export default function Projects() {
               )}
             </article>
           ))}
+        </div>
+      )}
+
+      {result && pageCount > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+          <p className="text-xs text-slate-500">Seite {currentPage} von {pageCount} · {result.total} gesamt</p>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label="Zurück"
+              disabled={offset === 0}
+              onClick={() => setOffset((current) => Math.max(0, current - PROJECTS_PAGE_SIZE))}
+            >
+              <ChevronLeft className="mr-1 h-4 w-4" />Zurück
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label="Weiter"
+              disabled={currentPage >= pageCount}
+              onClick={() => setOffset((current) => current + PROJECTS_PAGE_SIZE)}
+            >
+              Weiter<ChevronRight className="ml-1 h-4 w-4" />
+            </Button>
+          </div>
         </div>
       )}
     </div>

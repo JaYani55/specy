@@ -78,7 +78,8 @@ function mockBoundary(options = {}) {
     const method = init.method ?? 'GET';
     calls.push({ url, method, body: init.body });
     if (url.includes('/rest/v1/rpc/begin_r2_verification')) return json(2);
-    if (url.includes('/rest/v1/rpc/mark_r2_bucket_deleted')) return json(null);
+    if (url.includes('/rest/v1/rpc/confirm_edge_cloud_deletion')) return json(null);
+    if (url.includes('/rest/v1/rpc/fail_edge_cloud_deletion')) return json(null);
     if (url.includes('/rest/v1/project_r2_buckets')) {
       if (method === 'POST') return json(registryRow, 201);
       if (url.includes('select=id')) return json([]);
@@ -148,24 +149,36 @@ test('R2 deploy artifacts are deterministic, least-privilege and secret-free', a
   const second = await cfR2BindingProvider.compileArtifacts({ ...resolved, resolvedAt: '2027-01-01T00:00:00.000Z' }, targetContext);
   assert.deepEqual(first, second);
   assert.equal(first.wranglerPatch.r2_buckets[0].bucket_name, 'assets-prod');
-  assert.equal(first.packageJsonPatch.dependencies['@specy/edge-runtime'], '0.2.0');
+  assert.equal(first.packageJsonPatch.dependencies['@specy/edge-runtime'], '0.3.0');
   const adapter = first.generatedFiles['.specy/generated/bindings/PROJECT_FILES.ts'];
   assert.match(adapter, /createSpecyR2Binding/);
   assert.match(adapter, /expectedProjectId/);
   assert.match(adapter, /allowedOperations/);
+  assert.match(adapter, /const catalog = undefined/);
   assert.equal(JSON.stringify(first).includes('r2-token'), false);
 });
 
-test('R2 external deletion is explicit, idempotent and writes evidence after confirmation', async () => {
+test('R2 external deletion requires an operation and confirms Core plus registry state', async () => {
+  await assert.rejects(
+    cfR2BindingProvider.deleteExternalResource(ctx, target),
+    (error) => error.code === 'r2_operation_required',
+  );
+
   const calls = mockBoundary();
-  const result = await cfR2BindingProvider.deleteExternalResource(ctx, target);
-  assert.equal(result.evidenceRef, 'cloudflare-r2:account-1/assets-prod');
+  const deleteCtx = {
+    ...ctx,
+    actor: { kind: 'user', auth: { userId: 'user-1' } },
+    lifecycleOperation: { operationId: 'operation-1', generation: 1 },
+  };
+  const result = await cfR2BindingProvider.deleteExternalResource(deleteCtx, target);
+  assert.match(result.evidenceRef, /^edge-cloud:[a-f0-9]{64}$/);
+  assert.equal(result.evidenceRef.includes('account-1'), false);
   assert.equal(calls.some((call) => call.method === 'DELETE' && call.url.includes('/r2/buckets/assets-prod')), true);
-  assert.equal(calls.some((call) => call.url.includes('mark_r2_bucket_deleted')), true);
+  assert.equal(calls.some((call) => call.url.includes('confirm_edge_cloud_deletion')), true);
 
   mockBoundary({ probeStatus: 404 });
-  const retry = await cfR2BindingProvider.deleteExternalResource(ctx, target);
-  assert.equal(retry.evidenceRef, 'cloudflare-r2:account-1/assets-prod');
+  const retry = await cfR2BindingProvider.deleteExternalResource(deleteCtx, target);
+  assert.match(retry.evidenceRef, /^edge-cloud:[a-f0-9]{64}$/);
 });
 
 test('R2 registration never claims an unknown existing bucket', async () => {

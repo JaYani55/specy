@@ -10,6 +10,9 @@ export type {
   ProjectCapability,
   ProjectContentCounts,
   ProjectContentTable,
+  ProjectContentAssignmentResult,
+  ProjectContentInventoryItemDto,
+  ProjectInventoryType,
   ProjectLifecycleDecision,
   ProjectResourceDescription,
   SafeProjectBindingDto,
@@ -31,6 +34,8 @@ export interface ProjectSectionDescriptor {
   description?: string;
   order?: number;
   requiredCapability?: ProjectCapability;
+  /** Minimum platform role or exact custom role required to render this section. */
+  requiredRole?: string;
   component: ComponentType<ProjectSectionProps>;
 }
 

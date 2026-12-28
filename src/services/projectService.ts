@@ -2,7 +2,10 @@ import { API_URL } from '@/lib/apiUrl';
 import { supabase } from '@/lib/supabase';
 import type {
   ProjectCapabilities,
+  ProjectContentAssignmentResult,
+  ProjectContentInventoryItemDto,
   ProjectContentTable,
+  ProjectInventoryType,
   SafeProjectBindingDto,
   SafeProjectDeployTargetDto,
   SafeProjectDto,
@@ -50,12 +53,41 @@ export interface ProjectDetailResponse {
   resources: SafeProjectResourceSummary;
 }
 
-export async function listProjects(tenantId: string, filter: { status?: string; search?: string } = {}): Promise<ProjectListResponse> {
+export async function listProjects(tenantId: string, filter: {
+  status?: string;
+  search?: string;
+  limit?: number;
+  offset?: number;
+} = {}): Promise<ProjectListResponse> {
   const params = new URLSearchParams();
   if (filter.status) params.set('status', filter.status);
   if (filter.search) params.set('search', filter.search);
+  if (filter.limit !== undefined) params.set('limit', String(filter.limit));
+  if (filter.offset !== undefined) params.set('offset', String(filter.offset));
   const suffix = params.size > 0 ? `?${params.toString()}` : '';
   return request<ProjectListResponse>(`/api/tenants/${encodeURIComponent(tenantId)}/projects${suffix}`);
+}
+
+export async function listProjectContentInventory(projectId: string, input: {
+  type: ProjectInventoryType;
+  assignment?: 'available' | 'assigned';
+  search?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{ rows: ProjectContentInventoryItemDto[]; total: number }> {
+  const params = new URLSearchParams({ type: input.type, assignment: input.assignment ?? 'available' });
+  if (input.search) params.set('search', input.search);
+  if (input.limit !== undefined) params.set('limit', String(input.limit));
+  if (input.offset !== undefined) params.set('offset', String(input.offset));
+  return request(`/api/projects/${encodeURIComponent(projectId)}/content-inventory?${params.toString()}`);
+}
+
+export async function assignProjectContentBatch(projectId: string, input: {
+  items: Array<{ type: ProjectInventoryType; id: string; expectedUpdatedAt: string }>;
+  targetProjectId?: string | null;
+  reason: string;
+}): Promise<ProjectContentAssignmentResult> {
+  return request(`/api/projects/${encodeURIComponent(projectId)}/content-assignments`, mutation('POST', input));
 }
 
 export async function createProject(tenantId: string, input: { slug?: string; name: string }): Promise<SafeProjectDto> {
@@ -122,6 +154,7 @@ export async function deleteProject(projectId: string, input: {
   contentDisposition: 'reassign' | 'share' | 'delete';
   targetProjectId?: string | null;
   resourceDispositions: Record<string, 'detach' | 'external_delete'>;
+  providerResourceDispositions: Record<string, 'retain' | 'external_delete'>;
   reason: string;
 }): Promise<{ deleted: true; projectId: string }> {
   return request(`/api/projects/${encodeURIComponent(projectId)}/delete`, mutation('POST', input));

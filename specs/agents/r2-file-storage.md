@@ -556,3 +556,29 @@ Before shipping any surface that touches stored objects, verify:
 - [ ] Stores both `url` and `path` where the feature owns lifecycle; stores `url`
       only when embedding into content schemas.
 
+---
+
+## 9. Edge-Cloud mounts and shared quota (0.3.0)
+
+Edge-Cloud buckets use the same `public.tenant_storage_allocations` and
+`public.tenant_storage_objects` as the Specy default bucket. There is no separate
+Edge-Cloud quota. Owner allocations and the sum of active member allocations are
+both enforced in PostgreSQL, including concurrent reservations.
+
+- Object identity is **`(source_mount_id, object_key)`**, not globally unique
+  `object_key`. Edge mounts use `pluradash.cf_r2:<registry UUID>`. Lookups,
+  upserts, deletes and signed URLs are mount-aware; legacy signatures are accepted
+  only for their original default mount.
+- Writes use reserve → native write → finalize, with release/compensation on
+  failure. Pending and active rows count toward usage; overwrites charge only the
+  size delta and failed overwrites restore the previous object.
+- `GET /api/media/storage-usage` returns one workspace total and per-mount usage.
+  `storage.mount.resolve` enriches safe labels. Unhandled external mounts fail
+  closed and never read or delete through `MEDIA_BUCKET`.
+- Customer workers perform Edge-Cloud object I/O. Edge-runtime `0.3.0` catalog
+  callbacks forward only reservation metadata and the customer Authorization
+  header; object bytes never pass through Core.
+- Bucket deletion requires zero global live bindings and zero tracked objects.
+  Retain/reassignment preserves objects and usage. Unknown buckets are not
+  claimed, and over-limit catalogs become read-only for manual reconciliation.
+

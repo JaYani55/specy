@@ -1,6 +1,6 @@
 # @specy/edge-runtime
 
-Customer-worker primitives for native Specy D1 and R2 bindings. Version `0.2.0`.
+Customer-worker primitives for native Specy D1 and R2 bindings. Version `0.3.0`.
 
 ## D1
 
@@ -68,13 +68,22 @@ The adapter is a **server-side** primitive. Never expose the bucket, this adapte
 or raw object bodies to a browser. Shared prefixes and write/delete operations
 require explicit configuration; they are not enabled implicitly.
 
+### Storage catalog
+
+Write/delete-enabled bindings can configure `catalog` or
+`createHttpSpecyR2Catalog`. Writes reserve shared owner/workspace quota before
+the native operation, finalize after success, and release after failure. Deletes
+reconcile the catalog after native deletion. The HTTP adapter forwards the
+customer Authorization header to PluraDash; object bytes never pass through Core.
+Read/list behavior is unchanged without a catalog.
+
 ## Shared guarantees
 
 - JWKS responses are cached for five minutes by default and refreshed once on
   signature failure or key rotation. `fetchFn`, `now`, and `jwksCacheTtlMs` are
   injectable for tests.
-- The packages perform no binding-resolution calls to Specy at runtime. JWKS is
-  the only identity-network dependency and is cached.
+- The packages perform no identity/binding-resolution calls to Specy at runtime.
+  JWKS is cached. Optional catalog callbacks call Specy only for quota accounting.
 - Access checks are not a substitute for keeping native bindings server-side.
   Never expose a raw D1/R2 handle to a browser.
 - JWTs are leases, not revocation lists. Suspension and role changes are reflected

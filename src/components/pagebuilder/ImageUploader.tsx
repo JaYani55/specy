@@ -139,6 +139,11 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
 
   // Multi-source support
   const [availableSources, setAvailableSources] = useState<MediaSourceInfo[]>([]);
+  const [storageUsage, setStorageUsage] = useState<{
+    usedBytes: number;
+    remainingBytes: number | null;
+    buckets: Array<{ sourceMountId: string; label: string; usedBytes: number; objectCount: number }>;
+  } | null>(null);
   const [activeSourceId, setActiveSourceId] = useState<string>('');
   const resolvedValue = useResolvedMediaUrl(safeValue);
   const resolvedAvatarValue = useResolvedMediaUrl(normalizeProfileImageUrl(safeValue, 160) || safeValue);
@@ -170,6 +175,10 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
         setAvailableSources(sources);
         const defaultSourceId = sources.find((source) => source.isDefault)?.id ?? sources[0]?.id ?? '';
         setActiveSourceId((current) => (sources.some((source) => source.id === current) ? current : defaultSourceId));
+        const usageResponse = await fetch(`${API_URL}/api/media/storage-usage`, { headers });
+        if (usageResponse.ok) {
+          setStorageUsage(await usageResponse.json() as typeof storageUsage);
+        }
         return sources;
       }
     } catch {
@@ -493,6 +502,25 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
                 </button>
               ))}
             </div>
+          </div>
+        )}
+
+        {storageUsage && storageUsage.buckets.length > 0 && (
+          <div className="mb-4 rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800">
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <span className="font-medium">Speicher nach Bucket</span>
+              <span className="text-muted-foreground">
+                {storageUsage.remainingBytes === null ? 'Unbegrenzt' : `${storageUsage.remainingBytes} Bytes frei`}
+              </span>
+            </div>
+            <ul className="space-y-1 text-muted-foreground">
+              {storageUsage.buckets.map((bucket) => (
+                <li key={bucket.sourceMountId} className="flex items-center justify-between gap-3">
+                  <span className="truncate">{bucket.label}</span>
+                  <span className="shrink-0">{bucket.usedBytes} Bytes · {bucket.objectCount} Objekte</span>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
 

@@ -50,6 +50,7 @@ export interface ProjectContentCounts {
   forms: number;
   pageSchemas: number;
   objects: number;
+  products?: number;
 }
 
 export interface SafeProjectDto {
@@ -70,6 +71,7 @@ export interface SafeProjectBindingDto {
   handle: string;
   kind: BindingKind;
   providerKey: string;
+  providerDisplayName?: string;
   resourceSharing: 'shared' | 'exclusive';
   status: BindingStatus;
   statusMessage: string;
@@ -91,12 +93,150 @@ export interface SafeProjectDeployTargetDto {
   updatedAt: string;
 }
 
+export interface SafeProviderLifecycleResourceDto {
+  providerKey: string;
+  pluginId: string;
+  providerResourceId: string;
+  resourceKind: 'binding' | 'deploy_target';
+  label: string;
+  status: 'active' | 'unassigned' | 'pending' | 'deleting' | 'deleted' | 'unknown';
+  projectId: string | null;
+  retainSupported: boolean;
+  deleteSupported: boolean;
+}
+
+export function toSafeProviderLifecycleResource(
+  resource: ProviderLifecycleDtoRow,
+): SafeProviderLifecycleResourceDto {
+  return {
+    providerKey: resource.providerKey,
+    pluginId: resource.pluginId,
+    providerResourceId: resource.providerResourceId,
+    resourceKind: resource.resourceKind,
+    label: resource.label,
+    status: resource.status,
+    projectId: resource.projectId ?? null,
+    retainSupported: resource.retainSupported === true,
+    deleteSupported: resource.deleteSupported === true,
+  };
+}
+
+export interface SafeLifecycleOperationDto {
+  id: string;
+  operation: 'detach' | 'external_delete';
+  providerKey: string;
+  providerResourceId: string;
+  status: 'requested' | 'confirmed' | 'failed';
+  generation: number;
+  reason: string;
+  createdAt: string;
+  confirmedAt: string | null;
+}
+
 export interface SafeProjectResourceSummary {
   bindings: SafeProjectBindingDto[];
   deployTargets: SafeProjectDeployTargetDto[];
+  providerResources?: SafeProviderLifecycleResourceDto[];
+  lifecycleOperations?: SafeLifecycleOperationDto[];
+}
+
+export interface ProjectBindingDtoRow {
+  id: string;
+  project_id?: string | null;
+  handle: string;
+  kind: BindingKind;
+  provider_key: string;
+  resource_sharing: 'shared' | 'exclusive';
+  status: BindingStatus;
+  secret_ref: string | null;
+  last_checked_at: string | null;
+  last_verified_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectDeployTargetDtoRow {
+  id: string;
+  project_id?: string | null;
+  deploy_target_key: string;
+  is_default: boolean;
+  status: 'pending' | 'ready' | 'error' | 'disabled';
+  last_deployed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProviderLifecycleDtoRow {
+  providerKey: string;
+  pluginId: string;
+  providerResourceId: string;
+  resourceKind: 'binding' | 'deploy_target';
+  label: string;
+  status: 'active' | 'unassigned' | 'pending' | 'deleting' | 'deleted' | 'unknown';
+  projectId?: string | null;
+  retainSupported?: boolean;
+  deleteSupported?: boolean;
+}
+
+export function toSafeBindingDto(
+  row: ProjectBindingDtoRow,
+  projectId: string,
+  providerDisplayName?: string,
+): SafeProjectBindingDto {
+  return {
+    id: row.id,
+    projectId: row.project_id ?? projectId,
+    handle: row.handle,
+    kind: row.kind,
+    providerKey: row.provider_key,
+    ...(providerDisplayName ? { providerDisplayName } : {}),
+    resourceSharing: row.resource_sharing,
+    status: row.status,
+    statusMessage: safeBindingStatusMessage(row.status),
+    hasSecretRef: row.secret_ref !== null,
+    lastCheckedAt: row.last_checked_at,
+    lastVerifiedAt: row.last_verified_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function toSafeDeployTargetDto(row: ProjectDeployTargetDtoRow, projectId: string): SafeProjectDeployTargetDto {
+  return {
+    id: row.id,
+    projectId: row.project_id ?? projectId,
+    deployTargetKey: row.deploy_target_key,
+    isDefault: row.is_default,
+    status: row.status,
+    lastDeployedAt: row.last_deployed_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
 }
 
 export type ProjectContentTable = 'pages' | 'forms' | 'page_schemas' | 'objects';
+export type ProjectInventoryType = ProjectContentTable | 'products';
+
+export interface ProjectContentInventoryItemDto {
+  id: string;
+  type: ProjectInventoryType;
+  name: string;
+  slug: string | null;
+  status: string;
+  projectId: string | null;
+  updatedAt: string;
+  assignable: boolean;
+  blockedReason: string | null;
+  dependencyCount: number;
+  aggregateId?: string | null;
+}
+
+export interface ProjectContentAssignmentResult {
+  updatedItems: number;
+  productAggregates: number;
+  eventPages: number;
+  schemas: number;
+}
 
 export interface ProjectLifecycleDecision {
   pluginId: string;

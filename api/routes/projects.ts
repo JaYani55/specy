@@ -28,7 +28,8 @@ import {
   updateProject,
 } from '../lib/projectService.ts';
 import { archiveProject, deleteProject, restoreProject } from '../lib/projectLifecycle.ts';
-import type { ProjectRow } from '../lib/projectTypes.ts';
+import type { ProjectRow, ProjectInventoryType } from '../lib/projectTypes.ts';
+import { assignProjectContentBatch, listProjectContentInventory } from '../lib/projectContent.ts';
 
 const projects = new Hono<{ Bindings: Env }>();
 type ProjectContext = Context<{ Bindings: Env }>;
@@ -119,6 +120,31 @@ projects.patch('/projects/:projectId', async (c) => {
       slug: String(input.slug ?? ''),
       name: String(input.name ?? ''),
       expectedUpdatedAt: assertSafeText(input.expectedUpdatedAt, 'expectedUpdatedAt', 40),
+    });
+  });
+});
+
+projects.get('/projects/:projectId/content-inventory', async (c) => {
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+  return respond(c, () => listProjectContentInventory(c.env, auth, c.req.param('projectId'), {
+    type: (c.req.query('type') ?? 'pages') as ProjectInventoryType,
+    assignment: (c.req.query('assignment') ?? 'available') as 'available' | 'assigned',
+    search: c.req.query('search'),
+    limit: Number(c.req.query('limit') ?? 50),
+    offset: Number(c.req.query('offset') ?? 0),
+  }));
+});
+
+projects.post('/projects/:projectId/content-assignments', async (c) => {
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+  return respond(c, async () => {
+    const input = await body(c);
+    return assignProjectContentBatch(c.env, auth, c.req.param('projectId'), {
+      items: Array.isArray(input.items) ? input.items as Array<{ type: ProjectInventoryType; id: string; expectedUpdatedAt: string }> : [],
+      targetProjectId: input.targetProjectId === undefined ? undefined : input.targetProjectId === null ? null : String(input.targetProjectId),
+      reason: String(input.reason ?? ''),
     });
   });
 });
@@ -272,6 +298,7 @@ projects.post('/projects/:projectId/delete', async (c) => {
       contentDisposition: String(input.contentDisposition ?? '') as 'reassign' | 'share' | 'delete',
       targetProjectId: input.targetProjectId === undefined || input.targetProjectId === null ? null : String(input.targetProjectId),
       resourceDispositions: (input.resourceDispositions ?? {}) as Record<string, 'detach' | 'external_delete'>,
+      providerResourceDispositions: (input.providerResourceDispositions ?? {}) as Record<string, 'retain' | 'external_delete'>,
       reason: String(input.reason ?? ''),
     });
   });

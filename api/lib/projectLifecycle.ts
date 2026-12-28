@@ -3,6 +3,8 @@ import type { VerifiedAuthSession } from './auth.ts';
 import {
   collectBindingProviders,
   type ProjectBindingRow,
+  type ProviderLifecycleOperation,
+  type ProviderLifecycleResource,
   type RegisteredBindingProvider,
 } from './bindingHooks.ts';
 import { collectDeployTargetProviders } from './deployTargetHooks.ts';
@@ -20,6 +22,12 @@ import {
 import { authorizeCoreProject } from './projectAuthz.ts';
 import { runProjectLifecycleHooks } from './projectHooks.ts';
 import { getProjectResources } from './projectService.ts';
+import {
+  deleteUnboundProviderResource,
+  finalizeRetainedResource,
+  listProviderLifecycleResources,
+  toSafeProviderLifecycleResource,
+} from './resourceLifecycle.ts';
 import {
   toSafeProjectDto,
   type ProjectLifecycleDecision,
@@ -82,7 +90,8 @@ async function preflight(
   capabilities: SafeProjectDto['capabilities'],
   resources: SafeProjectResourceSummary,
   action: 'beforeArchive' | 'beforeDelete',
-): Promise<void> {
+): Promise<ProviderLifecycleResource[]> {
+  const providerResources = await listProviderLifecycleResources(env, auth, project);
   const registry = await loadRegistry();
   const targets = await collectDeployTargetProviders();
   assertKnownProviders(resources, registry, new Set(targets.providers.map((provider) => provider.targetKey)));
@@ -90,7 +99,10 @@ async function preflight(
     action,
     project: toSafeProjectDto(project, capabilities),
     actor: auth,
-    resources,
+    resources: {
+      ...resources,
+      providerResources: providerResources.map(toSafeProviderLifecycleResource),
+    },
   });
   const denials = result.decisions.filter((decision) => !decision.allowed);
   if (result.failed || denials.length > 0) {
@@ -101,6 +113,7 @@ async function preflight(
       'lifecycle_preflight_denied',
     );
   }
+  return providerResources;
 }
 
 async function rawProjectBindings(env: Env, project: ProjectRow): Promise<ProjectBindingRow[]> {
@@ -148,6 +161,12 @@ export async function restoreProject(
   return toSafeProjectDto(data as ProjectRow, capabilities);
 }
 
+interface OperationBegin extends ProviderLifecycleOperation {
+  status: 'requested' | 'confirmed' | 'failed';
+  created: boolean;
+  evidenceRef: string | null;
+}
+
 async function beginOperation(
   env: Env,
   project: ProjectRow,
@@ -155,7 +174,7 @@ async function beginOperation(
   operation: ResourceDisposition,
   binding: ProjectBindingRow,
   reason: string,
-): Promise<{ operationId: string; status: 'requested' | 'confirmed' | 'failed'; created: boolean; evidenceRef: string | null }> {
+): Promise<OperationBegin> {
   const admin = await createSupabaseAdminClient(env);
   const { data, error } = await admin.rpc('begin_project_lifecycle_operation', {
     p_project_id: project.id,
@@ -167,9 +186,15 @@ async function beginOperation(
     p_actor_user_id: auth.userId,
   });
   if (error || !data) throw new BindingValidationError('Lebenszyklusoperation konnte nicht gestartet werden.', 409, 'lifecycle_operation_failed');
-  const value = data as unknown as { operationId?: string; status?: string; created?: boolean; evidenceRef?: string | null };
+  const value = data as unknown as { operationId?: string; generation?: number; status?: string; created?: boolean; evidenceRef?: string | null };
+  const operationId = String(value.operationId ?? '');
+  const generation = Number(value.generation ?? 0);
+  if (!operationId || !Number.isSafeInteger(generation) || generation < 1) {
+    throw new BindingValidationError('Lebenszyklusoperation ist ungültig.', 502, 'lifecycle_operation_invalid');
+  }
   return {
-    operationId: String(value.operationId ?? ''),
+    operationId,
+    generation,
     status: value.status === 'confirmed' ? 'confirmed' : value.status === 'failed' ? 'failed' : 'requested',
     created: value.created === true,
     evidenceRef: value.evidenceRef ?? null,
@@ -179,16 +204,17 @@ async function beginOperation(
 async function confirmOperation(
   env: Env,
   auth: VerifiedAuthSession,
-  operationId: string,
+  operation: ProviderLifecycleOperation,
   evidenceRef: string,
   reason: string,
 ): Promise<void> {
   const admin = await createSupabaseAdminClient(env);
   const { error } = await admin.rpc('confirm_project_lifecycle_operation', {
-    p_operation_id: operationId,
+    p_operation_id: operation.operationId,
     p_actor_user_id: auth.userId,
     p_evidence_ref: assertSafeText(evidenceRef, 'evidence_ref', 256),
     p_reason: assertSafeText(reason, 'reason'),
+    p_generation: operation.generation,
   });
   if (error) throw new BindingValidationError('Betätigter Lebenszyklusnachweis konnte nicht gespeichert werden.', 500, 'lifecycle_confirm_failed');
 }
@@ -202,6 +228,25 @@ async function failOperation(env: Env, auth: VerifiedAuthSession, operationId: s
   });
 }
 
+function lifecycleResourceForBinding(
+  binding: ProjectBindingRow,
+  provider: RegisteredBindingProvider | undefined,
+): ProviderLifecycleResource {
+  return {
+    providerKey: binding.provider_key,
+    pluginId: provider?.pluginId ?? 'unknown',
+    tenantId: binding.tenant_id,
+    providerResourceId: binding.provider_resource_id ?? binding.id,
+    resourceKind: 'binding',
+    label: binding.handle,
+    status: 'unassigned',
+    projectId: null,
+    target: toBindingVerificationTarget(binding),
+    retainSupported: Boolean(provider?.finalizeProjectResource),
+    deleteSupported: Boolean(provider?.deleteExternalResource),
+  };
+}
+
 async function deleteOneBinding(
   env: Env,
   auth: VerifiedAuthSession,
@@ -211,58 +256,65 @@ async function deleteOneBinding(
   reason: string,
   registry: LifecycleRegistry,
 ): Promise<void> {
-  const operation = await beginOperation(env, project, auth, disposition, binding, reason);
-  if (operation.status === 'failed') {
+  const provider = registry.bindingByKey.get(binding.provider_key);
+  const detachOperation = await beginOperation(env, project, auth, 'detach', binding, reason);
+  if (detachOperation.status === 'failed') {
     throw new BindingValidationError('Eine frühere Lebenszyklusoperation ist fehlgeschlagen. Bitte zuerst manuell abstimmen.', 409, 'lifecycle_operation_pending');
   }
-  if (binding.status === 'detached') {
-    if (operation.status === 'confirmed') return;
-    if (disposition === 'detach') {
-      // Core's terminal row is sufficient evidence for a detach-only ledger.
-      await confirmOperation(env, auth, operation.operationId, `core-detach:${binding.id}`, 'Binding getrennt; externe Ressource unverändert.');
-      return;
+
+  // Core detach always precedes retain finalization and external deletion.
+  if (binding.status !== 'detached') {
+    if (!detachOperation.created && detachOperation.status === 'requested') {
+      throw new BindingValidationError('Eine frühere Trennung ist nicht bestätigt. Bitte zuerst manuell abstimmen.', 409, 'lifecycle_operation_pending');
     }
-    // Detach never proves external deletion; unconfirmed external work stops.
-    throw new BindingValidationError('Externe Bereinigung ist nicht bestätigt. Bitte zuerst manuell abstimmen.', 409, 'lifecycle_operation_pending');
+    await detachProjectBinding(serviceContext(env, auth), binding.id, reason);
   }
+
+  if (disposition === 'detach') {
+    if (provider?.finalizeProjectResource) {
+      await finalizeRetainedResource(
+        env,
+        auth,
+        project,
+        lifecycleResourceForBinding(binding, provider),
+        reason,
+      );
+    }
+    if (detachOperation.status !== 'confirmed') {
+      await confirmOperation(env, auth, detachOperation, `core-detach:${binding.id}`, 'Binding getrennt; externe Ressource unverändert.');
+    }
+    return;
+  }
+
+  if (detachOperation.status !== 'confirmed') {
+    await confirmOperation(env, auth, detachOperation, `core-detach:${binding.id}`, 'Binding für externe Löschung getrennt.');
+  }
+  const operation = await beginOperation(env, project, auth, 'external_delete', binding, reason);
+  if (operation.status === 'failed') {
+    throw new BindingValidationError('Eine frühere Löschung ist fehlgeschlagen. Bitte zuerst manuell abstimmen.', 409, 'lifecycle_operation_pending');
+  }
+  if (operation.status === 'confirmed') return;
   if (!operation.created && operation.status === 'requested') {
-    throw new BindingValidationError('Eine frühere Lebenszyklusoperation ist nicht bestätigt. Bitte zuerst manuell abstimmen.', 409, 'lifecycle_operation_pending');
+    throw new BindingValidationError('Eine frühere Löschung ist nicht bestätigt. Bitte zuerst manuell abstimmen.', 409, 'lifecycle_operation_pending');
+  }
+  if (!provider?.deleteExternalResource) {
+    throw new BindingValidationError('Dieser Anbieter unterstützt keine externe Löschung.', 409, 'external_delete_unsupported');
   }
 
-  if (disposition === 'external_delete' && operation.status !== 'confirmed') {
-    const provider = registry.bindingByKey.get(binding.provider_key);
-    if (!provider?.deleteExternalResource) {
-      throw new BindingValidationError('Dieser Anbieter unterstützt keine externe Löschung.', 409, 'external_delete_unsupported');
-    }
-    let evidenceRef: string | null = null;
-    try {
-      const evidence = await withBindingTimeout(new AbortController().signal, 5_000, (signal) =>
-        provider.deleteExternalResource!({
-          env,
-          signal,
-          actor: { kind: 'user', auth },
-        }, toBindingVerificationTarget(binding)));
-      evidenceRef = evidence.evidenceRef;
-    } catch {
-      await failOperation(env, auth, operation.operationId);
-      throw new BindingValidationError('Externe Bereinigung fehlgeschlagen. Der Vorgang ist unvollständig.', 409, 'lifecycle_incomplete');
-    }
-    // A confirmation-write failure must not relabel a successful external
-    // deletion as failed. The requested ledger stops automatic repetition.
-    await confirmOperation(env, auth, operation.operationId, evidenceRef ?? '', 'Externe Ressource nach Bestätigung gelöscht.');
-  }
-
-  // Detach is Core history only. Confirmed external deletion is never inferred
-  // from detach, and a confirmed ledger entry lets a retry skip the vendor call.
-  await detachProjectBinding(serviceContext(env, auth), binding.id, reason);
-  if (disposition === 'detach' && operation.status !== 'confirmed') {
-    await confirmOperation(
-      env,
-      auth,
-      operation.operationId,
-      `core-detach:${binding.id}`,
-      'Binding getrennt; externe Ressource unverändert.',
-    );
+  try {
+    const evidence = await withBindingTimeout(new AbortController().signal, 5_000, (signal) =>
+      provider.deleteExternalResource!({
+        env,
+        signal,
+        actor: { kind: 'user', auth },
+        lifecycleOperation: operation,
+      }, toBindingVerificationTarget(binding)));
+    // Provider confirmation and this Core confirmation are idempotent. A
+    // confirmation-write failure leaves requested work for reconciliation.
+    await confirmOperation(env, auth, operation, evidence.evidenceRef, 'Externe Ressource nach Bestätigung gelöscht.');
+  } catch (error) {
+    await failOperation(env, auth, operation.operationId);
+    throw new BindingValidationError('Externe Bereinigung fehlgeschlagen. Der Vorgang ist unvollständig.', 409, 'lifecycle_incomplete');
   }
 }
 
@@ -274,6 +326,7 @@ export async function deleteProject(
     contentDisposition: ContentDisposition;
     targetProjectId?: string | null;
     resourceDispositions: Record<string, ResourceDisposition>;
+    providerResourceDispositions: Record<string, 'retain' | 'external_delete'>;
     reason: string;
   },
 ): Promise<{ deleted: true; projectId: string }> {
@@ -287,7 +340,7 @@ export async function deleteProject(
   }
   const resources = await getProjectResources(env, project);
   const registry = await loadRegistry();
-  await preflight(env, project, auth, capabilities, resources, 'beforeDelete');
+  const providerResources = await preflight(env, project, auth, capabilities, resources, 'beforeDelete');
   const bindings = await rawProjectBindings(env, project);
   const live = bindings.filter((binding) => binding.status !== 'detached');
   for (const binding of live) {
@@ -296,6 +349,18 @@ export async function deleteProject(
       throw new BindingValidationError('Für jedes Binding ist eine eindeutige Ressourcenbehandlung erforderlich.', 422, 'resource_disposition_required');
     }
     if (disposition === 'external_delete' && !registry.bindingByKey.get(binding.provider_key)?.deleteExternalResource) {
+      throw new BindingValidationError('Mindestens ein Anbieter unterstützt die gewünschte externe Löschung nicht.', 409, 'external_delete_unsupported');
+    }
+  }
+
+  for (const resource of providerResources) {
+    const key = `${resource.providerKey}:${resource.providerResourceId}`;
+    const disposition = input.providerResourceDispositions[key];
+    if (disposition !== 'retain' && disposition !== 'external_delete') {
+      throw new BindingValidationError('Für jede registrierte Ressource ist eine eindeutige Behandlung erforderlich.', 422, 'resource_disposition_required');
+    }
+    if (disposition === 'external_delete'
+      && (resource.resourceKind !== 'binding' || !resource.target || !resource.deleteSupported)) {
       throw new BindingValidationError('Mindestens ein Anbieter unterstützt die gewünschte externe Löschung nicht.', 409, 'external_delete_unsupported');
     }
   }
@@ -315,6 +380,16 @@ export async function deleteProject(
     const disposition = input.resourceDispositions[binding.id];
     if (!disposition) continue; // Detached history needs no new disposition.
     await deleteOneBinding(env, auth, project, binding, disposition, reason, registry);
+  }
+
+  for (const resource of providerResources) {
+    const key = `${resource.providerKey}:${resource.providerResourceId}`;
+    const disposition = input.providerResourceDispositions[key];
+    if (disposition === 'retain') {
+      await finalizeRetainedResource(env, auth, project, resource, reason);
+    } else {
+      await deleteUnboundProviderResource(env, auth, project, resource, reason);
+    }
   }
 
   const { data, error } = await admin.rpc('finalize_core_project_delete', {

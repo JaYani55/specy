@@ -9,7 +9,8 @@ import { slugifyProjectName, uniqueProjectSlug } from './projectSlug.ts';
 import {
   normalizeProjectName,
   normalizeProjectSlug,
-  safeBindingStatusMessage,
+  toSafeBindingDto,
+  toSafeDeployTargetDto,
   toSafeProjectDto,
   type ProjectContentCounts,
   type ProjectContentTable,
@@ -24,7 +25,7 @@ const CONTENT_TABLES: readonly ProjectContentTable[] = ['pages', 'forms', 'page_
 const MAX_BATCH_ROWS = 10_000;
 
 function emptyCounts(): ProjectContentCounts {
-  return { bindings: 0, deployTargets: 0, pages: 0, forms: 0, pageSchemas: 0, objects: 0 };
+  return { bindings: 0, deployTargets: 0, pages: 0, forms: 0, pageSchemas: 0, objects: 0, products: 0 };
 }
 
 async function getProjectCounts(env: Env, projectIds: string[]): Promise<Record<string, ProjectContentCounts>> {
@@ -54,39 +55,32 @@ async function getProjectCounts(env: Env, projectIds: string[]): Promise<Record<
       if (row.project_id && result[row.project_id]) result[row.project_id][key] += 1;
     }
   }));
+
+  const { data: projectPages, error: projectPagesError } = await admin.from('pages')
+    .select('id, project_id').in('project_id', projectIds).limit(MAX_BATCH_ROWS);
+  if (projectPagesError) {
+    throw new BindingValidationError('Produktseiten konnten nicht geladen werden.', 500, 'project_counts_failed');
+  }
+  const pageProjects = new Map((projectPages ?? []).map((page) => [String(page.id), String(page.project_id)]));
+  const pageIds = [...pageProjects.keys()];
+  if (pageIds.length > 0) {
+    const { data: products, error: productsError } = await admin.from('mentorbooking_products')
+      .select('id, product_page_id').in('product_page_id', pageIds).is('retired_at', null).limit(MAX_BATCH_ROWS);
+    if (productsError) {
+      throw new BindingValidationError('Produkte konnten nicht geladen werden.', 500, 'project_counts_failed');
+    }
+    if ((projectPages?.length ?? 0) >= MAX_BATCH_ROWS || (products?.length ?? 0) >= MAX_BATCH_ROWS) {
+      throw new BindingValidationError('Produktzahlen sind zu groß für eine sichere Abfrage.', 409, 'project_counts_truncated');
+    }
+    for (const product of products ?? []) {
+      const projectId = pageProjects.get(String(product.product_page_id));
+      if (projectId && result[projectId]) result[projectId].products = (result[projectId].products ?? 0) + 1;
+    }
+  }
   return result;
 }
 
-export function toSafeBindingDto(row: ProjectBindingRow, projectId: string): SafeProjectBindingDto {
-  return {
-    id: row.id,
-    projectId: row.project_id ?? projectId,
-    handle: row.handle,
-    kind: row.kind,
-    providerKey: row.provider_key,
-    resourceSharing: row.resource_sharing,
-    status: row.status,
-    statusMessage: safeBindingStatusMessage(row.status),
-    hasSecretRef: row.secret_ref !== null,
-    lastCheckedAt: row.last_checked_at,
-    lastVerifiedAt: row.last_verified_at,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-export function toSafeDeployTargetDto(row: ProjectDeployTargetRow, projectId: string): SafeProjectDeployTargetDto {
-  return {
-    id: row.id,
-    projectId: row.project_id ?? projectId,
-    deployTargetKey: row.deploy_target_key,
-    isDefault: row.is_default,
-    status: row.status,
-    lastDeployedAt: row.last_deployed_at,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
+export { toSafeBindingDto, toSafeDeployTargetDto } from './projectTypes.ts';
 
 export async function listProjects(
   env: Env,
@@ -136,8 +130,12 @@ export async function getProjectResources(
   if (bindings.error || targets.error) {
     throw new BindingValidationError('Projektressourcen konnten nicht geladen werden.', 500, 'project_resources_failed');
   }
+  const { collectBindingProviders } = await import('./bindingHooks.ts');
+  const registry = await collectBindingProviders();
+  const displayNames = new Map(registry.providers.map((provider) => [provider.providerKey, provider.displayName]));
   return {
-    bindings: ((bindings.data ?? []) as ProjectBindingRow[]).map((row) => toSafeBindingDto(row, project.id)),
+    bindings: ((bindings.data ?? []) as ProjectBindingRow[]).map((row) =>
+      toSafeBindingDto(row, project.id, displayNames.get(row.provider_key))),
     deployTargets: ((targets.data ?? []) as ProjectDeployTargetRow[]).map((row) => toSafeDeployTargetDto(row, project.id)),
   };
 }
@@ -152,6 +150,25 @@ export async function getProjectDetail(
   const resources = capabilities.resourcesRead
     ? await getProjectResources(env, project)
     : { bindings: [], deployTargets: [] };
+  if (capabilities.resourcesRead) {
+    const {
+      listProjectLifecycleOperations,
+      listProviderLifecycleResources,
+      toSafeProviderLifecycleResource,
+    } = await import('./resourceLifecycle.ts');
+    const [providerResources, lifecycleOperations] = await Promise.all([
+      listProviderLifecycleResources(env, auth, project),
+      listProjectLifecycleOperations(env, project.id),
+    ]);
+    return {
+      project: toSafeProjectDto(project, capabilities, counts),
+      resources: {
+        ...resources,
+        providerResources: providerResources.map(toSafeProviderLifecycleResource),
+        lifecycleOperations,
+      },
+    };
+  }
   return { project: toSafeProjectDto(project, capabilities, counts), resources };
 }
 

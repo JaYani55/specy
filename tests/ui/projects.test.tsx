@@ -15,7 +15,10 @@ const mocks = vi.hoisted(() => ({
   restoreProject: vi.fn(),
   deleteProject: vi.fn(),
   deployProject: vi.fn(),
+  listProjectContentInventory: vi.fn(),
+  assignProjectContentBatch: vi.fn(),
   getPluginHooks: vi.fn(),
+  userRoles: ['user'] as string[],
 }));
 
 vi.mock('@/services/projectService', () => ({
@@ -30,6 +33,8 @@ vi.mock('@/services/projectService', () => ({
   restoreProject: mocks.restoreProject,
   deleteProject: mocks.deleteProject,
   deployProject: mocks.deployProject,
+  listProjectContentInventory: mocks.listProjectContentInventory,
+  assignProjectContentBatch: mocks.assignProjectContentBatch,
 }));
 vi.mock('@/contexts/ActiveWorkspaceContext', () => ({
   useActiveWorkspace: () => ({
@@ -39,7 +44,7 @@ vi.mock('@/contexts/ActiveWorkspaceContext', () => ({
   }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useAuth: () => ({ user: { id: 'user-1', roles: ['user'], claims: {} } }),
+  useAuth: () => ({ user: { id: 'user-1', roles: mocks.userRoles, claims: {} } }),
 }));
 vi.mock('@/plugins/loader', () => ({ getPluginHooks: mocks.getPluginHooks }));
 vi.mock('@/components/ui/LoadingState', () => ({ LoadingState: () => <div>Lädt…</div> }));
@@ -89,11 +94,14 @@ const detail = { project, resources: { bindings: [binding], deployTargets: [] } 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.userRoles = ['user'];
   mocks.getPluginHooks.mockReturnValue([]);
   mocks.listProjects.mockResolvedValue({ rows: [project], total: 1, capabilities });
   mocks.createProject.mockResolvedValue(project);
   mocks.getProject.mockResolvedValue(detail);
   mocks.verifyProjectBinding.mockResolvedValue(binding);
+  mocks.listProjectContentInventory.mockResolvedValue({ rows: [], total: 0 });
+  mocks.assignProjectContentBatch.mockResolvedValue({ updatedItems: 0, productAggregates: 0, eventPages: 0, schemas: 0 });
 });
 
 describe('Projects page', () => {
@@ -132,6 +140,29 @@ describe('Projects page', () => {
     expect(screen.queryByLabelText('Projektname')).not.toBeInTheDocument();
   });
 
+  it('hides archived lifecycle actions without workspace admin capability', async () => {
+    const readOnly = { ...capabilities, write: false, admin: false };
+    const archived = {
+      ...project,
+      id: 'project-2',
+      name: 'Altprojekt',
+      slug: 'altprojekt',
+      status: 'archived' as const,
+      capabilities: readOnly,
+    };
+    mocks.listProjects.mockImplementation((_tenantId: string, filter?: { status?: string }) =>
+      Promise.resolve(filter?.status === 'archived'
+        ? { rows: [archived], total: 1, capabilities: readOnly }
+        : { rows: [], total: 0, capabilities: readOnly }));
+    const user = userEvent.setup();
+    render(<MemoryRouter><Projects /></MemoryRouter>);
+    await user.click(await screen.findByRole('tab', { name: 'Archiviert' }));
+
+    expect(await screen.findByText('Altprojekt')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Wiederherstellen' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Endgültig löschen' })).not.toBeInTheDocument();
+  });
+
   it('separates archived projects and exposes restore and hard-delete actions', async () => {
     const archived = { ...project, id: 'project-2', name: 'Altprojekt', slug: 'altprojekt', status: 'archived' as const };
     mocks.listProjects.mockImplementation((_tenantId: string, filter?: { status?: string }) =>
@@ -151,11 +182,43 @@ describe('Projects page', () => {
     await user.click(screen.getByRole('button', { name: 'Wiederherstellen' }));
     await waitFor(() => expect(mocks.restoreProject).toHaveBeenCalledWith('project-2'));
   });
+
+  it('loads subsequent pages and resets the offset when filters change', async () => {
+    const secondPageProject = { ...project, id: 'project-2', name: 'Zweitseite', slug: 'zweitseite' };
+    mocks.listProjects.mockImplementation((_tenantId: string, filter?: { offset?: number }) =>
+      Promise.resolve((filter?.offset ?? 0) === 0
+        ? { rows: [project], total: 51, capabilities }
+        : { rows: [secondPageProject], total: 51, capabilities }));
+    const user = userEvent.setup();
+    render(<MemoryRouter><Projects /></MemoryRouter>);
+    expect(await screen.findByText('Website')).toBeInTheDocument();
+    expect(mocks.listProjects).toHaveBeenLastCalledWith('tenant-1', {
+      status: 'active', search: '', limit: 50, offset: 0,
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Weiter' }));
+    expect(await screen.findByText('Zweitseite')).toBeInTheDocument();
+    expect(mocks.listProjects).toHaveBeenLastCalledWith('tenant-1', {
+      status: 'active', search: '', limit: 50, offset: 50,
+    });
+    expect(screen.getByText('Seite 2 von 2 · 51 gesamt')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Weiter' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Zurück' }));
+    expect(await screen.findByText('Website')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Weiter' }));
+    expect(await screen.findByText('Zweitseite')).toBeInTheDocument();
+    await user.type(screen.getByPlaceholderText('Name oder Slug'), 'Portal');
+    await waitFor(() => expect(mocks.listProjects).toHaveBeenLastCalledWith('tenant-1', {
+      status: 'active', search: 'Portal', limit: 50, offset: 0,
+    }));
+  });
 });
 
 describe('ProjectSections', () => {
   it('filters capabilities and duplicates and isolates a broken plugin section', async () => {
     function Good() { return <div>Plugin-Bereich</div>; }
+    function RoleGood() { return <div>Rollen-Bereich</div>; }
     function Broken() { throw new Error('broken section'); }
     mocks.getPluginHooks.mockReturnValue([
       { pluginId: 'pluradash', handler: (context) => ({ ...context, sections: [
@@ -163,6 +226,8 @@ describe('ProjectSections', () => {
         { id: 'good', title: 'Duplicate', component: Good },
         { id: 'broken', title: 'Broken', component: Broken },
         { id: 'hidden', title: 'Hidden', component: Good, requiredCapability: 'deploy' },
+        { id: 'role-hidden', title: 'Role Hidden', component: RoleGood, requiredRole: 'admin' },
+        { id: 'role-visible', title: 'Role Visible', component: RoleGood, requiredRole: 'user' },
       ] }) },
     ]);
     render(<ProjectSections project={{ ...project, capabilities: { ...capabilities, deploy: false } }} capabilities={{ ...capabilities, deploy: false }} refresh={async () => {}} />);
@@ -170,6 +235,39 @@ describe('ProjectSections', () => {
     expect(screen.getAllByText('Plugin-Bereich')).toHaveLength(1);
     expect(await screen.findByRole('alert')).toHaveTextContent('Dieser Bereich konnte nicht geladen werden.');
     expect(screen.queryByText('Hidden')).not.toBeInTheDocument();
+    expect(screen.queryByText('Role Hidden')).not.toBeInTheDocument();
+    expect(screen.getByText('Role Visible')).toBeInTheDocument();
+  });
+
+  it('reloads contributions when project content changes but its ID stays stable', async () => {
+    function Good() { return <div>Plugin-Bereich</div>; }
+    const handler = vi.fn((context) => ({
+      ...context,
+      sections: [{ id: 'project-name', title: context.project.name, component: Good }],
+    }));
+    mocks.getPluginHooks.mockReturnValue([{ pluginId: 'pluradash', handler }]);
+    const refresh = vi.fn(async () => {});
+    const { rerender } = render(
+      <ProjectSections project={project} capabilities={capabilities} refresh={refresh} />,
+    );
+    expect(await screen.findByText('Website')).toBeInTheDocument();
+    expect(handler).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ProjectSections project={{ ...project }} capabilities={{ ...capabilities }} refresh={refresh} />,
+    );
+    expect(handler).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ProjectSections
+        project={{ ...project, name: 'Portal', updatedAt: '2026-12-28T09:00:00.000Z' }}
+        capabilities={capabilities}
+        refresh={refresh}
+      />,
+    );
+    expect(await screen.findByText('Portal')).toBeInTheDocument();
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(handler.mock.calls[1][0].project.name).toBe('Portal');
   });
 });
 

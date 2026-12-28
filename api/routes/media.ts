@@ -44,7 +44,13 @@ import {
 } from '../lib/tenantStorageMgt';
 import { Env, createSupabaseClient, createSupabaseAdminClient } from '../lib/supabase';
 import { getMediaSourceMounts, type ExtraMediaSource, type MediaSourceMount } from '../lib/systemConfig';
+import { BindingValidationError } from '../lib/bindingValidation.ts';
 import { parseTenantStorageScope, type TenantStorageScope } from '../lib/tenantStorageHooks';
+import {
+  getWorkspaceStorageUsage,
+  withTenantStorageReservation,
+} from '../lib/tenantStorageReservation.ts';
+import { asStorageMountLabel, resolveTenantStorageMount } from '../lib/tenantStorageMount.ts';
 
 const INVALID_SCOPE_ERROR = 'Invalid "scope" — expected "media" or "files".';
 
@@ -110,15 +116,17 @@ async function resolveMediaMount(
   sourceId: string | null | undefined,
   auth?: Awaited<ReturnType<typeof getOptionalAuthSession>> | Awaited<ReturnType<typeof requireAuthSession>> | null,
   objectKey?: string | null,
+  operation: 'read' | 'delete' = 'read',
 ): Promise<ResolvedMediaSourceMount | null> {
   const mounts = await resolveAllMediaSourceMounts(env, requestUrl);
-  let resolvedSourceId = sourceId && sourceId !== 'primary' ? sourceId : null;
-
-  if (!resolvedSourceId && objectKey) {
-    const trackedObject = await getManagedTenantStorageObjectByKey(env, objectKey);
-    resolvedSourceId = trackedObject?.source_mount_id ?? null;
+  const trackedObject = objectKey
+    ? await getManagedTenantStorageObjectByKey(env, objectKey)
+    : null;
+  if (trackedObject && sourceId && sourceId !== 'primary' && sourceId !== trackedObject.source_mount_id) {
+    throw new Error('Source does not match the tracked storage object.');
   }
-
+  const resolvedSourceId = trackedObject?.source_mount_id
+    ?? (sourceId && sourceId !== 'primary' ? sourceId : null);
   const sourceInfos = mounts
     .filter((mount) => mount.type !== 'unconfigured')
     .map((mount) => ({
@@ -128,7 +136,6 @@ async function resolveMediaMount(
       configured: mount.configured,
       isDefault: mount.isDefault,
     }));
-
   const allowedSources = isVerifiedAuthSession(auth)
     ? await filterTenantStorageSources(auth, sourceInfos)
     : sourceInfos;
@@ -140,11 +147,26 @@ async function resolveMediaMount(
       ?? null;
   }
 
-  if (allowedSourceIds.size > 0 && !allowedSourceIds.has(resolvedSourceId)) {
-    throw new Error(`Source "${resolvedSourceId}" is not available for this account.`);
+  const direct = mounts.find((mount) => mount.id === resolvedSourceId);
+  if (direct) {
+    if (allowedSourceIds.size > 0 && !allowedSourceIds.has(resolvedSourceId)) {
+      throw new Error(`Source "${resolvedSourceId}" is not available for this account.`);
+    }
+    return direct;
   }
-
-  return mounts.find((mount) => mount.id === resolvedSourceId) ?? null;
+  if (!isVerifiedAuthSession(auth)) return null;
+  const resolved = asStorageMountLabel(await resolveTenantStorageMount(env, auth, {
+    sourceMountId: resolvedSourceId,
+    operation,
+    ...(objectKey ? { objectKey } : {}),
+  }));
+  if (resolved.bindingName === 'MEDIA_BUCKET') {
+    return mounts.find((mount) => mount.bindingName === 'MEDIA_BUCKET' && mount.isDefault && allowedSourceIds.has(mount.id))
+      ?? mounts.find((mount) => mount.bindingName === 'MEDIA_BUCKET' && allowedSourceIds.has(mount.id))
+      ?? null;
+  }
+  // Provider-only delivery is intentionally not proxied through MEDIA_BUCKET.
+  return null;
 }
 
 function toExtraMediaSource(
@@ -318,6 +340,41 @@ media.get('/sources', async (c) => {
   return c.json({ sources });
 });
 
+media.get('/storage-usage', async (c) => {
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+  try {
+    const usage = await getWorkspaceStorageUsage(c.env, auth, c.req.query('tenantId'));
+    const mounts = await resolveAllMediaSourceMounts(c.env, c.req.url);
+    const buckets = await Promise.all(usage.buckets.map(async (bucket) => {
+      const direct = mounts.find((mount) => mount.id === bucket.sourceMountId);
+      const resolved = direct
+        ? {
+          kind: direct.bindingName === 'MEDIA_BUCKET' ? 'specy-default' as const : 'other' as const,
+          label: direct.label,
+        }
+        : asStorageMountLabel(await resolveTenantStorageMount(c.env, auth, {
+          sourceMountId: bucket.sourceMountId,
+          operation: 'usage',
+        }));
+      return {
+        ...bucket,
+        kind: resolved.kind ?? 'other',
+        label: resolved.label ?? bucket.sourceMountId,
+        projectId: resolved.projectId ?? null,
+        projectName: resolved.projectName ?? null,
+        bucketName: resolved.bucketName ?? null,
+      };
+    }));
+    return c.json({ ...usage, buckets });
+  } catch (error) {
+    if (error instanceof BindingValidationError) {
+      return c.json({ error: error.message, code: error.code }, error.status as 400 | 401 | 403 | 404 | 409 | 500);
+    }
+    return c.json({ error: 'Speicherusage konnte nicht geladen werden.' }, 500);
+  }
+});
+
 // GET /api/media/list?path=&source=&scope=
 media.get('/list', async (c) => {
   const path = c.req.query('path') ?? '';
@@ -472,23 +529,21 @@ media.post('/upload', async (c) => {
       });
 
       const bucket = c.env.MEDIA_BUCKET!;
-      await bucket.put(scoped.objectKey, buf, { httpMetadata: { contentType: file.type } });
-
-      try {
-        await registerTenantStorageObject(c.env, auth, {
-          tenantId: summary.tenantId,
-          scope,
-          sourceMountId: cfg.id,
-          folderPath: scoped.folderPath,
-          objectKey: scoped.objectKey,
-          filename: scoped.filename,
-          contentType: file.type || null,
-          sizeBytes: buf.byteLength,
-        });
-      } catch (error) {
+      await withTenantStorageReservation(c.env, {
+        reservationKey: crypto.randomUUID(),
+        tenantId: summary.tenantId,
+        userId: summary.userId,
+        scope,
+        sourceMountId: cfg.id,
+        folderPath: scoped.folderPath,
+        objectKey: scoped.objectKey,
+        filename: scoped.filename,
+        contentType: file.type || null,
+        sizeBytes: buf.byteLength,
+        createdBy: auth.userId!,
+      }, async () => bucket.put(scoped.objectKey, buf, { httpMetadata: { contentType: file.type } }), async () => {
         await bucket.delete(scoped.objectKey);
-        throw error;
-      }
+      });
 
       const url = await buildSignedWorkerMediaFileUrl(c.env, c.req.url, scoped.objectKey, cfg.id);
       return c.json({ url, path: scoped.objectKey });
@@ -522,7 +577,7 @@ media.delete('/file', async (c) => {
   if (!scope) return c.json({ error: INVALID_SCOPE_ERROR }, 400);
 
   const sourceParam = c.req.query('source');
-  const cfg = await resolveMediaMount(c.env, c.req.url, sourceParam, auth, path);
+  const cfg = await resolveMediaMount(c.env, c.req.url, sourceParam, auth, path, 'delete');
   if (!cfg || !cfg.configured || cfg.provider === 'unconfigured') {
     return c.json({ error: 'Storage not configured' }, 503);
   }
@@ -587,7 +642,7 @@ media.get('/file', async (c) => {
     return c.redirect(url, 302);
   }
 
-  const hasValidSignature = await verifySignedWorkerMediaFileUrl(c.env, path, c.req.query('sig'));
+  const hasValidSignature = await verifySignedWorkerMediaFileUrl(c.env, path, c.req.query('sig'), cfg.id, cfg.isDefault);
 
   if (!auth) {
     const isManagedMediaObject = await isManagedTenantStorageObjectInScope(c.env, path, 'media');

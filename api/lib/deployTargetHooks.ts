@@ -1,6 +1,12 @@
 import type { ZodType } from 'zod';
 import { getRegisteredApiPluginHooks } from '../plugin-hooks.ts';
-import type { BindingKind, ProviderCallContext } from './bindingHooks.ts';
+import type {
+  BindingKind,
+  ProviderCallContext,
+  ProviderLifecycleFinalizeInput,
+  ProviderLifecycleProject,
+  ProviderLifecycleResource,
+} from './bindingHooks.ts';
 
 export interface ProjectDeployTargetRow {
   id: string;
@@ -91,6 +97,16 @@ export interface DeployTargetProvider {
       compilationReceipt: CompilationReceipt;
     },
   ): Promise<{ deploymentId: string; commitSha?: string; previewUrl?: string }>;
+
+  describeProjectLifecycle?(
+    ctx: ProviderCallContext,
+    project: ProviderLifecycleProject,
+  ): Promise<ProviderLifecycleResource[]>;
+
+  finalizeProjectResource?(
+    ctx: ProviderCallContext,
+    input: ProviderLifecycleFinalizeInput,
+  ): Promise<{ evidenceRef: string }>;
 }
 
 export interface RegisteredDeployTargetProvider extends DeployTargetProvider {
@@ -151,7 +167,7 @@ function validateTarget(
   if (typeof raw.describeTargets !== 'function') {
     errors.push(`${targetKey || pluginId}: missing required method describeTargets()`);
   }
-  for (const method of ['describeProjects', 'syncSecrets', 'execute'] as const) {
+  for (const method of ['describeProjects', 'syncSecrets', 'execute', 'describeProjectLifecycle', 'finalizeProjectResource'] as const) {
     if (raw[method] !== undefined && typeof raw[method] !== 'function') {
       errors.push(`${targetKey || pluginId}: ${method} must be a function when provided`);
     }

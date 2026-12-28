@@ -29,7 +29,8 @@ export function uniqueProjectSlug(baseValue: string, existing: Iterable<string>)
   let counter = 2;
   while (true) {
     const suffix = `-${counter}`;
-    const candidate = `${base.slice(0, 80 - suffix.length)}${suffix}`;
+    const truncatedBase = base.slice(0, 80 - suffix.length).replace(/-+$/g, '');
+    const candidate = `${truncatedBase}${suffix}`;
     if (!used.has(candidate)) return candidate;
     counter += 1;
   }

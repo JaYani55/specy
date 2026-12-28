@@ -35,10 +35,44 @@ export type BindingActorContext =
   | { kind: 'user'; auth: VerifiedAuthSession }
   | { kind: 'system'; providerKey: string; reason: string };
 
+export interface ProviderLifecycleOperation {
+  operationId: string;
+  generation: number;
+}
+
 export interface ProviderCallContext {
   env: Env;
   signal: AbortSignal;
   actor: BindingActorContext;
+  /** Required for external deletion; absent for reads/verification. */
+  lifecycleOperation?: ProviderLifecycleOperation;
+}
+
+export interface ProviderLifecycleProject {
+  projectId: string;
+  tenantId: string;
+  status: 'active' | 'archived';
+}
+
+export interface ProviderLifecycleResource {
+  providerKey: string;
+  pluginId: string;
+  tenantId: string;
+  providerResourceId: string;
+  resourceKind: 'binding' | 'deploy_target';
+  label: string;
+  status: 'active' | 'unassigned' | 'pending' | 'deleting' | 'deleted' | 'unknown';
+  projectId?: string | null;
+  target?: BindingVerificationTarget;
+  retainSupported?: boolean;
+  deleteSupported?: boolean;
+}
+
+export interface ProviderLifecycleFinalizeInput {
+  project: ProviderLifecycleProject;
+  resource: ProviderLifecycleResource;
+  disposition: 'retain';
+  reason: string;
 }
 
 export interface DeployResolveContext extends ProviderCallContext {
@@ -164,6 +198,18 @@ export interface BindingProvider<TConfig = Record<string, unknown>> {
   deleteExternalResource?(
     ctx: ProviderCallContext,
     target: BindingVerificationTarget,
+  ): Promise<{ evidenceRef: string }>;
+
+  /** Safe inventory, including registered resources without a live Core binding. */
+  describeProjectLifecycle?(
+    ctx: ProviderCallContext,
+    project: ProviderLifecycleProject,
+  ): Promise<ProviderLifecycleResource[]>;
+
+  /** Provider-owned retain/unassign finalization after Core detach. */
+  finalizeProjectResource?(
+    ctx: ProviderCallContext,
+    input: ProviderLifecycleFinalizeInput,
   ): Promise<{ evidenceRef: string }>;
 
   compileArtifacts?(
