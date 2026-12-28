@@ -7,7 +7,9 @@ calls, its registries, provider-specific APIs and topology implementation in its
 separate repository.
 
 **Follow-up amendment 2026-12-28:** standard-form assignment uses the typed RPC
-path in migration `202612280004` with actionable safe errors. Assigned-only
+path in migration `202612280004` with actionable safe errors. Live diagnostics
+then isolated SQLSTATE `42703` (`record "new" has no field "source_product_id"`);
+migration `202612280005` moves table-specific trigger-field access to jsonb. Assigned-only
 **Projektinhalte** and a separate **Nicht zugewiesene Workspace-Inhalte** dialog
 replace the combined tabs. Registration links/forms are assignable as an atomic
 pair, superseding the earlier workspace-shared block. Assigned content appears

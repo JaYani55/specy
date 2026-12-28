@@ -74,7 +74,11 @@ than being silently accepted. System-projected objects inherit scope from their
 source page and cannot be manually reorganized. Forms answers and notifications
 derive scope through `form_id`; no mutable duplicate project column is added.
 Registration lookup/acceptance remains token-authorized and does not use project
-scope as a public-access credential.
+scope as a public-access credential. Migration `202612280005` reads
+table-specific trigger fields (`type`, `source_product_id`, `schema_id`) through
+`to_jsonb(NEW/OLD)`: direct record-field access is invalid when the shared trigger
+runs on a table that does not contain that field, even behind a false
+`TG_TABLE_NAME` branch (live SQLSTATE `42703`).
 
 Existing slug, share-slug, public API identifier and routing uniqueness rules are
 unchanged.
@@ -300,8 +304,10 @@ remain open. D1–D7 are confirmed in
 - `POST /api/projects/:projectId/content-assignments` assigns bounded batches with
   optimistic versions, `projects.write` plus the mapped content permission
   (`forms.write`, `pages.write`, `objects.write` or `products.write`). Standard
-  forms use a typed row in migration `202612280004`; safe error categories
-  distinguish missing migration, permissions, concurrency and scope conflicts.
+  forms use a typed row in migration `202612280004`; migration `202612280005`
+  fixes cross-table record-field validation in the shared scope trigger. Safe
+  error categories distinguish missing migrations, permissions, concurrency and
+  scope conflicts.
 - Registration links and registration forms are assignable. A linked pair moves
   or shares atomically and cannot be split by direct single-row updates; selecting
   both sides in one batch is rejected with German guidance. Legacy formless links

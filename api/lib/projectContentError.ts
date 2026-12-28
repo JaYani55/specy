@@ -33,6 +33,13 @@ export function projectContentAssignmentError(error: unknown): BindingValidation
       'content_assignment_migration_required',
     );
   }
+  if (code === '42703' || normalized.includes('has no field')) {
+    return new BindingValidationError(
+      'Der Datenbank-Trigger passt nicht zum Inhaltsschema. Bitte Migration 202612280005 anwenden und die Zuweisung erneut versuchen.',
+      503,
+      'content_assignment_migration_required',
+    );
+  }
   if (code === '42501' || normalized.includes('insufficient_privilege')
     || normalized.includes('permission') || normalized.includes(' required')) {
     const permission = message.match(/(?:projects|pages|forms|objects|products)\.[a-z.]+/i)?.[0];

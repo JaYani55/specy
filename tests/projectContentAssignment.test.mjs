@@ -24,6 +24,28 @@ test('form assignment errors expose safe actionable categories instead of a gene
   assert.match(missingMigration.message, /202612280004/);
 });
 
+test('record-field trigger errors identify the required scope-trigger migration', () => {
+  const error = projectContentAssignmentError({
+    code: '42703',
+    message: 'record "new" has no field "source_product_id"',
+  });
+  assert.equal(error.status, 503);
+  assert.equal(error.code, 'content_assignment_migration_required');
+  assert.match(error.message, /202612280005/);
+  assert.doesNotMatch(error.message, /source_product_id/);
+});
+
+test('shared scope trigger reads table-specific fields through jsonb', () => {
+  const sql = readFileSync('migrations/202612280005_fix_content_scope_trigger_fields.sql', 'utf8');
+  assert.match(sql, /v_new := to_jsonb\(NEW\)/);
+  assert.match(sql, /v_old := to_jsonb\(OLD\)/);
+  assert.match(sql, /v_new->>'source_product_id'/);
+  assert.match(sql, /v_new->>'schema_id'/);
+  assert.match(sql, /v_new->>'type'/);
+  assert.doesNotMatch(sql, /NEW\.(?:source_product_id|schema_id|type)\b/);
+  assert.doesNotMatch(sql, /OLD\.(?:source_product_id|schema_id|type)\b/);
+});
+
 test('registration pair and legacy guard errors are explicit and do not leak raw database details', () => {
   const duplicate = projectContentAssignmentError({
     code: '23514',

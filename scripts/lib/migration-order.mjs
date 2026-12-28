@@ -397,6 +397,8 @@ export const MIGRATION_ORDER_CORE = [
   '202612280003_project_content_inventory.sql',
   // Standard-form assignment fix and atomic registration link/form scope.
   '202612280004_project_content_assignment_registration.sql',
+  // Avoid cross-table record-field validation in the shared scope trigger.
+  '202612280005_fix_content_scope_trigger_fields.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification
