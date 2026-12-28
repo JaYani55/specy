@@ -165,14 +165,24 @@ test('Core project migrations preserve identity, restrictive scope and lifecycle
   const identity = readFileSync('migrations/202612270002_project_identity_content_scope.sql', 'utf8');
   const lifecycle = readFileSync('migrations/202612270003_project_lifecycle.sql', 'utf8');
   const outbox = readFileSync('migrations/202612270004_project_edge_sync_scope.sql', 'utf8');
+  const registration = readFileSync('migrations/202612280004_project_content_assignment_registration.sql', 'utf8');
   assert.match(foundation, /CREATE TABLE IF NOT EXISTS public\.projects/);
   assert.match(foundation, /tu\.sub_tenant_id IS NULL/);
   assert.match(foundation, /projects\.resources\.manage/);
   assert.match(identity, /FOREIGN KEY \(project_id, tenant_id\) REFERENCES public\.projects\(id, tenant_id\) ON DELETE RESTRICT/);
   assert.match(identity, /ALTER TABLE public\.pages ADD COLUMN IF NOT EXISTS project_id uuid NULL/);
   assert.match(identity, /ALTER TABLE public\.forms ADD COLUMN IF NOT EXISTS project_id uuid NULL/);
-  assert.match(identity, /registration forms remain workspace-shared/);
   assert.equal(identity.includes('pluradash.'), false, 'Core migration must not reference plugin tables');
+  assert.match(registration, /ALTER TABLE public\.tenant_registration_links ADD COLUMN IF NOT EXISTS project_id/);
+  assert.match(registration, /registration link and form project scopes must match/);
+  assert.match(registration, /Standard forms use a typed row rather than the former dynamic record/);
+  assert.match(registration, /'registrationAggregates', v_registrations/);
+  assert.doesNotMatch(registration, /registration forms remain workspace-shared/);
+  assert.ok(
+    registration.indexOf('DELETE FROM public.tenant_registration_links WHERE project_id = p_project_id')
+      < registration.indexOf('DELETE FROM public.forms WHERE project_id = p_project_id'),
+    'hard deletion removes registration links before their forms',
+  );
   assert.match(lifecycle, /'created', v_created = 1/);
   assert.match(lifecycle, /system-projected objects must be removed through their source pipeline/);
   assert.match(outbox, /OLD\.project_id IS DISTINCT FROM NEW\.project_id/);

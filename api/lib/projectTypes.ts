@@ -51,6 +51,7 @@ export interface ProjectContentCounts {
   pageSchemas: number;
   objects: number;
   products?: number;
+  registrationLinks?: number;
 }
 
 export interface SafeProjectDto {
@@ -215,7 +216,7 @@ export function toSafeDeployTargetDto(row: ProjectDeployTargetDtoRow, projectId:
 }
 
 export type ProjectContentTable = 'pages' | 'forms' | 'page_schemas' | 'objects';
-export type ProjectInventoryType = ProjectContentTable | 'products';
+export type ProjectInventoryType = ProjectContentTable | 'products' | 'registration_links';
 
 export interface ProjectContentInventoryItemDto {
   id: string;
@@ -236,6 +237,18 @@ export interface ProjectContentAssignmentResult {
   productAggregates: number;
   eventPages: number;
   schemas: number;
+  registrationAggregates: number;
+}
+
+/** Safe service-role projection for the authorized bindings-topology read. */
+export interface ProjectContentTopologyItemDto {
+  id: string;
+  tenantId: string;
+  projectId: string;
+  type: ProjectInventoryType;
+  name: string;
+  slug: string | null;
+  status: string;
 }
 
 export interface ProjectLifecycleDecision {

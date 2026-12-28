@@ -101,7 +101,7 @@ beforeEach(() => {
   mocks.getProject.mockResolvedValue(detail);
   mocks.verifyProjectBinding.mockResolvedValue(binding);
   mocks.listProjectContentInventory.mockResolvedValue({ rows: [], total: 0 });
-  mocks.assignProjectContentBatch.mockResolvedValue({ updatedItems: 0, productAggregates: 0, eventPages: 0, schemas: 0 });
+  mocks.assignProjectContentBatch.mockResolvedValue({ updatedItems: 0, productAggregates: 0, eventPages: 0, schemas: 0, registrationAggregates: 0 });
 });
 
 describe('Projects page', () => {

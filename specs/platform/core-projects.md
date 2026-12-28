@@ -53,7 +53,9 @@ Compiler receipts now use **version 2 / compilerVersion 2** and require a Core
 
 ### 2.3 Nullable content scope
 
-`pages`, `forms`, `page_schemas` and `objects` have nullable `project_id`:
+`pages`, `forms`, `page_schemas`, `objects` and `tenant_registration_links`
+have nullable `project_id`. A registration form remains a `forms` row and moves
+atomically with its linked registration row:
 
 | Tenant / project | Meaning |
 |---|---|
@@ -63,11 +65,16 @@ Compiler receipts now use **version 2 / compilerVersion 2** and require a Core
 | tenant `NULL`, project set | Invalid |
 
 Composite foreign keys are restrictive. Triggers enforce tenant consistency,
-page/schema reference compatibility, registration-form sharing, and
-`projects.write` in addition to the existing content-write permission whenever
-scope is assigned or changed. System-projected objects inherit scope from their
+page/schema reference compatibility, registration link/form pair consistency,
+and `projects.write` in addition to the existing content-write permission
+whenever scope is assigned or changed. Direct updates that would split a
+registration pair are denied; the service-role batch RPC moves both rows in one
+transaction. Existing cross-tenant or divergent pairs abort migration rather
+than being silently accepted. System-projected objects inherit scope from their
 source page and cannot be manually reorganized. Forms answers and notifications
 derive scope through `form_id`; no mutable duplicate project column is added.
+Registration lookup/acceptance remains token-authorized and does not use project
+scope as a public-access credential.
 
 Existing slug, share-slug, public API identifier and routing uniqueness rules are
 unchanged.
@@ -233,7 +240,8 @@ unknown-bucket denial and explicit deletion.
 Still required before production rollout:
 
 - apply Core/plugin migrations twice on disposable staging and run real
-  Postgres RLS/RPC/concurrency tests;
+  Postgres RLS/RPC/concurrency tests, including standard-form assignment,
+  registration-pair moves, duplicate-pair rejection and delete dispositions;
 - run authenticated two-workspace/two-project D1 and GitHub flows;
 - run `hooks:sync` and `hooks:sync -- --check` with a Supabase PAT;
 - publish or mirror `@specy/edge-runtime@0.3.0`, then perform a clean external
@@ -286,23 +294,33 @@ remain open. D1–D7 are confirmed in
 ### Content inventory and assignment
 
 - `GET /api/projects/:projectId/content-inventory` provides paginated safe
-  available/assigned inventory for forms, products, pages, page schemas and
-  objects. DTOs exclude content bodies, secrets and private product fields.
+  available/assigned inventory for forms, registration links, products, pages,
+  page schemas and objects. Explicit column allowlists exclude content bodies,
+  schemas, tokens, secret references and private product fields.
 - `POST /api/projects/:projectId/content-assignments` assigns bounded batches with
   optimistic versions, `projects.write` plus the mapped content permission
-  (`forms.write`, `pages.write`, `objects.write` or `products.write`).
-- Registration forms and generated objects are not directly assignable. Product
-  assignment atomically moves the canonical page, generated object, linked event
-  pages and exclusively owned schemas, then revalidates all references.
-- `ProjectContentInventory` replaces raw UUID entry with German available/assigned
-  tabs, search, selection, dependency warnings and pagination. Project counts
-  include products.
+  (`forms.write`, `pages.write`, `objects.write` or `products.write`). Standard
+  forms use a typed row in migration `202612280004`; safe error categories
+  distinguish missing migration, permissions, concurrency and scope conflicts.
+- Registration links and registration forms are assignable. A linked pair moves
+  or shares atomically and cannot be split by direct single-row updates; selecting
+  both sides in one batch is rejected with German guidance. Legacy formless links
+  and orphan forms remain supported. Generated objects remain source-controlled.
+  Product assignment atomically moves the canonical page, generated object,
+  linked event pages and exclusively owned schemas, then revalidates references.
+- `ProjectContentInventory` shows **assigned content only** under
+  **Projektinhalte**. **Nicht zugewiesene Workspace-Inhalte** opens in a separate
+  dialog with type tabs, search, selection, dependency warnings and pagination.
+  Assigned rows can be shared back to the workspace. Project counts include
+  products and registration links; project deletion applies the chosen share,
+  reassign or delete disposition to registration pairs as well.
 
 ### Edge-Cloud and topology
 
 PluraDash owns Edge-Cloud registry/UI/mount implementations. Project sections
 show registered-unbound and bound buckets, per-bucket usage, bind/detach/
-reassign/delete actions and Edge-Cloud labels. The topology uses a deterministic
-vertical Workspace → Project → Binding → Deploy Target hierarchy with top/bottom
-handles and an equivalent accessible list; unassigned resources remain in a
-separate tray.
+reassign/delete actions and Edge-Cloud labels. Graph DTO version 3 adds safe
+assigned-content nodes below their project, alongside bindings and before deploy
+targets; it never adds unassigned workspace content or invents content/binding
+relations. Canvas and accessible list have parity, unassigned resources remain
+in a separate tray, and the client normalizes version-2 DTOs during rollout.

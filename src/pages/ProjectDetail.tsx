@@ -111,10 +111,11 @@ export default function ProjectDetail() {
       {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">{notice}</div>}
 
       {counts && (
-        <dl className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-7">
+        <dl className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
           {([
-            ['Seiten', counts.pages], ['Formulare', counts.forms], ['Produkte', counts.products ?? 0], ['Schemas', counts.pageSchemas],
-            ['Objekte', counts.objects], ['Bindungen', counts.bindings], ['Deploy-Ziele', counts.deployTargets],
+            ['Seiten', counts.pages], ['Formulare', counts.forms], ['Registrierungslinks', counts.registrationLinks ?? 0],
+            ['Produkte', counts.products ?? 0], ['Schemas', counts.pageSchemas], ['Objekte', counts.objects],
+            ['Bindungen', counts.bindings], ['Deploy-Ziele', counts.deployTargets],
           ] as Array<[string, number]>).map(([label, value]) => (
             <div key={label} className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"><dt className="text-xs text-slate-500">{label}</dt><dd className="mt-1 text-2xl font-semibold">{value}</dd></div>
           ))}

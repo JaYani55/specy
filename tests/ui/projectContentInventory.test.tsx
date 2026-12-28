@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const mocks = vi.hoisted(() => ({
@@ -37,51 +37,114 @@ const form = {
   dependencyCount: 0,
 };
 
+const registrationLink = {
+  ...form,
+  id: 'link-1',
+  type: 'registration_links' as const,
+  name: 'Team-Zugang',
+  slug: null,
+  status: 'active',
+  aggregateId: 'registration:link-1',
+  dependencyCount: 1,
+};
+
+async function openAvailable(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: 'Workspace-Inhalte zuweisen' }));
+  return screen.findByRole('dialog', { name: 'Nicht zugewiesene Workspace-Inhalte' });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.list.mockResolvedValue({ rows: [form], total: 1 });
-  mocks.assign.mockResolvedValue({ updatedItems: 1, productAggregates: 0, eventPages: 0, schemas: 0 });
+  mocks.list.mockImplementation((_projectId: string, input: { type: string; assignment: string }) => {
+    const row = input.type === 'registration_links' ? registrationLink : form;
+    return Promise.resolve({
+      rows: [{ ...row, projectId: input.assignment === 'assigned' ? 'project-1' : null }],
+      total: 1,
+    });
+  });
+  mocks.assign.mockResolvedValue({
+    updatedItems: 1,
+    productAggregates: 0,
+    eventPages: 0,
+    schemas: 0,
+    registrationAggregates: 0,
+  });
   mocks.changed.mockResolvedValue(undefined);
   window.confirm = vi.fn(() => true);
 });
 
 describe('ProjectContentInventory', () => {
-  it('assigns selected content with its optimistic version and refreshes', async () => {
+  it('keeps assigned project content separate and assigns available content in its own dialog', async () => {
     const user = userEvent.setup();
     render(<ProjectContentInventory projectId="project-1" capabilities={capabilities} onChanged={mocks.changed} />);
-    const checkbox = await screen.findByRole('checkbox', { name: 'Kontakt auswählen' });
+
+    expect(await screen.findByRole('button', { name: 'Freigeben' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(mocks.list).toHaveBeenCalledWith('project-1', expect.objectContaining({ assignment: 'assigned' }));
+    expect(mocks.list).not.toHaveBeenCalledWith('project-1', expect.objectContaining({ assignment: 'available' }));
+
+    const dialog = await openAvailable(user);
+    const checkbox = await within(dialog).findByRole('checkbox', { name: 'Kontakt auswählen' });
     await user.click(checkbox);
-    await user.click(screen.getByRole('button', { name: 'Ausgewählte zuweisen (1)' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Ausgewählte zuweisen (1)' }));
 
     await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith('project-1', {
       items: [{ type: 'forms', id: 'form-1', expectedUpdatedAt: form.updatedAt }],
       targetProjectId: 'project-1',
       reason: 'Projektzuweisung über die Inhaltsübersicht.',
     }));
+    expect(mocks.list).toHaveBeenCalledWith('project-1', expect.objectContaining({ assignment: 'available' }));
     expect(mocks.changed).toHaveBeenCalled();
   });
 
-  it('marks registration forms and generated objects as non-assignable', async () => {
+  it('assigns registration links together with their form dependency', async () => {
+    const user = userEvent.setup();
+    render(<ProjectContentInventory projectId="project-1" capabilities={capabilities} onChanged={mocks.changed} />);
+    const dialog = await openAvailable(user);
+    await user.click(within(dialog).getByRole('tab', { name: 'Registrierung' }));
+
+    const checkbox = await within(dialog).findByRole('checkbox', { name: 'Team-Zugang auswählen' });
+    expect(checkbox).toBeEnabled();
+    await user.click(checkbox);
+    await user.click(within(dialog).getByRole('button', { name: 'Ausgewählte zuweisen (1)' }));
+
+    await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith('project-1', expect.objectContaining({
+      items: [{ type: 'registration_links', id: 'link-1', expectedUpdatedAt: form.updatedAt }],
+      targetProjectId: 'project-1',
+    })));
+    expect(window.confirm).toHaveBeenCalled();
+  });
+
+  it('allows registration forms and rejects selecting both sides of the same pair', async () => {
+    const user = userEvent.setup();
+    const registrationForm = {
+      ...form,
+      id: 'registration-form-1',
+      name: 'Registrierung',
+      aggregateId: 'registration:link-1',
+      dependencyCount: 1,
+    };
     mocks.list.mockResolvedValue({
-      rows: [{
-        ...form,
-        id: 'registration-1',
-        name: 'Registrierung',
-        assignable: false,
-        blockedReason: 'Registrierungsformulare bleiben workspace-weit.',
-      }],
-      total: 1,
+      rows: [registrationForm, { ...registrationLink, projectId: null }],
+      total: 2,
     });
     render(<ProjectContentInventory projectId="project-1" capabilities={capabilities} onChanged={mocks.changed} />);
-    expect(await screen.findByRole('checkbox', { name: 'Registrierung auswählen' })).toBeDisabled();
-    expect(screen.getByText('Registrierungsformulare bleiben workspace-weit.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Ausgewählte zuweisen' })).toBeDisabled();
+    const dialog = await openAvailable(user);
+
+    const formCheckbox = await within(dialog).findByRole('checkbox', { name: 'Registrierung auswählen' });
+    const linkCheckbox = within(dialog).getByRole('checkbox', { name: 'Team-Zugang auswählen' });
+    expect(formCheckbox).toBeEnabled();
+    await user.click(formCheckbox);
+    await user.click(linkCheckbox);
+    await user.click(within(dialog).getByRole('button', { name: 'Ausgewählte zuweisen (2)' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Bitte wähle nur einen der beiden Einträge');
+    expect(mocks.assign).not.toHaveBeenCalled();
   });
 
   it('shares an assigned row back to the workspace', async () => {
     const user = userEvent.setup();
     render(<ProjectContentInventory projectId="project-1" capabilities={capabilities} onChanged={mocks.changed} />);
-    await user.click(await screen.findByRole('tab', { name: 'Zugewiesen' }));
     await user.click(await screen.findByRole('button', { name: 'Freigeben' }));
 
     await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith('project-1', expect.objectContaining({

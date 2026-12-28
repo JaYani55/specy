@@ -1,10 +1,17 @@
 # Project Edge-Cloud, Content Assignment & Lifecycle
 
-**Status:** code phases implemented 2026-12-28 — D1–D7 confirmed; live staging and production rollout gates open  
+**Status:** code phases implemented 2026-12-28 — D1–D10 confirmed (D8–D10 follow-up); live staging and production rollout gates open
 **Owner split:** Specy Core owns identity, authorization, content scope, binding
 ledger and generic project UI. **PluraDash owns Edge-Cloud buckets**, Cloudflare
 calls, its registries, provider-specific APIs and topology implementation in its
 separate repository.
+
+**Follow-up amendment 2026-12-28:** standard-form assignment uses the typed RPC
+path in migration `202612280004` with actionable safe errors. Assigned-only
+**Projektinhalte** and a separate **Nicht zugewiesene Workspace-Inhalte** dialog
+replace the combined tabs. Registration links/forms are assignable as an atomic
+pair, superseding the earlier workspace-shared block. Assigned content appears
+as safe graph-v3 content nodes; unassigned content never enters the topology.
 
 ## 1. Related contracts
 
@@ -461,16 +468,18 @@ pipelines; `reassign` and `share` revalidate all resulting references.
 
 ### 8.3 Project dashboard
 
-Replace the raw UUID form in `ProjectDetail.tsx` with tabbed **Verfügbare
-Inhalte** / **Zugewiesene Inhalte** inventory:
+Replace the raw UUID form in `ProjectDetail.tsx` with two distinct surfaces:
 
-- Tabs: **Formulare**, **Produkte**, **Seiten**, **Seitenschemas**, **Objekte**.
+- **Projektinhalte** contains assigned rows only and offers share-back actions.
+- **Nicht zugewiesene Workspace-Inhalte** is a separate assignment dialog.
+- Tabs: **Formulare**, **Registrierung**, **Produkte**, **Seiten**,
+  **Seitenschemas**, **Objekte**.
 - Search, pagination, status and blocked-reason display; no technical/meta help
   text in the UI.
 - Single and bounded batch assignment with a final dependency summary.
 - Optimistic-lock conflicts request a refresh; no silent overwrite.
-- Product/event and page/schema confirmations state the dependent impact before
-  mutation.
+- Product/event, registration-pair and page/schema confirmations state the
+  dependent impact before mutation.
 
 ## 9. Vertical bindings topology
 
@@ -480,7 +489,8 @@ Replace fixed columns with a deterministic top-down tree:
 
 1. **Workspace** at the top, centered over its project subtrees.
 2. **Projects** on the next Y layer.
-3. **Assigned bindings** below their own project.
+3. **Assigned content and bindings** below their own project, on separate
+   sibling nodes without invented content/binding edges.
 4. **Deploy targets** below the bindings they consume, or directly below the
    project when no binding exists.
 5. **Unbound resources** in a visually separate **Nicht zugewiesen** tray; they
@@ -491,19 +501,22 @@ is expressed by increasing Y and top→bottom edges, not four fixed columns.
 `FlowCardNode` uses `Position.Top` for targets and `Position.Bottom` for sources.
 The mapper remains pure/deterministic and introduces no layout engine.
 
-The graph DTO gains only safe optional metadata such as `ownerProjectId`,
-`registryStatus`, `assignmentRequired` and `deletionBlocked`. Increment the graph
-DTO version if consumers cannot treat the changed layout/semantics as compatible.
+The graph DTO gains only safe metadata such as `ownerProjectId`,
+`registryStatus`, `assignmentRequired`, `deletionBlocked` and assigned `content`.
+Version 3 adds content nodes; unassigned workspace content is excluded. The
+client normalizes version-2 DTOs during rollout. Increment the graph DTO version
+if consumers cannot treat the changed layout/semantics as compatible.
 Dragging an unbound resource onto a project opens the explicit assign/bind flow;
 it never mutates immediately. Existing malformed/exclusive-second-project drop
 guards remain.
 
 ### 9.2 Accessible list
 
-Render the same hierarchy with a workspace heading, nested project sections and
-indented binding rows. Deploy targets remain nested under their project/binding.
-The unbound tray follows the hierarchy and provides the same assign/bind and
-delete-block explanations as the canvas. Narrow viewports and canvas errors keep
+Render the same hierarchy with a workspace heading, nested project sections,
+assigned content cards and indented binding rows. Deploy targets remain nested
+under their project/binding. The unbound tray follows the hierarchy and provides
+the same assign/bind and delete-block explanations as the canvas. Unassigned
+workspace content stays in the Core assignment dialog, not this list. Narrow viewports and canvas errors keep
 the existing list fallback.
 
 ## 10. Implementation phases
@@ -629,12 +642,16 @@ free of PluraDash-specific labels/logic; bundle budgets pass.
   forms, pages, page schemas and manual objects.
 - Implement the approved product/event aggregate rule and aggregate-aware delete
   dispositions.
-- Replace raw UUID entry with the tabbed available/assigned dashboard.
+- Replace raw UUID entry with the assigned-only dashboard and separate
+  unassigned-workspace dialog.
+- Assign standard forms through the typed RPC path and registration link/form
+  pairs atomically; generated objects remain source-controlled.
 - Emit and verify old/new scope events for every effective moved row.
 
-**Exit gate:** cross-tenant denial, dual permission, registration-form and
-generated-object blocks, final-state page/schema validation, product aggregate
-cases, optimistic concurrency and two-project Edge-DB convergence pass.
+**Exit gate:** cross-tenant denial, dual permission, standard-form assignment,
+registration-pair atomicity/duplicate rejection, generated-object blocks,
+final-state page/schema validation, product aggregate cases, optimistic
+concurrency and two-project Edge-DB convergence pass.
 
 ### Phase 6 — Vertical topology
 
@@ -642,7 +659,8 @@ cases, optimistic concurrency and two-project Edge-DB convergence pass.
 `bindingsGraph.ts`, `buildBindingsFlowGraph.ts`, `FlowCardNode.tsx`,
 `BindingsFlowchartPage.tsx`, `InspectorDrawer.tsx`, fixtures and tests.
 
-- Add safe registry/assignment/deletion metadata and version the DTO as required.
+- Add safe registry/assignment/deletion metadata and assigned content nodes;
+  emit graph DTO version 3 while normalizing version 2 in the client.
 - Implement the top-down mapper, top/bottom handles and equivalent nested list.
 - Add explicit assign/bind and deletion-block interactions to canvas and list.
 
@@ -682,7 +700,10 @@ lazy-boundary and bundle-budget tests pass.
 | Vendor success + confirmation failure | Pending state remains visible; idempotent reconciliation, no false success |
 | Project retain | Core bindings detached and plugin project FK released without external deletion |
 | Project external delete | Global unbound proof precedes vendor call; final restrictive recheck succeeds |
-| Registration form/generated object | Direct assignment denied with safe reason |
+| Standard form assignment | Typed RPC succeeds; missing migration/permission/concurrency errors are safe and actionable |
+| Registration link/form pair | Both rows move/share atomically; split updates and duplicate pair selection are denied |
+| Generated object | Direct assignment denied with safe reason; source aggregate remains authoritative |
+| Content surfaces | Project section lists assigned rows only; unassigned rows load only in the separate dialog |
 | Page + schema batch | Final references valid atomically; incompatible intermediate state never commits |
 | Product with linked events | Approved aggregate rule followed; no silent scope split |
 | Scope move | Old and new project envelopes converge dedicated Edge-DBs |
@@ -691,7 +712,7 @@ lazy-boundary and bundle-budget tests pass.
 | Bucket-aware objects | Equal keys in different mounts remain isolated; source-swap read/delete/signature attempts fail |
 | Object-blocked deletion | Bucket deletion fails while tracked objects exist and succeeds only after confirmed cleanup frees quota once |
 | Storage reconciliation | Backfill is idempotent, unknown buckets stay unclaimed and over-limit catalogs become read-only |
-| Topology | Workspace → project → binding/target Y ordering, valid handles, list parity and no overlap |
+| Topology | Workspace → project → assigned content/binding → target Y ordering, valid handles, list parity, no overlap and no unassigned content |
 | Migration | Core idempotency; PluraDash down guards; existing requested work reconciled |
 
 ## 12. Decisions confirmed on 2026-12-28
@@ -722,6 +743,14 @@ lazy-boundary and bundle-budget tests pass.
   Reconciliation is explicit and idempotent for registered buckets only. Unknown
   buckets stay unclaimed; over-limit catalogs become read-only and visible for
   manual reconciliation, never auto-deleted.
+- **D8 — Content surfaces: confirmed in follow-up.** Projektinhalte shows assigned
+  rows only; unassigned workspace content uses a separate dialog.
+- **D9 — Registration scope: confirmed in follow-up.** Registration links and
+  forms are project-assignable as an atomic pair, superseding the earlier
+  workspace-shared restriction. Tokens remain excluded from every safe DTO.
+- **D10 — Content topology: confirmed in follow-up.** Assigned content appears
+  below its project in graph v3; unassigned content and fabricated
+  content/binding relationships are excluded.
 
 ## 13. Definition of done
 
@@ -738,12 +767,15 @@ lazy-boundary and bundle-budget tests pass.
 - Users can assign eligible workspace content without raw UUIDs; aggregate and
   cross-tenant rules are enforced server-side.
 - Canvas and accessible list show the same vertical Workspace → Project →
-  Binding hierarchy.
+  assigned Content/Binding → Deploy Target hierarchy, without unassigned content.
 - Core and PluraDash tests, live staging gates, documentation and ownership
   boundaries are complete before production rollout is claimed.
 
 ## 14. Implementation evidence (2026-12-28)
 
+- Follow-up: migration `202612280004`, safe assignment errors, separate content
+  dialog, registration-pair scope and graph-v3 content nodes are implemented;
+  live PostgreSQL pair/concurrency verification remains open.
 - Phase 0: D1–D7 confirmed and the PluraDash companion plan is present. Live
   staging fixtures and rollback evidence remain open.
 - Phases 1–6: Core and PluraDash code, migrations, APIs, UI, edge-runtime

@@ -25,7 +25,7 @@ const CONTENT_TABLES: readonly ProjectContentTable[] = ['pages', 'forms', 'page_
 const MAX_BATCH_ROWS = 10_000;
 
 function emptyCounts(): ProjectContentCounts {
-  return { bindings: 0, deployTargets: 0, pages: 0, forms: 0, pageSchemas: 0, objects: 0, products: 0 };
+  return { bindings: 0, deployTargets: 0, pages: 0, forms: 0, pageSchemas: 0, objects: 0, products: 0, registrationLinks: 0 };
 }
 
 async function getProjectCounts(env: Env, projectIds: string[]): Promise<Record<string, ProjectContentCounts>> {
@@ -39,6 +39,7 @@ async function getProjectCounts(env: Env, projectIds: string[]): Promise<Record<
     ['forms', 'forms', false],
     ['pageSchemas', 'page_schemas', false],
     ['objects', 'objects', false],
+    ['registrationLinks', 'tenant_registration_links', false],
   ] as const;
   await Promise.all(specs.map(async ([key, table, liveOnly]) => {
     let query = admin.from(table).select('project_id').in('project_id', projectIds).limit(MAX_BATCH_ROWS);

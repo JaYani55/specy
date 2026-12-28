@@ -53,7 +53,7 @@ async function respond(c: ProjectContext, work: () => Promise<unknown>, status: 
     return c.json(await work(), status);
   } catch (error) {
     if (error instanceof BindingValidationError) {
-      return c.json({ error: error.message, code: error.code }, error.status as 400 | 401 | 403 | 404 | 409 | 422 | 500 | 502 | 504);
+      return c.json({ error: error.message, code: error.code }, error.status as 400 | 401 | 403 | 404 | 409 | 422 | 500 | 502 | 503 | 504);
     }
     throw error;
   }
