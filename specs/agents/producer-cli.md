@@ -1,6 +1,6 @@
 # Producer CLI (`@specy/cli`)
 
-**Status:** implemented in development as `@specy/cli` 0.1.0 on 2026-12-29. The package is built, contract-tested, packed, installed from its tarball, and smoke-tested. External publication and authenticated/live deployment remain gated.
+**Status:** implemented in development as `@specy/cli` 0.1.0 on 2026-12-29. The package is built, contract-tested, packed, installed from its tarball, and smoke-tested. It includes flag-driven commands plus an interactive TUI for project/target selection and confirmations. External publication and authenticated/live deployment remain gated.
 
 - Satellite: `plugins/specy-cli/` (separate `.git`, gitignored workspace convention)
 - Package: `@specy/cli` 0.1.0, Node.js 22, MIT (separate work)
@@ -57,6 +57,9 @@ CI uses an existing Specy PAT through `SPECY_TOKEN` or stdin. The CLI calls `POS
 
 | Command | Contract |
 |---|---|
+| `project list` | `GET /api/projects?status=active&limit=50&offset=N`; paginates active projects in the current workspace through the existing authorized project service. |
+| `project configure` | Retrieves available projects, opens the interactive selector, and saves the selected `projectId` locally. `--project <id>` validates and saves directly without a prompt. |
+| `project current` | Prints the locally saved `projectId` without making an API request. |
 | `deploy-targets list` | `GET /api/projects/:projectId/deploy-targets/available`; prints public aliases, readiness, requirements, engine kind/RPC version, and upload limits. |
 | `deploy-targets configure` | `PUT /api/projects/:projectId/deploy-targets/:publicTargetKey` with JSON config, optional expected baseline, and idempotency key. |
 | `deploy-targets check` | Validates local Node 22, CLI protocol, engine contract/capabilities, readiness, and upload limits. Never authorizes deployment. |
@@ -73,6 +76,12 @@ CI uses an existing Specy PAT through `SPECY_TOKEN` or stdin. The CLI calls `POS
 
 Exactly one operation selector is accepted per execution-creation request. `targetKey` is valid only for promotion. Promotion/rollback start at attempt 1 with a parent and fresh authorization/approval.
 
+### Interactive TUI and saved project selection
+
+The TUI is an optional interactive layer over the same HTTP contracts; it is not a separate authorization path. `project configure` lists active projects in the current workspace, lets the user select one, and saves `projectId` in the local CLI config. Later commands use that ID when `--project` is omitted. Explicit `--project` always wins for one invocation and does not overwrite the saved selection. If no ID is saved, interactive commands open the selector; non-TTY/CI shells return `project_id_required` with flag instructions.
+
+The same TUI selects among multiple compatible deploy targets and confirms `deploy`, `rollback`, and `cancel`. `--yes` bypasses confirmation. Flags remain authoritative in CI and non-interactive shells. Project listing is capped at 500 entries with an explicit error rather than silent truncation.
+
 ## 5. Archive limits
 
 Local preflight and Core enforcement use the same maximums: 40 MiB total request, 16 MiB compressed and 32 MiB uncompressed per archive, 8 MiB per file, 5,000 files per archive, 20:1 compression ratio, and 1 MiB metadata. Larger inputs require a separately reviewed profile, not a silent limit increase.
@@ -80,8 +89,8 @@ Local preflight and Core enforcement use the same maximums: 40 MiB total request
 ## 6. Verification
 
 - `npm run typecheck`
-- `npm test` — 18 tests covering URLs, real loopback OAuth+PKCE, PAT exchange, target selection, compile paths, build isolation, archives, selectors, and watch behavior
+- `npm test` — 24 tests covering URLs, real loopback OAuth+PKCE, PAT exchange, target/project selection, saved-project reuse, compile paths, build isolation, archives, selectors, confirmations, and watch behavior; includes a real Windows DPAPI round-trip on Windows
 - `npm run pack:dry`
 - Install-from-tarball smoke test: `specy --help` and `specy --version`
 
-Open gates: OS credential-store smoke tests on all supported platforms, authenticated disposable-tenant flow, live Core migration/RPC and Supabase support-role validation, Cloudflare staging, and external npm publication.
+Open gates: real-TTY TUI rendering and keyboard/cancel flows on every supported OS, OS credential-store smoke tests on all supported platforms, authenticated disposable-tenant flow, live Core migration/RPC and Supabase support-role validation, Cloudflare staging, and external npm publication.

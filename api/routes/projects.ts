@@ -106,6 +106,22 @@ projects.post('/tenants/:tenantId/projects/map-legacy', async (c) => {
   }, 201);
 });
 
+projects.get('/projects', async (c) => {
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+  return respond(c, () => {
+    if (!auth.tenantId) {
+      throw new BindingValidationError('Ein aktiver Workspace ist für die Projektliste erforderlich.', 403, 'console_scope_required');
+    }
+    return listProjects(c.env, auth, auth.tenantId, {
+      status: c.req.query('status') as 'active' | 'archived' | undefined,
+      search: c.req.query('search'),
+      limit: Number(c.req.query('limit') ?? 50),
+      offset: Number(c.req.query('offset') ?? 0),
+    });
+  });
+});
+
 projects.get('/projects/:projectId', async (c) => {
   const auth = await requireAuthSession(c);
   if (auth instanceof Response) return auth;

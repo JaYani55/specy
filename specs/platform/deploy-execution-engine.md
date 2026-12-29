@@ -1,6 +1,6 @@
 # Composable Deploy-Execution Engine
 
-**Status:** implemented in development as a vertical slice on 2026-12-29. Core, PluraDash, BIPS, HTTP routes, queue dispatch, and the CLI satellite are wired and covered by mocked/contract tests. Live Postgres, billing, Cloudflare staging, production rollout, and external package publication remain gated.
+**Status:** implemented in development as a vertical slice on 2026-12-29. Core, PluraDash, BIPS, HTTP routes, queue dispatch, and the CLI satellite are wired and covered by mocked/contract tests. Live Postgres/Supabase role validation, Cloudflare staging, production rollout, and external package publication remain gated.
 
 Implementation plan: [`../plans/deploy-target-bindings-implementation.md`](../plans/deploy-target-bindings-implementation.md) · Change record: [`../changes/2026-12-29-deploy-target-implementation.md`](../changes/2026-12-29-deploy-target-implementation.md)
 
@@ -103,8 +103,9 @@ Retries are limited to safe pre-mutation work and readback. Ambiguous mutations 
 
 ## 7. HTTP and queue wiring
 
-Generic routes are mounted in `api/routes/deployExecutions.ts`:
+Generic routes are mounted in `api/routes/deployExecutions.ts` and `api/routes/projects.ts`:
 
+- `GET /api/projects` — active projects in the caller’s current workspace for CLI project selection
 - `GET /api/projects/:projectId/deploy-targets/available`
 - `PUT /api/projects/:projectId/deploy-targets/:publicTargetKey`
 - `POST /api/projects/:projectId/deploy` (managed alias branch in `projects.ts`; legacy path unchanged)
@@ -165,19 +166,18 @@ Core streams one file at a time and never buffers complete ZIPs or uncompressed 
 - no `PluginDefinition`, hooks, plugin registry, migrations, binding intents, or plugin installer;
 - no Core source imports or workspace links; public HTTP APIs only.
 
-Implemented commands cover first-run `--auth-issuer` configuration, OAuth+PKCE and PAT authentication, target list/configure/check, compile, local build, bounded upload, request/promote/rollback/retry/cancel, watch, and the combined `deploy` flow.
+Implemented commands cover first-run `--auth-issuer` configuration, OAuth+PKCE and PAT authentication, project list/configure/current, target list/configure/check, compile, local build, bounded upload, request/promote/rollback/retry/cancel, watch, and the combined `deploy` flow. An optional Clack TUI selects projects and targets and confirms deploy/rollback/cancel. The selected `projectId` is saved locally and reused when `--project` is omitted; explicit flags and non-interactive CI behavior remain supported, with `--yes` bypassing confirmations.
 
 OS-protected refresh-token storage uses macOS Keychain, Linux Secret Service, or Windows DPAPI. Access tokens remain in memory. Custom issuers must match server-advertised metadata; remote URLs require HTTPS and only loopback development allows HTTP.
 
 ## 11. Verification and open gates
 
-Completed checks include 981 Core tests (contract/route/archive/outbox-lease and wiring contracts), frontend typecheck, production build, 32 UI tests, 97 PluraDash tests (including direct Supabase support-role lookups), 18 CLI tests, `npm pack --dry-run`, install-from-tarball help/version smoke tests, and 159/159 relative documentation links. Wrangler accepted the generated Workflow binding and both queues; the API root returned 200 and the protected route returned 401 without a session.
+Completed checks include 982 Core tests (contract/route/archive/outbox-lease, wiring, and current-workspace project-list contracts), frontend typecheck, production build, 32 UI tests, 97 PluraDash tests (including direct Supabase support-role lookups), 24 CLI tests (including project/TUI selection and saved-project reuse), `npm pack --dry-run`, install-from-tarball help/version smoke tests, and 159/159 relative documentation links. Wrangler accepted the generated Workflow binding and both queues; the API root returned 200 and the protected route returned 401 without a session.
 
 Still open:
 
-- Apply the Core migration twice on disposable Postgres, exercise RLS/RPC behavior, and verify the live Supabase support-role lookup; no local `psql` was available.
-- Verify the live Supabase support-role recheck on disposable Postgres and configure least-privilege Cloudflare tokens.
+- Apply the Core migration twice on disposable Postgres, exercise RLS/RPC behavior, verify the live Supabase support-role lookup, and configure least-privilege Cloudflare tokens; no local `psql` was available.
 - Deploy the Workflow to staging and prove real asset/version/deployment/readback behavior, retry/reconciliation, routes, retention, and version skew.
-- Smoke-test OS credential stores on macOS/Linux/Windows and run an authenticated CLI flow against a disposable tenant.
+- Smoke-test real-TTY TUI rendering/keyboard cancellation and OS credential stores on macOS/Linux/Windows, and run an authenticated CLI flow against a disposable tenant.
 - Free measured frontend headroom before adding the German approval queue; no approval UI was added in this slice.
 - Complete production canary, legacy cutover rehearsal, and external npm publication. No package was published and no live Cloudflare mutation was performed.

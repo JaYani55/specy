@@ -24,6 +24,7 @@ This is **not** marked plan-complete. Live Postgres/RPC and Supabase support-rol
 - `migrations/202612290001_trusted_worker_deploy.sql` — generic alias/receipt/bundle/execution/outbox/checkpoint/engine-receipt tables and restricted RPCs, with no `requested` state.
 - `tests/deployExecutionEngine.test.mjs` and `tests/deployArchiveStream.test.mjs` — engine, dispatcher, checkpoint, store, Workflow adapter, compile-only, archive, and memory-limit contracts.
 - `tests/deployTargetImplementation.test.mjs` — generated Workflow/queue wiring, Core boundary, migration evidence, Supabase support-role source, and deployment-state taxonomy contracts.
+- `tests/projectConfigure.test.mjs` — current-workspace project-list route and authorization-boundary contract.
 - `specs/platform/deploy-execution-engine.md` — authoritative engine, persistence, runtime, archive, and verification contract.
 - `specs/agents/producer-cli.md` — CLI integration and command contract.
 - `specs/changes/2026-12-29-deploy-target-implementation.md` — this record.
@@ -44,8 +45,8 @@ This is **not** marked plan-complete. Live Postgres/RPC and Supabase support-rol
 
 - `plugins/specy-cli/.git/` — independent satellite repository initialized using the n8n convention.
 - `plugins/specy-cli/package.json`, `package-lock.json`, `tsconfig.json`, `.gitignore`, `.npmignore`, `LICENSE`, and `README.md` — isolated `@specy/cli` 0.1.0 package, strict TypeScript, MIT license, and publishing/test scripts.
-- `plugins/specy-cli/src/{types,config,http,auth,targets,compile,build,upload,deployments,runtime,cli,index}.ts` — authentication, discovery, compile/build/upload, deployment operations, and executable command router.
-- `plugins/specy-cli/tests/{config-auth,producer,deployments}.test.mjs` — 18 native Node contract tests, including real loopback OAuth+PKCE.
+- `plugins/specy-cli/src/{types,config,http,auth,targets,projects,tui,compile,build,upload,deployments,runtime,cli,index}.ts` — authentication, discovery, project/TUI selection, compile/build/upload, deployment operations, and executable command router.
+- `plugins/specy-cli/tests/{config-auth,producer,deployments,projects}.test.mjs` — 24 native Node contract tests, including real loopback OAuth+PKCE, project/TUI selection, saved-project reuse, and Windows DPAPI.
 - `plugins/specy-cli/specs/README.md` and `plugins/specy-cli/specs/changes/2026-12-29-cli-initial-package.md` — satellite documentation index and package-local change record.
 
 ## Files Changed
@@ -57,7 +58,7 @@ This is **not** marked plan-complete. Live Postgres/RPC and Supabase support-rol
 - `api/index.ts` — mounts deploy routes, dedicated deploy queue handler, scheduled outbox drain, and generated Workflow exports.
 - `api/lib/deployTargetHooks.ts` — contract-v2 lifecycle/engine metadata, alias collection/sync, conditional deploy-engine validation, and annotated hook constant.
 - `api/lib/supabase.ts` — deploy queue and Workflow binding types.
-- `api/routes/projects.ts` — managed alias branch while preserving legacy compilation.
+- `api/routes/projects.ts` — managed alias branch while preserving legacy compilation; adds current-workspace `GET /api/projects` for CLI project selection.
 - `package.json` / `package-lock.json` — adds `fflate` and `@cloudflare/workers-types` for archive and Workflow implementation/tests.
 - `scripts/lib/binding-intents.mjs` — `workflows` intent validation, resolution, and collected binding shape.
 - `scripts/lib/deployment-state.mjs` — adds the `deploy_targets` component for provider-registered aliases.
@@ -92,21 +93,30 @@ This is **not** marked plan-complete. Live Postgres/RPC and Supabase support-rol
 
 - `npm run typecheck` — passed.
 - `npm run typecheck:api` — all new/modified implementation files filtered clean. The full command still reports pre-existing diagnostics in generated `api/plugin-metadata.ts` and unrelated existing PluraDash files; no new diagnostics were reported for the implementation files.
-- `npm test` — **981/981 passed**, including outbox lease/recovery and wiring-contract tests.
+- `npm test` — **982/982 passed**, including outbox lease/recovery, wiring-contract, and current-workspace project-list tests.
 - Documentation link check — **159/159 relative links resolved** across 20 plan, topical, satellite, and change-record files.
 - `npm run build` — passed, including prebuild registry/hook lint and frontend typecheck.
 - `npm run test:ui` — **32/32 passed**.
 - PluraDash Vitest suite — **97/97 passed**.
-- CLI `npm test` — **18/18 passed**, including real loopback OAuth+PKCE.
+- CLI `npm test` — **24/24 passed**, including real loopback OAuth+PKCE, project/TUI selection, saved-project reuse, and Windows DPAPI.
 - `npm run pack:dry` and install-from-tarball `specy --help` / `specy --version` — passed.
 - `node scripts/ensure-registry.mjs` — registry rebuilt; hook lint passed for 33 targets.
 - `npm run dev:api` — started successfully; Wrangler accepted the generated Workflow binding and both queues. Root probe returned 200; unauthenticated deploy-target probe returned 401.
 - `tests/coreMigrations.test.mjs` — passed.
 
+## Interactive project/TUI configuration — 2026-12-29
+
+- `api/routes/projects.ts` and `tests/projectConfigure.test.mjs` — add and verify `GET /api/projects`, limited to the caller’s current workspace through the existing authorized project service; no cross-tenant admin listing or migration.
+- `plugins/specy-cli/src/projects.ts` and `src/tui.ts` — add paginated project retrieval with an explicit 500-entry cap and Clack select/confirm/spinner adapters.
+- `plugins/specy-cli/src/cli.ts`, `config.ts`, `types.ts`, `runtime.ts`, `targets.ts`, and `index.ts` — add `project list`, `project configure`, and `project current`; save and reuse `projectId`; preserve explicit flag overrides; add interactive target selection and deploy/rollback/cancel confirmations with `--yes` bypass.
+- `plugins/specy-cli/tests/projects.test.mjs` — cover pagination, selection, saved-project reuse, explicit overrides, non-interactive errors, target selection, confirmations, and config normalization.
+- `plugins/specy-cli/package.json` and `package-lock.json` — add the isolated `@clack/prompts` runtime dependency.
+- Impact: additive current-workspace API and local CLI config only; no database migration, new authorization path, or removal of flag-driven CI commands. Real-TTY rendering and keyboard/cancel flows remain external verification steps.
+
 ## Not Verified / Open Gates
 
 - No disposable-Postgres migration, RLS/RPC, or live Supabase support-role recheck run was possible because local `psql` was unavailable. SQL received static review and migration-order validation only.
 - No live Cloudflare token, Workflow staging deployment, custom-domain/trigger verification, retention/version-skew test, or production canary was performed.
-- No authenticated disposable-tenant CLI deployment or OS credential-store smoke test on every supported OS was performed.
+- No authenticated disposable-tenant CLI deployment, real-TTY TUI keyboard/cancel test, or OS credential-store smoke test on every supported OS was performed.
 - No German approval UI was added; frontend headroom must be measured/freed first.
 - No external npm publication, production rollout, or legacy cutover was performed.
