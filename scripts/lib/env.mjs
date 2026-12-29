@@ -11,10 +11,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 export const ROOT = resolve(__dirname, '..', '..');
 
-export function loadDotEnv() {
+export function loadDotEnv(rootDir = ROOT) {
   const vars = {};
   for (const file of ['.env.local', '.env']) {
-    const p = join(ROOT, file);
+    const p = join(rootDir, file);
     if (!existsSync(p)) continue;
     for (const line of readFileSync(p, 'utf8').split('\n')) {
       const trimmed = line.trim();

@@ -33,6 +33,8 @@ import tenantRegistrationRoute from './routes/tenantRegistration';
 import entryGrantsRoute from './routes/entryGrants';
 import adminBindingsRoute from './routes/adminBindings';
 import projectsRoute from './routes/projects';
+import deployExecutionsRoute from './routes/deployExecutions';
+import { drainDeployExecutionOutbox, handleDeployExecutionBatch } from './lib/deployExecutionDispatcher';
 import { mountPluginRoutes } from './plugin-routes';
 import { getRegisteredApiPluginHooks } from './plugin-hooks';
 import { agentLogger } from './middleware/agentLogger';
@@ -270,6 +272,7 @@ app.route('/api/publish-tokens', publishTokensRoute);
 app.route('/api/webhooks', webhooksRoute);
 app.route('/api/edge-sync', edgeSyncRoute);
 app.route('/api/admin/bindings', adminBindingsRoute);
+app.route('/api', deployExecutionsRoute);
 app.route('/api', projectsRoute);
 app.route('/api/knowledge-base', knowledgeBase);
 app.route('/api', subTenantsRoute);
@@ -329,6 +332,18 @@ export default {
       })(),
     );
 
+    // Durable deploy outbox recovery. Failed sends remain pending for the next sweep.
+    ctx.waitUntil(
+      (async () => {
+        try {
+          const published = await drainDeployExecutionOutbox(env);
+          if (published > 0) console.log(`[cron] deploy outbox published: ${published} message(s)`);
+        } catch (error) {
+          console.error('[cron] deploy outbox drain failed:', error instanceof Error ? error.message : String(error));
+        }
+      })(),
+    );
+
     // ── system.scheduled fan-out (hook registry: status wired) ──
     // One dispatch per cron tick to every registered plugin hook,
     // error-isolated — a failing sweep never blocks the others or the drain.
@@ -342,7 +357,11 @@ export default {
       );
     }
   },
-  async queue(batch: { readonly queue: string; readonly messages: readonly { readonly id: string; readonly timestamp: Date; readonly body: unknown; readonly attempts: number }[]; ackAll(): void; retryAll(): void }, env: Env, ctx: ExecutionContext): Promise<void> {
+  async queue(batch: { readonly queue: string; readonly messages: readonly { readonly id: string; readonly timestamp: Date; readonly body: unknown; readonly attempts: number; ack?(): void; retry?(): void }[]; ackAll(): void; retryAll(): void }, env: Env, ctx: ExecutionContext): Promise<void> {
+    if (batch.queue.endsWith('--core--deploy-executions')) {
+      await handleDeployExecutionBatch(batch, env);
+      return;
+    }
     console.log(`[queue] Received batch on "${batch.queue}" with ${batch.messages.length} message(s)`);
     const hooks = getRegisteredApiPluginHooks().filter((h) => h.target === QUEUE_MESSAGE_HOOK);
     console.log(`[queue] Found ${hooks.length} registered hook(s) for target "${QUEUE_MESSAGE_HOOK}"`);
@@ -364,3 +383,4 @@ export default {
 };
 
 export { handleFormReminders };
+export * from './plugin-workflows.ts';

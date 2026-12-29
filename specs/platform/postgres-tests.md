@@ -12,7 +12,7 @@ a **gitignored local workspace** and are run explicitly, never in CI.
 | Location | `postgres-tests/*.test.mjs` at the repo root (flat; the folder is gitignored via `/postgres-tests/`) |
 | Runner | `npm run test:postgres` (all) · `npm run test:postgres -- <name>` (single) · `npm run setup` → menu entry **"Postgres tests"** (interactive single/all choice) |
 | Test framework | Node's built-in `node:test` + `node:assert/strict` (same as `tests/`) |
-| Authentication | Supabase PAT, resolved by the runner via the shared `resolvePat()` flow: `SUPABASE_ACCESS_TOKEN` env var first, otherwise a masked interactive prompt. Passed to the child `node --test` process **through the environment only — never written to disk** |
+| Authentication | Supabase PAT, resolved by the shared `resolvePat()` flow: process environment first, then user-managed gitignored `.env.local` / `.env` (`SUPABASE_ACCESS_TOKEN`), otherwise a masked interactive prompt. The runner passes it to the child `node --test` process **through the environment only and never writes the PAT itself**. A user-managed `.env` remains local and gitignored |
 | Target project | Derived from `SUPABASE_URL` / `VITE_SUPABASE_URL` (same `.env` as all other tooling) |
 | SQL access | Management API (`scripts/lib/remote-sql.mjs` → `runSqlQuery`) — project-owner privileges, **RLS does not apply**, 429/5xx retry with backoff included |
 | `npm test` isolation | The suite is outside `tests/`, so the `npm test` glob (`tests/**/*.test.mjs`) never picks it up — CI and contributor runs stay PAT-free |

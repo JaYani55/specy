@@ -54,6 +54,7 @@ api/plugin-hooks.ts
 api/plugin-metadata.ts
 api/plugin-claims.ts
 api/plugin-bindings.ts
+api/plugin-workflows.ts
 
 # Binding resource ledger (BIPS — per-deployment state record, gitignored).
 # Written by scripts/provision-bindings.mjs / install-plugins.mjs.

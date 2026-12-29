@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import type { ExecutionStart } from './deployExecutionEngine.ts';
 
 /**
  * Cloudflare Secrets Store binding — the value is fetched asynchronously.
@@ -82,6 +83,14 @@ export interface ExecutionContext {
  * Minimal Cloudflare Workers Queue binding interface.
  * See: https://developers.cloudflare.com/queues/platform/javascript-apis/
  */
+export interface WorkflowBindingLike {
+  create(options: { id: string; params: ExecutionStart }): Promise<{ id: string }>;
+  get(id: string): {
+    status(): Promise<{ status: string }>;
+    terminate(): Promise<void>;
+  };
+}
+
 export interface Queue<Body = unknown> {
   send(body: Body, options?: { contentType?: 'text' | 'bytes' | 'json' | 'v8'; delaySeconds?: number }): Promise<void>;
   sendBatch(messages: Iterable<{ body: Body; contentType?: 'text' | 'bytes' | 'json' | 'v8'; delaySeconds?: number }>): Promise<void>;
@@ -121,6 +130,10 @@ export interface Env {
   // specs/plans/managed-edge-dbs-content-sync.md §3.4). Core only emits
   // opaque messages — consumers are plugins via the queue.message hook.
   EDGE_SYNC_QUEUE?: Queue;
+  /** Core-owned deploy-execution producer/consumer queue. */
+  DEPLOY_EXECUTION_QUEUE?: Queue;
+  /** Provider-registered Workflow engine binding, resolved through generated metadata. */
+  DURABLE_EXECUTION_RUNNER?: WorkflowBindingLike;
 
   // ── Cloudflare R2 bucket binding (optional, only when STORAGE_PROVIDER=r2) ──
   // Bound via r2_buckets in wrangler.jsonc

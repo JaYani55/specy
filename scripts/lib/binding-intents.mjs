@@ -39,6 +39,7 @@ export const INTENT_KINDS = [
   'ai',
   'kv_namespaces',
   'durable_objects',
+  'workflows',
   'queues',
   'vars',
   'secrets_store_secrets',
@@ -283,6 +284,69 @@ export function collectManifestIntents(manifest, pluginId) {
       continue;
     }
 
+    // ─── workflows: array — provider engine class + RPC contract ────────────
+    if (kind === 'workflows') {
+      const entries = declared.workflows;
+      if (!Array.isArray(entries)) {
+        errors.push(err(pluginId, 'wrangler_intents.workflows must be an array.'));
+        continue;
+      }
+      for (const entry of entries) {
+        if (!entry || typeof entry !== 'object' || !entry.binding || !entry.class_name || !entry.purpose) {
+          errors.push(err(pluginId, 'wrangler_intents.workflows entries need binding, class_name, and purpose.'));
+          continue;
+        }
+        if (!BINDING_NAME_PATTERN.test(entry.binding) || !PURPOSE_PATTERN.test(entry.purpose) || !/^[A-Za-z][A-Za-z0-9_]*$/.test(entry.class_name)) {
+          errors.push(err(pluginId, `workflow intent "${entry.binding}" has an invalid binding, purpose, or class_name.`));
+          continue;
+        }
+        if (!Number.isInteger(entry.contractVersion) || entry.contractVersion < 1) {
+          errors.push(err(pluginId, `workflow intent "${entry.binding}" needs a positive integer contractVersion.`));
+          continue;
+        }
+        const capabilities = entry.capabilities;
+        if (!capabilities || typeof capabilities !== 'object' || ['start', 'get', 'cancel', 'reconcile'].some((method) => typeof capabilities[method] !== 'boolean')) {
+          errors.push(err(pluginId, `workflow intent "${entry.binding}" needs boolean start/get/cancel/reconcile capabilities.`));
+          continue;
+        }
+        const scope = entry.scope ?? DEFAULT_SCOPE;
+        if (scope !== 'environment') {
+          errors.push(err(pluginId, `workflow intent "${entry.binding}" must use environment scope.`));
+          continue;
+        }
+        if (entry.script_name !== undefined && (typeof entry.script_name !== 'string' || !entry.script_name.trim())) {
+          errors.push(err(pluginId, `workflow intent "${entry.binding}" has an invalid script_name.`));
+          continue;
+        }
+        if (entry.limits?.steps !== undefined && (!Number.isInteger(entry.limits.steps) || entry.limits.steps < 1)) {
+          errors.push(err(pluginId, `workflow intent "${entry.binding}" has invalid step limits.`));
+          continue;
+        }
+        const seenKey = `workflows::${entry.purpose}`;
+        if (seenInPlugin.has(seenKey)) {
+          errors.push(err(pluginId, `duplicate workflow purpose "${entry.purpose}" — purposes must be single-source per plugin.`));
+          continue;
+        }
+        seenInPlugin.add(seenKey);
+        intentCount++;
+        intents.push({
+          pluginId,
+          kind: 'workflows',
+          binding: entry.binding,
+          purpose: entry.purpose,
+          scope,
+          config: {
+            class_name: entry.class_name,
+            contractVersion: entry.contractVersion,
+            capabilities: { ...capabilities },
+            script_name: entry.script_name,
+            limits: entry.limits ? { ...entry.limits } : undefined,
+          },
+        });
+      }
+      continue;
+    }
+
     // ── queues: array of producer intents with optional consumer config ──
     if (kind === 'queues') {
       const entries = declared.queues;
@@ -448,6 +512,9 @@ export function resolvePluginIntents(intents, { workerName, ledger = null, coreS
     } else if (intent.kind === 'secrets_store_secrets') {
       resolved.resolvedName = resolved.config.secret_name;
       resolved.instanceId = null;
+    } else if (intent.kind === 'workflows') {
+      resolved.resolvedName = resolveInstanceName(intent.pluginId, intent.purpose, intent.scope, workerName);
+      resolved.instanceId = null; // wrangler deploy creates the Workflow; no separate provisioning ID
     } else {
       resolved.resolvedName = null; // vars / ai / durable_objects: no instance
       resolved.instanceId = null;
@@ -572,6 +639,22 @@ export function intentsToCollectedBindings(resolvedIntents) {
         push('durable_objects', {
           pluginId: intent.pluginId,
           entry: { name: intent.binding, class_name: intent.config.class_name },
+        });
+        break;
+
+      case 'workflows':
+        push('workflows', {
+          pluginId: intent.pluginId,
+          entry: {
+            binding: intent.binding,
+            name: intent.resolvedName,
+            class_name: intent.config.class_name,
+            script_name: intent.config.script_name,
+            limits: intent.config.limits,
+            purpose: intent.purpose,
+            contractVersion: intent.config.contractVersion,
+            capabilities: intent.config.capabilities,
+          },
         });
         break;
 

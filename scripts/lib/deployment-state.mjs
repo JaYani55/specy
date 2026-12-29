@@ -30,6 +30,7 @@ export const COMPONENTS = [
   'migrations',
   'edge_functions',
   'auth_hook',
+  'deploy_targets',
   'bindings',
   'claims',
   'code',

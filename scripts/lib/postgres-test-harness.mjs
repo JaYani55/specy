@@ -14,9 +14,9 @@
  *                `npm run test:postgres -- <name-substring>` (single) or the
  *                `npm run setup` TUI menu entry "Postgres tests".
  *   - PAT:       resolved by the runner via the shared `resolvePat()` flow
- *                (SUPABASE_ACCESS_TOKEN env var first, then masked prompt)
- *                and handed to the child `node --test` process through the
- *                environment — never written to disk.
+ *                (process env, user-managed gitignored .env.local/.env, or
+ *                masked prompt) and handed to the child `node --test` process
+ *                through the environment. The runner never writes the PAT itself.
  *   - In tests:  `const db = await createPostgresTestDb()` → `{ projectRef,
  *                pat, query(sql) }`. `query()` uses the shared Management API
  *                SQL client (owner privileges, RLS does not apply, 429/5xx

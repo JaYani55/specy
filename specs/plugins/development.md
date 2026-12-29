@@ -215,6 +215,9 @@ This is the metadata file the install script reads and validates.
 | `author_url` | `string` | — | Author website or GitHub profile URL. |
 | `entrypoint` | `string` | `"src/index.tsx"` | Path to the frontend TS/TSX entrypoint relative to the plugin root. |
 | `api_entrypoint` | `string` | `"api/index.ts"` | Path to the Hono API route file (only needed if the plugin adds API routes). |
+| `api_hooks_entrypoint` | `string` | — | Path to backend hook contributions consumed by Core services. |
+| `workflow_exports` | `object` | `{}` | Workflow class name → provider-relative TypeScript module. Generated into `api/plugin-workflows.ts`; modules must exist and cannot escape the plugin root. |
+| `deployTargetAliases` | `object[]` | `[]` | Public deploy-target alias, namespaced provider, contract/CLI versions, baseline, authorization/approval policy keys, capabilities, owner plugin, and execution-engine metadata. Public aliases are distinct from implementation-provider keys. |
 | `migrations` | `string[]` | `[]` | Forward SQL migration file paths relative to the plugin root. The install script prints these — you must apply them manually. Every listed forward migration must have a matching rollback file under `migrations/down/` with the same filename, even though downmigrations are not listed in `plugin.json`. |
 | `min_cms_version` | `string` | — | Minimum CMS version required (semver range). Informational only. |
 | `required_npm_dependencies` | `object` | `{}` | npm packages this plugin requires, as `{"package-name": "semver-range"}`. The install script runs `npm install` for these automatically. |
@@ -250,6 +253,8 @@ interface PluginWranglerBindings {
   kv_namespaces?: PluginWranglerKvBinding[];
   /** Durable Object bindings. */
   durable_objects?: PluginWranglerDurableObjectBinding[];
+  /** Cloudflare Workflow engine bindings. */
+  workflows?: PluginWranglerWorkflowBinding[];
   /** Queue producers/consumers (merged into the core queues config). */
   queues?: PluginWranglerQueuesBinding;
   /** Plain-text vars merged into the core "vars" object. Keys must be unique across all plugins. */
@@ -270,6 +275,14 @@ interface PluginWranglerKvBinding {
 interface PluginWranglerDurableObjectBinding {
   name: string;       // JS variable name, e.g. "MY_PLUGIN_DO"
   class_name: string; // Durable Object class name exported by the Worker
+}
+
+interface PluginWranglerWorkflowBinding {
+  binding: string;       // JS variable name, e.g. "DURABLE_EXECUTION_RUNNER"
+  name: string;          // Resolved per-environment Workflow name
+  class_name: string;    // Workflow class exported by the provider module
+  script_name?: string;  // Optional external Worker for Trustless v2
+  limits?: { steps?: number };
 }
 
 interface PluginWranglerQueuesBinding {
@@ -369,6 +382,22 @@ The full contract (ledger, teardown, Secrets Store verification, deployment-path
 #### EUPL note
 
 As with `wrangler_bindings`, intents keep plugin infrastructure requirements in `plugin.json` — but unlike the legacy form, the *instance* is core-resolved deployment configuration while the *requirement* stays plugin-declared. Plugins depend only on the shape of the mechanism, never on concrete cloud resource names.
+
+### 3.3 Deploy-target aliases and execution-engine bindings
+
+Deploy-target providers use the existing `bindings.deployTargets` hook; no additional hook target is required. Public aliases and engine implementations are separate concerns:
+
+- `deployTargetAliases` supplies the public alias, namespaced implementation provider, target/CLI contract versions, baseline hash, authorization/approval policy keys, capabilities, owner plugin, and `executionEngine` metadata (`binding`, `purpose`, `kind`, `contractVersion`, and start/get/cancel/reconcile capabilities).
+- `workflow_exports` maps each provider Workflow class to its provider-relative module. Core generates `api/plugin-workflows.ts` and the Wrangler `workflows` block from these declarations and `wrangler_intents.workflows`.
+- `wrangler_intents.workflows` entries require `binding`, `class_name`, `purpose`, `scope: "environment"`, positive integer `contractVersion`, boolean start/get/cancel/reconcile capabilities, and optional `script_name`/`limits.steps`.
+
+Core validates alias ownership and collisions, provider namespaces, baseline versions, and RPC/capability compatibility before syncing `public.deploy_target_aliases` through `register_deploy_target_alias`. Internal class names, script names, and binding mappings stay server-side; discovery exposes only engine kind, RPC contract version, and capabilities.
+
+The engine RPC is `DeploymentExecutionEngine` with `startExecution`, `getExecution`, `cancelExecution`, and `reconcileExecution`. Core dispatches through that contract and never imports a provider engine class or calls DO/Workflow internals. DO, Workflow, and HTTP engines are composable alternatives. Compile-only aliases omit `executionEngine` and fail execution with `deploy_execute_unsupported`.
+
+Current BIPS Durable Object intents support only `name` and `class_name`; they do not provide complete cross-Worker export/migration wiring. `workflows` is a new intent kind and requires the schema/generator/provisioner/ledger/teardown extensions before use. Generated files, including `api/plugin-workflows.ts`, are gitignored and must never be edited manually. Execution-engine bindings are BIPS control-plane infrastructure, not `public.project_bindings` resources.
+
+Provider uninstall/teardown is blocked while executions are active. Alias removal follows confirmed draining, and deployment audit history remains restrict-delete. Same-Worker generated exports retain the documented same-isolate risk; Trustless v2 requires a separate engine Worker, scoped resource access, and signed execution grants.
 
 ### Optional runtime access contract
 

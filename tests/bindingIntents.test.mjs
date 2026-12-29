@@ -365,3 +365,42 @@ test('readCoreSecretsStoreId reads the core SECRETS_STORE_ID var', () => {
   assert.equal(readCoreSecretsStoreId(legacyConfig), 'e99a63556266453693946991d25b6947');
   assert.equal(readCoreSecretsStoreId(join(tmpdir(), 'bips-does-not-exist')), null);
 });
+
+test('workflows intents validate engine contracts and resolve per-environment names', () => {
+  const manifest = {
+    wrangler_intents: {
+      workflows: [{
+        binding: 'DURABLE_EXECUTION_RUNNER',
+        class_name: 'PluraconDeploymentWorkflow',
+        purpose: 'durable-execution-runner',
+        contractVersion: 1,
+        capabilities: { start: true, get: true, cancel: true, reconcile: true },
+        limits: { steps: 100 },
+      }],
+    },
+  };
+  const { intents, errors } = collectManifestIntents(manifest, 'pluradash');
+  assert.deepEqual(errors, []);
+  assert.equal(intents[0].kind, 'workflows');
+  const resolved = resolvePluginIntents(intents, { workerName: 'specy-dev' });
+  assert.equal(resolved[0].resolvedName, 'specy-dev--pluradash--durable-execution-runner');
+  const { collected } = intentsToCollectedBindings(resolved);
+  const entry = collected.get('workflows')[0].entry;
+  assert.equal(entry.binding, 'DURABLE_EXECUTION_RUNNER');
+  assert.equal(entry.class_name, 'PluraconDeploymentWorkflow');
+  assert.equal(entry.contractVersion, 1);
+  assert.deepEqual(entry.limits, { steps: 100 });
+});
+
+test('workflows intents reject missing capabilities and non-environment scope', () => {
+  const base = {
+    binding: 'DURABLE_EXECUTION_RUNNER',
+    class_name: 'PluraconDeploymentWorkflow',
+    purpose: 'durable-execution-runner',
+    contractVersion: 1,
+  };
+  const missing = collectManifestIntents({ wrangler_intents: { workflows: [base] } }, 'pluradash');
+  assert.ok(missing.errors.some((error) => /capabilities/.test(error)));
+  const shared = collectManifestIntents({ wrangler_intents: { workflows: [{ ...base, scope: 'shared', capabilities: { start: true, get: true, cancel: true, reconcile: true } }] } }, 'pluradash');
+  assert.ok(shared.errors.some((error) => /environment scope/.test(error)));
+});

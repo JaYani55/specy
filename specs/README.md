@@ -35,6 +35,7 @@ rather than a flat file list. Each folder has a `README.md` indexing its documen
 - *"How do I authenticate another microservice against Specy?"* → [`agents/oauth-unified-authentication.md`](agents/oauth-unified-authentication.md)
 - *"How does multi-tenancy/RLS work?"* → [`platform/multi-tenancy.md`](platform/multi-tenancy.md)
 - *"How do Core projects, content scope and project resources work?"* → [`platform/core-projects.md`](platform/core-projects.md)
+- *"How do deploy-target execution engines and the producer CLI work?"* → [`platform/deploy-execution-engine.md`](platform/deploy-execution-engine.md) and [`agents/producer-cli.md`](agents/producer-cli.md)
 - *"How do I store files?"* → [`agents/r2-file-storage.md`](agents/r2-file-storage.md)
 - *"How does my plugin use the database?"* → [`agents/database-integration.md`](agents/database-integration.md)
 - *"What must I document after a change?"* → [`changes/`](changes/) (see AGENTS.md §3)

@@ -13,10 +13,10 @@
  *                                              unique substring)
  *   npm run setup → "Postgres tests"         → interactive single/all choice
  *
- * The PAT is resolved via the shared flow (SUPABASE_ACCESS_TOKEN env var,
- * otherwise masked interactive prompt) and only ever passed to the child
- * `node --test` process through the environment — never written to disk.
- * Full contract: specs/platform/postgres-tests.md
+ * The PAT is resolved via the shared flow (process env, user-managed
+ * gitignored .env.local/.env, or masked interactive prompt) and only ever
+ * passed to the child `node --test` process through the environment. The
+ * runner never writes the PAT itself. Full contract: specs/platform/postgres-tests.md
  */
 
 import { spawnSync } from 'child_process';

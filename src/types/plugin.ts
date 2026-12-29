@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import type { AppRole } from '@/types/auth';
+import type { DeployTargetAliasRegistration } from '../../api/lib/deployExecutionEngine.ts';
 
 // ─── Manifest ────────────────────────────────────────────────────────────────
 // The plugin.json file that every plugin repo must provide at its root.
@@ -40,6 +41,10 @@ export interface PluginManifest {
    * Default: none
    */
   api_hooks_entrypoint?: string;
+  /** Workflow class exports mapped to provider-relative TypeScript modules. Generated into api/plugin-workflows.ts. */
+  workflow_exports?: Record<string, string>;
+  /** Public deploy-target aliases and engine/policy metadata supplied by this provider. */
+  deployTargetAliases?: DeployTargetAliasRegistration[];
   /**
    * List of SQL migration files (relative to plugin root) that must be
    * applied to the database before the plugin can run.
@@ -283,6 +288,8 @@ export interface PluginWranglerBindings {
   kv_namespaces?: PluginWranglerKvBinding[];
   /** Durable Object bindings. Merged into wrangler.jsonc durable_objects.bindings[]. */
   durable_objects?: PluginWranglerDurableObjectBinding[];
+  /** Cloudflare Workflow bindings. Merged into wrangler.jsonc workflows[]. */
+  workflows?: PluginWranglerWorkflowBinding[];
   /** Queue bindings. Merged into wrangler.jsonc queues. */
   queues?: PluginWranglerQueuesBinding;
   /** Plain environment vars (non-secret). Merged into wrangler.jsonc vars. */
@@ -316,6 +323,19 @@ export interface PluginWranglerDurableObjectBinding {
   name: string;
   /** Durable Object class name exported by the Worker. */
   class_name: string;
+}
+
+export interface PluginWranglerWorkflowBinding {
+  /** JS variable name in the Worker, e.g. "DURABLE_EXECUTION_RUNNER". */
+  binding: string;
+  /** Workflow name used by Cloudflare. */
+  name: string;
+  /** Workflow class name exported by the Worker. */
+  class_name: string;
+  /** Optional external Worker script that exports the class. */
+  script_name?: string;
+  /** Optional Workflow step limit. */
+  limits?: { steps?: number };
 }
 
 export interface PluginWranglerSecretsStoreBinding {
@@ -374,6 +394,24 @@ export interface PluginBindingIntentBase {
   scope?: PluginBindingScope;
 }
 
+export interface PluginWorkflowBindingIntent extends PluginBindingIntentBase {
+  /** Workflow class exported by the provider module. */
+  class_name: string;
+  /** DeploymentExecutionEngine RPC version implemented by the class. */
+  contractVersion: number;
+  /** RPC methods implemented by the engine. */
+  capabilities: {
+    start: boolean;
+    get: boolean;
+    cancel: boolean;
+    reconcile: boolean;
+  };
+  /** Optional external Worker script for Trustless v2 isolation. */
+  script_name?: string;
+  /** Optional Workflow step limit. */
+  limits?: { steps?: number };
+}
+
 export interface PluginQueueBindingIntent extends PluginBindingIntentBase {
   /** Consumer settings — registered against the SAME resolved instance as the producer. */
   consumer?: Omit<PluginWranglerQueueConsumerBinding, 'queue'>;
@@ -407,6 +445,8 @@ export interface PluginBindingIntents {
   kv_namespaces?: PluginKvBindingIntent[];
   /** Durable Object class bindings (namespace = worker, no instance provisioning). */
   durable_objects?: PluginWranglerDurableObjectBinding[];
+  /** Cloudflare Workflow engine bindings and generated class exports. */
+  workflows?: PluginWorkflowBindingIntent[];
   /** Queue intents — the incident case: per-environment instances by default. */
   queues?: PluginQueueBindingIntent[];
   /** Plain environment vars (non-secret). Merged into wrangler.jsonc vars. */

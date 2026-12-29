@@ -165,7 +165,7 @@ introducing a new service: Supabase is already reachable from the Worker
 ### Open items
 
 > Resolved by the **deployment-state registry** documented in §5 below
-> (implemented 2026-09-10, spec: [`plans/DEPLOYMENT-STATE-TRACKING.md`](../plans/DEPLOYMENT-STATE-TRACKING.md)).
+> (implemented 2026-09-10, spec: [`plans/DEPLOYMENT-STATE-TRACKING.md`](../plans/plans-archive/DEPLOYMENT-STATE-TRACKING.md)).
 
 1. Full `deployment` manifest record — resolved by `public.deployment_state`.
 2. Bindings ledger → DB mirror — resolved by `bindings` component rows.
@@ -243,12 +243,13 @@ bypass RLS — no user-facing write policies).
 | `owner_kind` | `component` | `key` examples | written by |
 |---|---|---|---|
 | `core` | `worker` | `worker`, `core_commit` | deploy / cf-update after `wrangler deploy` |
-| `core` | `migrations` | `objects.sql`, `202609100001_deployment_state.sql`, `202610040001_legacy_string_array_schema_support.sql`, `202610040002_page_content_templates.sql`, `202610040003_product_event_custom_fields.sql`, `202610040004_product_scoped_fields_and_object_sources.sql`, `202610040005_product_object_projection.sql`, `202610040006_product_event_dynamic_data_contract.sql`, `202610040007_product_object_api_access.sql`, `202610050001_backfill_event_registration_capacity.sql`, `202610050002_product_delete_with_events.sql`, `202610050003_product_object_api_independent_from_pages.sql`, `202610050004_product_schema_reassignment.sql` | setup / cf-update / migrate |
+| `core` | `migrations` | `objects.sql`, `202609100001_deployment_state.sql`, `202610040001_legacy_string_array_schema_support.sql`, `202610040002_page_content_templates.sql`, `202610040003_product_event_custom_fields.sql`, `202610040004_product_scoped_fields_and_object_sources.sql`, `202610040005_product_object_projection.sql`, `202610040006_product_event_dynamic_data_contract.sql`, `202610040007_product_object_api_access.sql`, `202610050001_backfill_event_registration_capacity.sql`, `202610050002_product_delete_with_events.sql`, `202610050003_product_object_api_independent_from_pages.sql`, `202610050004_product_schema_reassignment.sql`, `202612290001_trusted_worker_deploy.sql` | setup / cf-update / migrate |
 | `core` | `edge_functions` | `send_email`, `deliver_webhooks` (outbound webhook queue, see [`webhooks.md`](webhooks.md)), `deployed` | setup / cf-update |
 | `core` | `auth_hook` | `custom_access_token_hook` | migrate / cf-update (`registerAuthHook`) |
 | `plugin` | `code` | *(single row)* `code` | install / update |
-| `plugin` | `migrations` | `001_create_extensions.sql` | install / update / `state:recheck --sync` |
-| `plugin` | `bindings` | `sms-notifications` (purpose) | provision / install |
+| `plugin` | `migrations` | `001_create_pluradash_schema.sql`, `045_edge_db_retain.sql` | install / update / `state:recheck --sync` |
+| `plugin` | `deploy_targets` | `pluracon-workers` (public alias) | provider registration / `state:recheck --sync` after provider confirmation |
+| `plugin` | `bindings` | `sms-notifications`, `durable-execution-runner` (Workflow purposes) | provision / install |
 | `plugin` | `claims` | `<plugin id>` (top-level JWT key) | install (claims registry) |
 | `plugin` | `config` | *(reserved — `config` stays inline on `public.plugins`)* | — |
 

@@ -3,9 +3,10 @@
  * (update-plugins.mjs, update.mjs). Mirrors the PAT flow of
  * install-plugins.mjs / uninstall-plugin.mjs.
  *
- * The PAT is read from SUPABASE_ACCESS_TOKEN or prompted once (masked) and
- * held in memory only for the duration of the run — never written to disk.
- * Management API SQL runs with project-owner privileges (RLS does not apply).
+ * The PAT is read from SUPABASE_ACCESS_TOKEN, a user-managed gitignored
+ * .env.local/.env, or a masked prompt, and held in memory for the run. The
+ * runner never writes the PAT itself. Management API SQL runs with
+ * project-owner privileges (RLS does not apply).
  */
 
 import { loadDotEnv, ROOT } from './env.mjs';

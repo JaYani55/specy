@@ -14,6 +14,7 @@ import {
   type BindingServiceContext,
 } from '../lib/bindingService.ts';
 import { compileProjectBindingsForTargetKey } from '../lib/bindingCompiler.ts';
+import { compileManagedDeployment } from '../lib/deployCompilation.ts';
 import { authorizeCoreProject, authorizeProjectActor } from '../lib/projectAuthz.ts';
 import { isUuid } from '../lib/projectIdentity.ts';
 import {
@@ -260,13 +261,20 @@ projects.post('/projects/:projectId/deploy', async (c) => {
   const auth = await requireAuthSession(c);
   if (auth instanceof Response) return auth;
   return respond(c, async () => {
-    const { project } = await authorizeCoreProject(c.env, auth, c.req.param('projectId'), 'deploy', true);
+    const { project, capabilities } = await authorizeCoreProject(c.env, auth, c.req.param('projectId'), 'deploy', true);
     const input = await body(c);
+    const requestedKey = assertSafeText(String(input.deployTargetKey ?? input.publicTargetKey ?? input.targetKey ?? ''), 'deployTargetKey', 128);
+    const managed = await compileManagedDeployment(c.env, auth, project, capabilities, {
+      requestedKey,
+      manifest: input.manifest,
+      idempotencyKey: typeof input.idempotencyKey === 'string' ? input.idempotencyKey : undefined,
+    });
+    if (managed) return managed;
     const compiled = await compileProjectBindingsForTargetKey(
       context(c.env, auth),
       project.tenant_id,
       project.id,
-      assertSafeText(input.deployTargetKey, 'deployTargetKey', 128),
+      requestedKey,
       input.manifest,
     );
     return {

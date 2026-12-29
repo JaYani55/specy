@@ -21,6 +21,7 @@ Everything an AI agent or external microservice needs to integrate with Specy.
 | [`unified-secrets-storage.md`](unified-secrets-storage.md) | Secrets storage via Cloudflare (Secrets Store bindings, Worker secrets) and encrypted managed secrets |
 | [`n8n-integration.md`](n8n-integration.md) | n8n community node package (`n8n-nodes-specy`): full REST resource/operation matrix, signed webhook trigger, auth and error semantics |
 | [`edge-runtime.md`](edge-runtime.md) | `@specy/edge-runtime` customer-Worker contract: generated D1 adapters, RS256/JWKS authentication, tenant/audience pinning, entry grants, sub-workspace visibility and server-side read-path projection |
+| [`producer-cli.md`](producer-cli.md) | `@specy/cli` satellite package: first-run issuer configuration, OAuth+PKCE/PAT, target discovery/configuration, compile/build/upload, promotion/rollback, watch, packaging and verification |
 
 Related: token acquisition is covered in
 [`../auth/oauth-mcp-authentication.md`](../auth/oauth-mcp-authentication.md).

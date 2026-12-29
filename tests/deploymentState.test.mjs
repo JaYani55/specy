@@ -94,6 +94,15 @@ test('toStateRow derives ownership from a plugin:<slug> owner', () => {
   assert.equal(row.value.version, '1.0.0');
 });
 
+test('toStateRow accepts deploy-target and Workflow binding taxonomy entries', () => {
+  const target = toStateRow({ owner: 'plugin:pluradash', component: 'deploy_targets', key: 'pluracon-workers', value: { status: 'installed', version: '1' } });
+  assert.equal(target.component, 'deploy_targets');
+  assert.equal(target.key, 'pluracon-workers');
+  const binding = toStateRow({ owner: 'plugin:pluradash', component: 'bindings', key: 'durable-execution-runner', value: { status: 'provisioned' } });
+  assert.equal(binding.component, 'bindings');
+  assert.equal(binding.key, 'durable-execution-runner');
+});
+
 test('toStateRow rejects an empty plugin slug', () => {
   assert.throws(
     () => toStateRow({ owner: 'plugin:', component: 'code', key: 'code', value: {} }),

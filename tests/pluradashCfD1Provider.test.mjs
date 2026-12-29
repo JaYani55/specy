@@ -172,7 +172,7 @@ test('deploy resolution and artifacts contain native configuration but never the
     target: {}, baseline: {}, baselineHash: '', packageBaseline: {}, packageBaselineHash: '', compilerOwnedPaths: [],
   });
   assert.equal(artifacts.wranglerPatch.d1_databases[0].database_id, 'db-1');
-  assert.equal(artifacts.packageJsonPatch.dependencies['@specy/edge-runtime'], '0.2.0');
+  assert.equal(artifacts.packageJsonPatch.dependencies['@specy/edge-runtime'], '0.3.0');
   const adapter = artifacts.generatedFiles['.specy/generated/bindings/APP_DB.ts'];
   assert.match(adapter, /createBinding/);
   assert.match(adapter, /env\.APP_DB/);

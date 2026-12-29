@@ -1,8 +1,8 @@
 # Binding Management — the Binding Intent & Provisioning System (BIPS)
 
 Implemented contract (2026-09-09) for **per-environment plugin binding instances**.
-Design and rationale: [`plans/BINDING-MANAGEMENT.md`](../plans/BINDING-MANAGEMENT.md).
-Companion to the claim system ([`plans/CLAIM_MANAGEMENT.md`](../plans/CLAIM_MANAGEMENT.md)) —
+Design and rationale: [`plans/BINDING-MANAGEMENT.md`](../plans/plans-archive/BINDING-MANAGEMENT.md).
+Companion to the claim system ([`plans/CLAIM_MANAGEMENT.md`](../plans/plans-archive/CLAIM_MANAGEMENT.md)) —
 claims give runtime plugins their per-request context; binding intents give
 build-time plugins their per-deployment context.
 
@@ -69,7 +69,7 @@ Semantics:
 | `consumer` (queues) | Consumer settings — registered against the **same resolved instance** as the producer (atomic wiring). A `queue` key inside `consumer` never overrides the resolution. |
 
 Supported kinds: `queues`, `kv_namespaces`, `secrets_store_secrets`, `vars`,
-`ai`, `durable_objects`. `r2_buckets` is core-owned (plugins consume the shared
+`ai`, `durable_objects`, `workflows`. `r2_buckets` is core-owned (plugins consume the shared
 `MEDIA_BUCKET` binding) and rejected.
 
 This reservation applies only to the **Specy Worker's own BIPS configuration**.
@@ -90,6 +90,14 @@ supported verbatim** so plugins can migrate one at a time. Mixed workspaces are
 supported; cross-plugin binding conflicts between an intent-declaring and a
 legacy plugin abort the build. `wrangler_intents` wins when both are present.
 Deprecation warnings point here on every build.
+
+### Workflow execution-engine intents
+
+`wrangler_intents.workflows` declares composable execution engines using `binding`, `class_name`, `purpose`, `scope: "environment"`, positive integer `contractVersion`, boolean start/get/cancel/reconcile capabilities, and optional `script_name`/`limits.steps`. Core resolves the Workflow name as `{worker-name}--{plugin-id}--{purpose}` and generates the Wrangler `workflows` block plus `api/plugin-workflows.ts` from `workflow_exports`.
+
+Core owns intent validation, alias/engine resolution, generated exports, ledger, and teardown. Providers own the Workflow class, state machine, provider steps, token intent, and engine RPC implementation. Core dispatches only through `DeploymentExecutionEngine` (`startExecution`, `getExecution`, `cancelExecution`, `reconcileExecution`) and never imports provider class internals. DO and HTTP engines can satisfy the same contract; compile-only aliases omit the engine.
+
+This intent kind is implemented in development and requires the schema/type/validator/resolver/generator/provisioner/ledger/teardown/test/documentation extensions described in `deploy-execution-engine.md`. Current Durable Object intents (`name`/`class_name` only) do not provide complete cross-Worker export/migration wiring. Generated files are gitignored and never edited manually. Engine bindings are control-plane infrastructure, not `public.project_bindings` resources.
 
 ## 3. Resolution (Layer 2 — deterministic)
 
@@ -285,6 +293,7 @@ apply to intent-declared bindings:
      `{binding, purpose, scope: "shared", secret_name}` — omit `store_id` to
      resolve the deployment's core store.
    - `vars`, `ai`, `durable_objects`: copy as-is into `wrangler_intents`.
+   - `workflows`: declare `binding`, `class_name`, `purpose`, `scope: "environment"`, `contractVersion`, start/get/cancel/reconcile capabilities, and optional `script_name`/`limits.steps`; add matching `workflow_exports` modules. See the Workflow execution-engine intent contract above.
 3. Delete `wrangler_bindings`, run `npm run bindings:provision`, then
    `npm run build` — the generated section now references your plugin's
    per-environment instances.
