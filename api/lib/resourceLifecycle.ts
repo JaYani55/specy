@@ -58,6 +58,9 @@ function normalizeResource(
 ): ProviderLifecycleResource | null {
   if (value.tenantId !== project.tenant_id) return null;
   if (value.projectId && value.projectId !== project.id) return null;
+  if (value.appKind !== undefined && value.appKind !== 'isolate' && value.appKind !== 'container') {
+    throw new BindingValidationError('Anbieterinventar ist ungültig.', 502, 'provider_lifecycle_invalid');
+  }
   const providerResourceId = typeof value.providerResourceId === 'string' ? value.providerResourceId : '';
   if (!providerResourceId) return null;
   return {

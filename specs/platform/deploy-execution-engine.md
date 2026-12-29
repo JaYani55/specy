@@ -20,6 +20,8 @@ Providers own their public alias registration, policy configuration, execution-e
 
 `pluracon-workers` is an example **PluraDash registration**, not a Core constant. Other providers can register different aliases and DO, Workflow, or HTTP engines through the same RPC. Compile-only aliases register without an engine and reject execution with `deploy_execute_unsupported`.
 
+PluraDash Apps carry `isolate`/`container` topology metadata. The current `pluracon-workers` registration deploys **isolates only**; classifying an App as a container does not imply container deployment support or a compatible engine.
+
 ## 2. Registration transport
 
 No new hook target is introduced. A provider declares:
@@ -166,18 +168,18 @@ Core streams one file at a time and never buffers complete ZIPs or uncompressed 
 - no `PluginDefinition`, hooks, plugin registry, migrations, binding intents, or plugin installer;
 - no Core source imports or workspace links; public HTTP APIs only.
 
-Implemented commands cover first-run `--auth-issuer` configuration, OAuth+PKCE and PAT authentication, project list/configure/current, target list/configure/check, compile, local build, bounded upload, request/promote/rollback/retry/cancel, watch, and the combined `deploy` flow. An optional Clack TUI selects projects and targets and confirms deploy/rollback/cancel. The selected `projectId` is saved locally and reused when `--project` is omitted; explicit flags and non-interactive CI behavior remain supported, with `--yes` bypassing confirmations.
+Implemented commands cover first-run `--auth-issuer` configuration, OAuth+PKCE and PAT authentication, project list/configure/current, target list/configure/check, compile, local build, bounded upload, request/promote/rollback/retry/cancel, watch, and the combined `deploy` flow. An optional Clack TUI selects projects and targets and confirms deploy/rollback/cancel. The selected `projectId` is saved locally and reused when `--project` is omitted; explicit flags and non-interactive CI behavior remain supported, with `--yes` bypassing confirmations. `deploy-targets configure --default` applies provider schema defaults and marks the target as default, automatic current-baseline handling supports reconfiguration, and a configured default is preferred during later selection.
 
 OS-protected refresh-token storage uses macOS Keychain, Linux Secret Service, or Windows DPAPI. Access tokens remain in memory. Custom issuers must match server-advertised metadata; remote URLs require HTTPS and only loopback development allows HTTP.
 
 ## 11. Verification and open gates
 
-Completed checks include 982 Core tests (contract/route/archive/outbox-lease, wiring, and current-workspace project-list contracts), frontend typecheck, production build, 32 UI tests, 97 PluraDash tests (including direct Supabase support-role lookups), 24 CLI tests (including project/TUI selection and saved-project reuse), `npm pack --dry-run`, install-from-tarball help/version smoke tests, and 159/159 relative documentation links. Wrangler accepted the generated Workflow binding and both queues; the API root returned 200 and the protected route returned 401 without a session.
+Latest App-topology checkpoint: **986/986 Core**, **33/33 root UI**, **102/102 PluraDash**, and **26/26 CLI** tests passed, alongside frontend typecheck, production build, **7/7** bundle checks at the owner-approved 4,100,000-byte total ceiling, **1/1** Playwright performance test, clean tarball installation/help/version, and **32/32** changed-document links. Vite `/projects` and Wrangler `/` returned HTTP 200; Wrangler accepted the generated Workflow binding and queues.
 
 Still open:
 
 - Apply the Core migration twice on disposable Postgres, exercise RLS/RPC behavior, verify the live Supabase support-role lookup, and configure least-privilege Cloudflare tokens; no local `psql` was available.
 - Deploy the Workflow to staging and prove real asset/version/deployment/readback behavior, retry/reconciliation, routes, retention, and version skew.
 - Smoke-test real-TTY TUI rendering/keyboard cancellation and OS credential stores on macOS/Linux/Windows, and run an authenticated CLI flow against a disposable tenant.
-- Free measured frontend headroom before adding the German approval queue; no approval UI was added in this slice.
+- Measure the remaining frontend headroom before adding the German approval queue; the total ceiling is now 4,100,000 bytes, while eager/lazy chunk ceilings are unchanged. No approval UI was added in this slice.
 - Complete production canary, legacy cutover rehearsal, and external npm publication. No package was published and no live Cloudflare mutation was performed.

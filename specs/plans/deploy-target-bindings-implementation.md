@@ -47,7 +47,7 @@ Except for the unwired Phase-0 adapter recorded in §13, the tables, routes, cla
 | Queue dispatch | Current queue hooks use `ctx.waitUntil()` and immediate `batch.ackAll()`. | Do not reuse this for deployment. Approval writes a transactional outbox row; a dedicated consumer uses per-message ack/retry and crash recovery. |
 | Plugin trust boundary | Plugin routes/hooks run in the Core Hono Worker and current PluraDash providers use shared admin credentials. | Same-isolate v1 deployment provides no workload or credential isolation. This risk requires explicit owner acceptance; untrusted producers require the future trustless architecture. |
 | Phase-0 adapter | `standardWorkersShared.ts` and `standardWorkersApiAdapter.ts` exist in PluraDash with 25/25 mocked tests passing; the adapter is unwired and caller-token-injected. | Reuse the adapter behind the public `pluracon-workers` definition and its namespaced implementation provider only after Core contracts, target policy, approval, and runner gates land. |
-| Frontend budget | The previously measured `dist/` was **3,999,978 / 4,000,000 bytes**, leaving 22 bytes. | Re-measure before UI work and free measured headroom; never raise the ceiling silently. |
+| Frontend budget | Latest measured `dist/` is **4,001,052 / 4,100,000 bytes** after an owner-approved total-only increase; eager/lazy ceilings are unchanged. | Re-measure before further UI work and keep any future ceiling change explicit and measured. |
 
 ## 3. Trust model — what v1 does and does not prove
 
@@ -887,7 +887,7 @@ Track active Worker count against current account limits and check version reten
 | **DT-13** | `pluracon-workers` same-isolate risk is explicit and time-bounded; other targets declare their topology | Owner sign-off, least-privilege token, no isolation claims; separate-isolate/secret brokering required for untrusted v2 |
 | **DT-14** | Legacy compile/deploy behavior does not regress | V1/v2 registry tests, receipt-v2 compatibility, GitHub non-regression suite, explicit reversible cutover |
 | **DT-15** | Deployment claims match Cloudflare's propagation model | Active-list readback, independent trigger checks, optional live version signal, version-skew tests; no HTTP-200-only success |
-| **DT-16** | Frontend bundle budget is respected | Re-measure and free headroom before lazy German review/status UI; enforce the existing 4,000,000-byte test |
+| **DT-16** | Frontend bundle budget is respected | Re-measure before lazy German review/status UI; enforce the owner-approved 4,100,000-byte total test and unchanged eager/lazy ceilings |
 | **DT-17** | Public target discovery never replaces server-side policy or namespace ownership | Core provides only the generic alias registry; providers register aliases/policies and namespaced implementations; CLI only lists/checks; unknown policies and target drift fail closed |
 
 ## 9. Implementation phases and exit gates
@@ -1022,7 +1022,7 @@ Run disposable staging across **two tenants, two projects, and D1 + R2 + secret 
 | Rollback/version reuse | Fresh approval and deployment ID; retained version, resources, and runtime policy must match or reupload is required |
 | Project deletion with history | Blocked; receipt/bundle/execution evidence is never cascade-deleted |
 | Same-isolate secret hygiene | Token/secrets/runtime descriptors never appear in queue payloads, logs, receipts, safe errors, or DTOs |
-| Legacy coexistence and frontend budget | Receipt-v2 GitHub flows remain green; DTO aliases work; frontend stays within 4,000,000 bytes |
+| Legacy coexistence and frontend budget | Receipt-v2 GitHub flows remain green; DTO aliases work; frontend stays within the explicit 4,100,000-byte total ceiling and unchanged chunk ceilings |
 | Live customer Worker | Assets/auth/tenant/D1/R2/secret behavior and active version are verified with zero Specy runtime roundtrips |
 
 ## 11. Rollout, rollback, observability, and future extensions
@@ -1127,8 +1127,9 @@ Run disposable staging across **two tenants, two projects, and D1 + R2 + secret 
 - `plugins/specy-cli/` initialized as its own git repository with `@specy/cli` 0.1.0, strict TypeScript, MIT license, README, isolated lockfile, and no Core imports.
 - First-run `--auth-issuer` configuration, OAuth+PKCE loopback login, OS-protected refresh-token storage, PAT exchange, target list/configure/check, compile/build/upload, request/promote/rollback/retry/cancel/watch, and combined `deploy`.
 - `project list`, `project configure`, and `project current` retrieve current-workspace projects, offer Clack project/target selection and deploy/rollback/cancel confirmations, and save/reuse `projectId` while preserving explicit flags and `--yes` bypass. `@clack/prompts` is an isolated CLI dependency.
+- `deploy-targets configure --default` applies provider schema defaults, marks the target as default, automatically supplies the current baseline on reconfiguration, and prefers that default during later selection. Unconfigured targets remain selectable for configuration, and compatibility errors include readiness and Node-version reasons.
 - `npm pack --dry-run` and install-from-tarball `specy --help` / `specy --version` smoke tests pass. Nothing was published externally.
 
-**Verification completed:** 982 Core tests (including outbox lease recovery and current-workspace project listing), frontend typecheck, production build, 32 UI tests, 97 PluraDash tests, 24 CLI tests (including project/TUI selection and saved-project reuse), migration-order tests, archive/streaming tests, BIPS tests, `npm pack --dry-run`, tarball installation, 159/159 documentation links, and Wrangler API startup with the generated Workflow binding and both queues. Root probe returned 200; unauthenticated deploy-target probe returned 401.
+**Latest App-topology checkpoint:** 986 Core tests, frontend typecheck, production build, 33 root UI tests, 102 PluraDash tests, 26 CLI tests, migration-order/archive/BIPS tests, **7/7** bundle checks at 4,100,000 bytes, **1/1** Playwright performance test, actual pack plus clean tarball installation/help/version, 32/32 changed-document links, and Vite/Wrangler startup with HTTP 200 root probes. Wrangler accepted the generated Workflow binding and both queues.
 
 **Still gated before calling the plan complete:** disposable-Postgres migration/RPC and live Supabase support-role verification (no local `psql` available), least-privilege Cloudflare tokens and live Workflow staging, real-TTY TUI keyboard/cancel and OS credential-store smoke tests on every supported OS, authenticated disposable-tenant CLI flow, measured frontend headroom and German approval UI, production canary/legacy cutover, and external npm publication. No live migration, Cloudflare mutation, or external publish was performed.

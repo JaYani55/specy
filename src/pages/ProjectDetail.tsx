@@ -56,9 +56,9 @@ export default function ProjectDetail() {
   useEffect(() => { void refresh(); }, [refresh]);
 
   useEffect(() => {
-    if (!loading && window.location.hash === '#project-delete') {
-      document.getElementById('project-delete')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    if (loading) return;
+    const id = window.location.hash.slice(1);
+    if (id) document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, [loading]);
 
   const run = async (action: () => Promise<unknown>, success: string, reload = true) => {
@@ -155,13 +155,6 @@ export default function ProjectDetail() {
             </table>
             {resources.bindings.length === 0 && <p className="py-4 text-sm text-slate-500">Keine Ressourcen verknüpft.</p>}
           </div>
-        </section>
-      )}
-
-      {capabilities.resourcesRead && resources.deployTargets.length > 0 && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <h2 className="text-lg font-semibold">Deploy-Ziele</h2>
-          <ul className="mt-4 space-y-3">{resources.deployTargets.map((target) => <li key={target.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 p-3 dark:border-slate-800"><span className="font-medium">{target.deployTargetKey}</span><span className="text-sm text-slate-500">{target.status}{target.isDefault ? ' · Standard' : ''}</span></li>)}</ul>
         </section>
       )}
 

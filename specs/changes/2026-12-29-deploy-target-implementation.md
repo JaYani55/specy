@@ -98,7 +98,7 @@ This is **not** marked plan-complete. Live Postgres/RPC and Supabase support-rol
 - `npm run build` — passed, including prebuild registry/hook lint and frontend typecheck.
 - `npm run test:ui` — **32/32 passed**.
 - PluraDash Vitest suite — **97/97 passed**.
-- CLI `npm test` — **24/24 passed**, including real loopback OAuth+PKCE, project/TUI selection, saved-project reuse, and Windows DPAPI.
+- CLI `npm test` — **26/26 passed**, including real loopback OAuth+PKCE, project/TUI selection, default-target configuration, saved-project reuse, and Windows DPAPI.
 - `npm run pack:dry` and install-from-tarball `specy --help` / `specy --version` — passed.
 - `node scripts/ensure-registry.mjs` — registry rebuilt; hook lint passed for 33 targets.
 - `npm run dev:api` — started successfully; Wrangler accepted the generated Workflow binding and both queues. Root probe returned 200; unauthenticated deploy-target probe returned 401.
@@ -109,7 +109,8 @@ This is **not** marked plan-complete. Live Postgres/RPC and Supabase support-rol
 - `api/routes/projects.ts` and `tests/projectConfigure.test.mjs` — add and verify `GET /api/projects`, limited to the caller’s current workspace through the existing authorized project service; no cross-tenant admin listing or migration.
 - `plugins/specy-cli/src/projects.ts` and `src/tui.ts` — add paginated project retrieval with an explicit 500-entry cap and Clack select/confirm/spinner adapters.
 - `plugins/specy-cli/src/cli.ts`, `config.ts`, `types.ts`, `runtime.ts`, `targets.ts`, and `index.ts` — add `project list`, `project configure`, and `project current`; save and reuse `projectId`; preserve explicit flag overrides; add interactive target selection and deploy/rollback/cancel confirmations with `--yes` bypass.
-- `plugins/specy-cli/tests/projects.test.mjs` — cover pagination, selection, saved-project reuse, explicit overrides, non-interactive errors, target selection, confirmations, and config normalization.
+- `plugins/specy-cli/src/targets.ts`, `src/cli.ts`, `src/types.ts`, `api/lib/deployExecutionEngine.ts`, and `plugins/pluradash/api/deploy/pluraconWorkersTarget.ts` — add default-target metadata and preference, configuration of unconfigured targets with `--default`, automatic current-baseline handling, and detailed readiness/Node-version errors.
+- `plugins/specy-cli/tests/projects.test.mjs` — cover pagination, selection, saved-project reuse, explicit overrides, non-interactive errors, target selection, confirmations, default-target configuration, and config normalization.
 - `plugins/specy-cli/package.json` and `package-lock.json` — add the isolated `@clack/prompts` runtime dependency.
 - Impact: additive current-workspace API and local CLI config only; no database migration, new authorization path, or removal of flag-driven CI commands. Real-TTY rendering and keyboard/cancel flows remain external verification steps.
 

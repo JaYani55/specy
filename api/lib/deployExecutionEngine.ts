@@ -96,6 +96,7 @@ export interface TargetReadiness {
   readiness: 'ready' | 'configuration-required' | 'incompatible' | 'denied';
   safeReason?: string;
   targetBaselineHash?: string;
+  isDefault?: boolean;
   requiredCapabilities: string[];
   requiredClaims: Array<{ name: string; equals?: unknown; contains?: unknown }>;
   uploadLimits: Record<string, number>;

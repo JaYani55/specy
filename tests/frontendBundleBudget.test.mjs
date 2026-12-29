@@ -45,8 +45,12 @@ const BUDGETS = {
    *  The PluraDash flowchart adds 198,202 bytes in two lazy chunks (180,061
    *  canvas + 18,141 page/list); the eager chunk is 1,118,234 bytes and remains
    *  below its existing ceiling. No layout engine was added. A dedicated lazy
-   *  flowchart ceiling below prevents unreviewed growth in this feature. */
-  totalJs: 4_000_000,
+   *  flowchart ceiling below prevents unreviewed growth in this feature.
+   *  2026-12-29: raised 4,000,000 → 4,100,000 with owner approval — measured
+   *  total 4,001,052 bytes after project Apps isolate/container topology and
+   *  lightweight deploy-target management. The eager chunk remains 1,125,498
+   *  bytes and the largest lazy chunk 558,175 bytes; no split boundary was lost. */
+  totalJs: 4_100_000,
   /** Largest single eager chunk (index-*.js = main/auth shell + shared UI + plugin registry contribution). Measured: 1,049 KB. */
   mainChunk: 1_150_000,
   /** Largest lazy chunk. Measured: PageBuilderPage 559 KB (Tiptap/dnd-kit cluster). */

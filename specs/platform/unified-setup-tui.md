@@ -247,7 +247,7 @@ bypass RLS — no user-facing write policies).
 | `core` | `edge_functions` | `send_email`, `deliver_webhooks` (outbound webhook queue, see [`webhooks.md`](webhooks.md)), `deployed` | setup / cf-update |
 | `core` | `auth_hook` | `custom_access_token_hook` | migrate / cf-update (`registerAuthHook`) |
 | `plugin` | `code` | *(single row)* `code` | install / update |
-| `plugin` | `migrations` | `001_create_pluradash_schema.sql`, `045_edge_db_retain.sql` | install / update / `state:recheck --sync` |
+| `plugin` | `migrations` | `001_create_pluradash_schema.sql`, `045_edge_db_retain.sql`, `047_workspace_repo_app_kinds.sql` | install / update / `state:recheck --sync` |
 | `plugin` | `deploy_targets` | `pluracon-workers` (public alias) | provider registration / `state:recheck --sync` after provider confirmation |
 | `plugin` | `bindings` | `sms-notifications`, `durable-execution-runner` (Workflow purposes) | provision / install |
 | `plugin` | `claims` | `<plugin id>` (top-level JWT key) | install (claims registry) |

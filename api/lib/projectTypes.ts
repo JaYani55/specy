@@ -99,6 +99,7 @@ export interface SafeProviderLifecycleResourceDto {
   pluginId: string;
   providerResourceId: string;
   resourceKind: 'binding' | 'deploy_target';
+  appKind?: 'isolate' | 'container';
   label: string;
   status: 'active' | 'unassigned' | 'pending' | 'deleting' | 'deleted' | 'unknown';
   projectId: string | null;
@@ -114,6 +115,7 @@ export function toSafeProviderLifecycleResource(
     pluginId: resource.pluginId,
     providerResourceId: resource.providerResourceId,
     resourceKind: resource.resourceKind,
+    ...(resource.appKind ? { appKind: resource.appKind } : {}),
     label: resource.label,
     status: resource.status,
     projectId: resource.projectId ?? null,
@@ -172,6 +174,7 @@ export interface ProviderLifecycleDtoRow {
   pluginId: string;
   providerResourceId: string;
   resourceKind: 'binding' | 'deploy_target';
+  appKind?: 'isolate' | 'container';
   label: string;
   status: 'active' | 'unassigned' | 'pending' | 'deleting' | 'deleted' | 'unknown';
   projectId?: string | null;

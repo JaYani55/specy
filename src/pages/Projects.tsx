@@ -177,7 +177,7 @@ export default function Projects() {
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {result.rows.map((project) => (
             <article key={project.id} className="rounded-2xl border border-slate-200 bg-white p-5 transition hover:border-slate-400 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-600">
-              <Link to={`/projects/${project.id}`} className="block">
+              <Link to={`/projects/${project.id}#apps`} className="block">
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h2 className="font-semibold text-slate-900 dark:text-slate-100">{project.name}</h2>
@@ -186,12 +186,14 @@ export default function Projects() {
                   <Badge variant={project.status === 'active' ? 'default' : 'secondary'}>{project.status === 'active' ? 'Aktiv' : 'Archiviert'}</Badge>
                 </div>
                 {project.counts && (
-                  <dl className="mt-5 grid grid-cols-3 gap-3 text-xs text-slate-500">
+                  <dl className="mt-5 grid grid-cols-2 gap-3 text-xs text-slate-500 md:grid-cols-4">
                     <div><dt>Seiten</dt><dd className="mt-1 text-lg font-medium text-slate-900 dark:text-slate-100">{project.counts.pages}</dd></div>
                     <div><dt>Objekte</dt><dd className="mt-1 text-lg font-medium text-slate-900 dark:text-slate-100">{project.counts.objects}</dd></div>
                     <div><dt>Bindungen</dt><dd className="mt-1 text-lg font-medium text-slate-900 dark:text-slate-100">{project.counts.bindings}</dd></div>
+                    <div><dt>Deploy-Ziele</dt><dd className="mt-1 text-lg font-medium text-slate-900 dark:text-slate-100">{project.counts.deployTargets}</dd></div>
                   </dl>
                 )}
+                <span className="mt-4 inline-block text-xs underline">Apps & Deploy-Ziele</span>
               </Link>
               {project.capabilities.admin && project.status === 'archived' && (
                 <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">

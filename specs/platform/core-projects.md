@@ -1,7 +1,7 @@
 # Core Projects, Content Scope & Resource Lifecycle
 
 **Status:** implemented in development on 2026-12-27; live migration and external rollout gates remain open  
-**Plan:** [`../plans/core-projects-resource-access.md`](../plans/core-projects-resource-access.md)
+**Plan:** [`../plans/plans-archive/core-projects-resource-access.md`](../plans/plans-archive/core-projects-resource-access.md)
 
 ## 1. Purpose and boundaries
 
@@ -262,7 +262,7 @@ this development implementation.
 
 **Status:** code phases implemented; live staging and production rollout gates
 remain open. D1–D7 are confirmed in
-[`../plans/project-edge-cloud-content-lifecycle.md`](../plans/project-edge-cloud-content-lifecycle.md).
+[`../plans/plans-archive/project-edge-cloud-content-lifecycle.md`](../plans/plans-archive/project-edge-cloud-content-lifecycle.md).
 
 ### Deletion and provider lifecycle
 
@@ -321,12 +321,37 @@ remain open. D1–D7 are confirmed in
   products and registration links; project deletion applies the chosen share,
   reassign or delete disposition to registration pairs as well.
 
+### Apps and deploy-target management in the project UI
+
+- Project cards show the deploy-target count and link to the project’s **Apps & Deploy-Ziele** section. PluraDash owns the vendor-specific project section; Core remains provider-neutral and introduces no third `resourceKind` besides `binding` and `deploy_target`.
+- Assigned PluraDash Apps appear with **Isolate** or **Container** classification in the lazy project section, bindings canvas, accessible list and inspector. Generic lifecycle DTOs preserve optional `appKind` metadata. Missing legacy values default to `isolate`.
+- Active projects with `resourcesManage` can add a deploy target through the PluraDash project section; read-only callers do not see the mutation. Existing targets show status and default state. `isDefault` is selection metadata only and does not change authorization.
+- `PUT /api/projects/:projectId/deploy-targets/:publicTargetKey` uses the existing target’s baseline when `expectedBaselineHash` is omitted and reuses its ID. The restricted RPC still rechecks the expected baseline, so the server fallback does not bypass drift protection.
+
+### Content-assignment trigger repair runbook
+
+SQLSTATE `42703` with `content_assignment_migration_required` means the live `validate_core_content_project_scope()` definition is older than migration `202612280005`; it is not caused by selecting multiple resources. The current migration reads table-specific fields through `to_jsonb(NEW/OLD)` so PL/pgSQL does not validate nonexistent record fields while preparing another table’s branch.
+
+With a Supabase PAT configured for the affected environment, replay the idempotent migration rather than creating a duplicate repair migration:
+
+```bash
+npm run migrations -- --replay 202612280005_fix_content_scope_trigger_fields.sql
+```
+
+Then rerun the assignment and the live diagnostic:
+
+```bash
+npm run test:postgres -- projectContentAssignment
+```
+
+The expected diagnostic result is `success_rolled_back` with `codeVersion.jsonScopeTrigger: true` and unchanged before/after content state. Do not replay `202612280004` as a rollback; its older trigger definition reintroduces the record-field bug. No live replay or diagnostic was performed by the coding agent.
+
 ### Edge-Cloud and topology
 
 PluraDash owns Edge-Cloud registry/UI/mount implementations. Project sections
 show registered-unbound and bound buckets, per-bucket usage, bind/detach/
-reassign/delete actions and Edge-Cloud labels. Graph DTO version 3 adds safe
-assigned-content nodes below their project, alongside bindings and before deploy
-targets; it never adds unassigned workspace content or invents content/binding
-relations. Canvas and accessible list have parity, unassigned resources remain
+reassign/delete actions and Edge-Cloud labels. Graph DTO version 4 adds safe
+assigned-content and App nodes below their project, alongside bindings and before
+deploy targets; it never adds unassigned workspace content or invents
+content/binding relations. Canvas and accessible list have parity, unassigned resources remain
 in a separate tray, and the client normalizes version-2 DTOs during rollout.

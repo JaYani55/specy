@@ -61,7 +61,7 @@ CI uses an existing Specy PAT through `SPECY_TOKEN` or stdin. The CLI calls `POS
 | `project configure` | Retrieves available projects, opens the interactive selector, and saves the selected `projectId` locally. `--project <id>` validates and saves directly without a prompt. |
 | `project current` | Prints the locally saved `projectId` without making an API request. |
 | `deploy-targets list` | `GET /api/projects/:projectId/deploy-targets/available`; prints public aliases, readiness, requirements, engine kind/RPC version, and upload limits. |
-| `deploy-targets configure` | `PUT /api/projects/:projectId/deploy-targets/:publicTargetKey` with JSON config, optional expected baseline, and idempotency key. |
+| `deploy-targets configure` | `PUT /api/projects/:projectId/deploy-targets/:publicTargetKey` with JSON config, automatic current baseline, and idempotency key. `--default` applies provider schema defaults and marks the target as default; interactive configuration can select an unconfigured target. |
 | `deploy-targets check` | Validates local Node 22, CLI protocol, engine contract/capabilities, readiness, and upload limits. Never authorizes deployment. |
 | `compile` | `POST /api/projects/:projectId/deploy`; writes only validated compiler-owned files and canonical read-only `specy.bindings.json`. |
 | `build` | Verifies exact pins and lockfile, runs `npm ci --ignore-scripts` and fixed `npm run build` with an allowlisted child environment. `--update-lockfile` is explicit. |
@@ -80,7 +80,7 @@ Exactly one operation selector is accepted per execution-creation request. `targ
 
 The TUI is an optional interactive layer over the same HTTP contracts; it is not a separate authorization path. `project configure` lists active projects in the current workspace, lets the user select one, and saves `projectId` in the local CLI config. Later commands use that ID when `--project` is omitted. Explicit `--project` always wins for one invocation and does not overwrite the saved selection. If no ID is saved, interactive commands open the selector; non-TTY/CI shells return `project_id_required` with flag instructions.
 
-The same TUI selects among multiple compatible deploy targets and confirms `deploy`, `rollback`, and `cancel`. `--yes` bypasses confirmation. Flags remain authoritative in CI and non-interactive shells. Project listing is capped at 500 entries with an explicit error rather than silent truncation.
+The same TUI selects among multiple compatible deploy targets and confirms `deploy`, `rollback`, and `cancel`. A target marked `isDefault` is preferred automatically. `--yes` bypasses confirmation. `deploy-targets configure --default` applies provider schema defaults and marks the target as default; reconfiguration supplies the current baseline automatically. Compatibility errors include the actual readiness and Node-version reasons. Flags remain authoritative in CI and non-interactive shells. Project listing is capped at 500 entries with an explicit error rather than silent truncation.
 
 ## 5. Archive limits
 
@@ -89,7 +89,7 @@ Local preflight and Core enforcement use the same maximums: 40 MiB total request
 ## 6. Verification
 
 - `npm run typecheck`
-- `npm test` — 24 tests covering URLs, real loopback OAuth+PKCE, PAT exchange, target/project selection, saved-project reuse, compile paths, build isolation, archives, selectors, confirmations, and watch behavior; includes a real Windows DPAPI round-trip on Windows
+- `npm test` — 26 tests covering URLs, real loopback OAuth+PKCE, PAT exchange, target/project selection, default-target configuration, saved-project reuse, compile paths, build isolation, archives, selectors, confirmations, and watch behavior; includes a real Windows DPAPI round-trip on Windows
 - `npm run pack:dry`
 - Install-from-tarball smoke test: `specy --help` and `specy --version`
 

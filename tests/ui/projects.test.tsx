@@ -284,3 +284,11 @@ describe('ProjectDetail', () => {
     await waitFor(() => expect(mocks.verifyProjectBinding).toHaveBeenCalledWith('project-1', 'binding-1'));
   });
 });
+
+describe('Project resource links', () => {
+  it('links project cards to apps and deploy-target management', async () => {
+    render(<MemoryRouter><Projects /></MemoryRouter>);
+    expect(await screen.findByText('Website')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Apps & Deploy-Ziele/ })).toHaveAttribute('href', '/projects/project-1#apps');
+  });
+});

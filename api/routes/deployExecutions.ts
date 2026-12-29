@@ -617,6 +617,7 @@ deployExecutions.put('/projects/:projectId/deploy-targets/:publicTargetKey', asy
     const provider = await requireDeployTargetProvider(alias.providerKey);
     const targetConfig = provider.targetConfigSchema.parse(input.targetConfig ?? {});
     const store = new SupabaseDeployExecutionStore(c.env);
+    const existing = await store.getTargetByAlias(authorized.project.id, alias.publicAlias);
     const candidate: CandidateExecution = {
       executionId: crypto.randomUUID(), generation: 1, publicTargetKey: alias.publicAlias,
       bundleRef: 'configuration', bundleHash: alias.targetBaselineHash, sourceHash: alias.targetBaselineHash,
@@ -633,7 +634,7 @@ deployExecutions.put('/projects/:projectId/deploy-targets/:publicTargetKey', asy
     }
     await syncDeployTargetAliases(c.env);
     const target = await store.configureTarget({
-      id: typeof input.id === 'string' ? input.id : crypto.randomUUID(),
+      id: existing?.id ?? crypto.randomUUID(),
       tenantId: authorized.project.tenant_id,
       projectId: authorized.project.id,
       publicTargetKey: alias.publicAlias,
@@ -642,7 +643,9 @@ deployExecutions.put('/projects/:projectId/deploy-targets/:publicTargetKey', asy
       targetBaselineHash: alias.targetBaselineHash,
       status: input.status === 'disabled' ? 'disabled' : 'ready',
       isDefault: input.isDefault === true,
-      ...(typeof input.expectedBaselineHash === 'string' ? { expectedBaselineHash: input.expectedBaselineHash } : {}),
+      expectedBaselineHash: typeof input.expectedBaselineHash === 'string'
+        ? input.expectedBaselineHash
+        : existing?.targetBaselineHash,
     } as DeployTargetConfigRecord & { expectedBaselineHash?: string });
     return safeTarget(target);
   });

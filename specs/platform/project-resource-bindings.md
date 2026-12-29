@@ -4,7 +4,7 @@
 
 Provider-agnostic resource bindings for customer projects, a super-admin
 operations overview, and the PluraDash D1/GitHub implementations. Design and
-code-audit history: [`../plans/project-resource-bindings.md`](../plans/project-resource-bindings.md).
+code-audit history: [`../plans/plans-archive/project-resource-bindings.md`](../plans/plans-archive/project-resource-bindings.md).
 
 ## 1. Boundary with BIPS
 
@@ -189,6 +189,18 @@ repo/project labels. `githubBindingAdmin.ts` adds:
 
 Assignment preserves an existing baseline. Unassignment disables the target and
 terminally detaches its bindings before repository cleanup.
+
+Plugin migration `047_workspace_repo_app_kinds.sql` and its matching
+downmigration add `pluradash.workspace_repos.app_kind`, constrained to
+`isolate` or `container`; existing and legacy rows default to `isolate`. Graph
+v4 exposes this as optional `appKind` metadata on assigned and unassigned Apps,
+and the canvas, accessible list, inspector and lazy project section render the
+classification. Core lifecycle DTOs preserve the same generic metadata without
+adding an `app` resource kind.
+
+**Runtime boundary:** `pluracon-workers` currently deploys **isolates only**.
+`container` is an important topology classification, not a claim that a
+container runtime, engine or deployment path exists.
 
 ## 7. Manifest and artifact compilation
 

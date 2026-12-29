@@ -60,6 +60,7 @@ export interface ProviderLifecycleResource {
   tenantId: string;
   providerResourceId: string;
   resourceKind: 'binding' | 'deploy_target';
+  appKind?: 'isolate' | 'container';
   label: string;
   status: 'active' | 'unassigned' | 'pending' | 'deleting' | 'deleted' | 'unknown';
   projectId?: string | null;
