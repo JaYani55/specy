@@ -33,9 +33,19 @@ export function projectContentAssignmentError(error: unknown): BindingValidation
       'content_assignment_migration_required',
     );
   }
-  if (code === '42703' || normalized.includes('has no field')) {
+  if (code === '22P02' && normalized.includes('invalid input syntax for type uuid')) {
     return new BindingValidationError(
-      'Der Datenbank-Trigger passt nicht zum Inhaltsschema. Bitte Migration 202612280005 anwenden und die Zuweisung erneut versuchen.',
+      'Die Datenbank-Zuweisungsfunktion verwendet einen falschen ID-Typ. Bitte Migration 202612290002 anwenden und die Zuweisung erneut versuchen.',
+      503,
+      'content_assignment_migration_required',
+    );
+  }
+  if (code === '42703' || normalized.includes('has no field')) {
+    const batchRecord = normalized.includes('record "v_row"');
+    return new BindingValidationError(
+      batchRecord
+        ? 'Die Datenbank-Zuweisungsfunktion passt nicht zum Inhaltsschema. Bitte Migration 202612290002 anwenden und die Zuweisung erneut versuchen.'
+        : 'Der Datenbank-Trigger passt nicht zum Inhaltsschema. Bitte Migration 202612280005 anwenden und die Zuweisung erneut versuchen.',
       503,
       'content_assignment_migration_required',
     );
@@ -70,6 +80,13 @@ export function projectContentAssignmentError(error: unknown): BindingValidation
       'Registrierungslink und zugehöriges Formular wurden beide ausgewählt. Bitte wähle nur einen der beiden Einträge.',
       409,
       'content_assignment_duplicate_registration',
+    );
+  }
+  if (normalized.includes('incompatible page/schema references')) {
+    return new BindingValidationError(
+      'Seiten und ihr Schema müssen denselben Projektbezug haben. Bestätige die abhängigen Produktaggregate/Seiten in der Inhaltsübersicht, damit sie zusammen mit dem Schema zugewiesen werden.',
+      409,
+      'content_assignment_scope_conflict',
     );
   }
   if (code === '23503' || code === '23514'

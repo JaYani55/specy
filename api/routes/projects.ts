@@ -159,7 +159,7 @@ projects.post('/projects/:projectId/content-assignments', async (c) => {
   return respond(c, async () => {
     const input = await body(c);
     return assignProjectContentBatch(c.env, auth, c.req.param('projectId'), {
-      items: Array.isArray(input.items) ? input.items as Array<{ type: ProjectInventoryType; id: string; expectedUpdatedAt: string }> : [],
+      items: Array.isArray(input.items) ? input.items as Array<{ type: ProjectInventoryType; id: string; expectedUpdatedAt: string; includeDependencies?: boolean }> : [],
       targetProjectId: input.targetProjectId === undefined ? undefined : input.targetProjectId === null ? null : String(input.targetProjectId),
       reason: String(input.reason ?? ''),
     });

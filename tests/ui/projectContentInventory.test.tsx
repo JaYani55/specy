@@ -68,6 +68,7 @@ beforeEach(() => {
     eventPages: 0,
     schemas: 0,
     registrationAggregates: 0,
+    dependentPages: 0,
   });
   mocks.changed.mockResolvedValue(undefined);
   window.confirm = vi.fn(() => true);
@@ -139,6 +140,67 @@ describe('ProjectContentInventory', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Ausgewählte zuweisen (2)' }));
 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Bitte wähle nur einen der beiden Einträge');
+    expect(mocks.assign).not.toHaveBeenCalled();
+  });
+
+  it('confirms atomic product aggregate assignment', async () => {
+    const user = userEvent.setup();
+    const product = {
+      ...form,
+      id: 'product-1',
+      type: 'products' as const,
+      name: 'Produkt',
+      dependencyCount: 3,
+    };
+    mocks.list.mockResolvedValue({ rows: [product], total: 1 });
+    render(<ProjectContentInventory projectId="project-1" capabilities={capabilities} onChanged={mocks.changed} />);
+    const dialog = await openAvailable(user);
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Produkt auswählen' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Ausgewählte zuweisen (1)' }));
+
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('Produktaggregat inklusive abhängiger Seiten wird atomar zugewiesen'));
+    await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith('project-1', expect.objectContaining({
+      items: [{ type: 'products', id: 'product-1', expectedUpdatedAt: form.updatedAt }],
+    })));
+  });
+
+  it('includes schema dependencies only after explicit confirmation', async () => {
+    const user = userEvent.setup();
+    const schema = {
+      ...form,
+      id: 'schema-1',
+      type: 'page_schemas' as const,
+      name: 'Produktschema',
+      dependencyCount: 3,
+    };
+    mocks.list.mockResolvedValue({ rows: [schema], total: 1 });
+    render(<ProjectContentInventory projectId="project-1" capabilities={capabilities} onChanged={mocks.changed} />);
+    const dialog = await openAvailable(user);
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Produktschema auswählen' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Ausgewählte zuweisen (1)' }));
+
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('zusammen mit dem Schema atomar zugewiesen'));
+    await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith('project-1', expect.objectContaining({
+      items: [{ type: 'page_schemas', id: 'schema-1', expectedUpdatedAt: form.updatedAt, includeDependencies: true }],
+    })));
+  });
+
+  it('does not mutate or include dependencies when confirmation is cancelled', async () => {
+    const user = userEvent.setup();
+    const schema = {
+      ...form,
+      id: 'schema-1',
+      type: 'page_schemas' as const,
+      name: 'Produktschema',
+      dependencyCount: 3,
+    };
+    mocks.list.mockResolvedValue({ rows: [schema], total: 1 });
+    window.confirm = vi.fn(() => false);
+    render(<ProjectContentInventory projectId="project-1" capabilities={capabilities} onChanged={mocks.changed} />);
+    const dialog = await openAvailable(user);
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Produktschema auswählen' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Ausgewählte zuweisen (1)' }));
+
     expect(mocks.assign).not.toHaveBeenCalled();
   });
 

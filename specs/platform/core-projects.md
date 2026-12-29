@@ -314,6 +314,12 @@ remain open. D1–D7 are confirmed in
   and orphan forms remain supported. Generated objects remain source-controlled.
   Product assignment atomically moves the canonical page, generated object,
   linked event pages and exclusively owned schemas, then revalidates references.
+  A page-schema item may set `includeDependencies: true` only after explicit
+  confirmation. The RPC then moves dependent product aggregates and plain pages
+  together with the schema in one transaction (maximum 250 referencing pages),
+  defers selected-schema/final validation to the outer batch, and returns
+  `dependentPages`. Without that flag, incompatible schema-only assignment stays
+  blocked; other-project pages are never moved implicitly.
 - `ProjectContentInventory` shows **assigned content only** under
   **Projektinhalte**. **Nicht zugewiesene Workspace-Inhalte** opens in a separate
   dialog with type tabs, search, selection, dependency warnings and pagination.
@@ -328,23 +334,30 @@ remain open. D1–D7 are confirmed in
 - Active projects with `resourcesManage` can add a deploy target through the PluraDash project section; read-only callers do not see the mutation. Existing targets show status and default state. `isDefault` is selection metadata only and does not change authorization.
 - `PUT /api/projects/:projectId/deploy-targets/:publicTargetKey` uses the existing target’s baseline when `expectedBaselineHash` is omitted and reuses its ID. The restricted RPC still rechecks the expected baseline, so the server fallback does not bypass drift protection.
 
-### Content-assignment trigger repair runbook
+### Content-assignment repair runbook
 
-SQLSTATE `42703` with `content_assignment_migration_required` means the live `validate_core_content_project_scope()` definition is older than migration `202612280005`; it is not caused by selecting multiple resources. The current migration reads table-specific fields through `to_jsonb(NEW/OLD)` so PL/pgSQL does not validate nonexistent record fields while preparing another table’s branch.
+The 2026-12-29 live diagnostics confirmed two independent defects:
 
-With a Supabase PAT configured for the affected environment, replay the idempotent migration rather than creating a duplicate repair migration:
+- SQLSTATE `22P02` (`invalid input syntax for type uuid`) came from casting the **integer** `objects.source_product_id` to UUID during product-object synchronization.
+- SQLSTATE `42703` with `record "v_row" has no field "source_product_id"` came from the batch RPC’s generic record, not from the already-installed JSON trigger. `record "new"` errors still refer to the older trigger fixed by `202612280005`.
 
-```bash
-npm run migrations -- --replay 202612280005_fix_content_scope_trigger_fields.sql
-```
-
-Then rerun the assignment and the live diagnostic:
+Migration `202612290002_fix_content_assignment_record_types.sql` canonically replaces both affected functions: it preserves the JSON trigger fix, uses an integer product-source ID, and reads generic row fields through `to_jsonb(v_row)`. With a Supabase PAT and explicit approval for the affected environment, replay that migration:
 
 ```bash
-npm run test:postgres -- projectContentAssignment
+npm run migrations -- --replay 202612290002_fix_content_assignment_record_types.sql
 ```
 
-The expected diagnostic result is `success_rolled_back` with `codeVersion.jsonScopeTrigger: true` and unchanged before/after content state. Do not replay `202612280004` as a rollback; its older trigger definition reintroduces the record-field bug. No live replay or diagnostic was performed by the coding agent.
+Do **not** replay `202612280004` or only `202612280005`; the former reintroduces the record-field bug and the latter retains the integer/UUID cast error.
+
+Before retrying the exact reported payloads, the affected diagnostic workspace can run its rollback-safe report and fix preview:
+
+```bash
+npm run test:postgres -- projectContentAssignmentReport
+```
+
+The preview must show `success_rolled_back` for the three products and for the original schema request with `includeDependencies: true`, with unchanged content and function definitions. The expanded result must report three product aggregates, three dependent pages and one updated schema. The exact diagnostic uses optimistic timestamps, so do not rerun it after the content has changed.
+
+**Atomic dependency handling:** the reported schema is referenced by the three reported product pages. After explicit confirmation, the inventory sends `includeDependencies: true`; the RPC moves those product aggregates/pages and the schema in one all-or-nothing transaction. No manual retry order is required. Omitting the flag preserves the existing `content_assignment_scope_conflict` protection, and cancelling the confirmation sends no mutation.
 
 ### Edge-Cloud and topology
 

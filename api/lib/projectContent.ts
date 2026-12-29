@@ -275,7 +275,7 @@ export async function assignProjectContentBatch(
   auth: VerifiedAuthSession,
   projectId: string,
   input: {
-    items: Array<{ type: ProjectInventoryType; id: string; expectedUpdatedAt: string }>;
+    items: Array<{ type: ProjectInventoryType; id: string; expectedUpdatedAt: string; includeDependencies?: boolean }>;
     targetProjectId?: string | null;
     reason: string;
   },
@@ -289,13 +289,16 @@ export async function assignProjectContentBatch(
     throw new BindingValidationError('Zwischen 1 und 25 Inhalte sind erforderlich.', 422, 'invalid_content_batch');
   }
   const items = input.items.map((item) => {
-    if (!TYPES.has(item.type) || !isUuid(item.id)) {
+    if (!TYPES.has(item.type) || !isUuid(item.id)
+      || (item.includeDependencies !== undefined && typeof item.includeDependencies !== 'boolean')
+      || (item.includeDependencies === true && item.type !== 'page_schemas')) {
       throw new BindingValidationError('Ungültiger Inhaltseintrag.', 422, 'invalid_content_item');
     }
     return {
       type: item.type,
       id: item.id,
       expectedUpdatedAt: assertSafeText(item.expectedUpdatedAt, 'expectedUpdatedAt', 40),
+      ...(item.includeDependencies === true ? { includeDependencies: true } : {}),
     };
   });
   const admin = await createSupabaseAdminClient(env);
@@ -307,9 +310,10 @@ export async function assignProjectContentBatch(
     p_reason: assertSafeText(input.reason, 'reason'),
   });
   if (error) {
-    const code = typeof error === 'object' && error && 'code' in error ? String(error.code) : 'unknown';
-    console.error('[project-content] assignment failed', { code });
-    throw projectContentAssignmentError(error);
+    const sqlstate = typeof error === 'object' && error && 'code' in error ? String(error.code) : 'unknown';
+    const mapped = projectContentAssignmentError(error);
+    console.error('[project-content] assignment failed', { sqlstate, code: mapped.code });
+    throw mapped;
   }
   const result = (data ?? {}) as Record<string, unknown>;
   return {
@@ -318,6 +322,7 @@ export async function assignProjectContentBatch(
     eventPages: Number(result.eventPages ?? 0),
     schemas: Number(result.schemas ?? 0),
     registrationAggregates: Number(result.registrationAggregates ?? 0),
+    dependentPages: Number(result.dependentPages ?? 0),
   };
 }
 

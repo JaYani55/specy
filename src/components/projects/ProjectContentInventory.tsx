@@ -106,19 +106,29 @@ function InventoryPanel({
       return;
     }
     const dependentItems = items.reduce((total, item) => total + item.dependencyCount, 0);
-    if (dependentItems > 0 && !window.confirm(
-      `${items.length} Inhalte mit ${dependentItems} abhängigen Elementen zuweisen? Alle Abhängigkeiten werden gemeinsam geprüft.`,
-    )) return;
+    const schemaDependency = items.some((item) => item.type === 'page_schemas');
+    const productDependency = items.some((item) => item.type === 'products');
+    const dependencyMessage = schemaDependency
+      ? `${items.length} Inhalte mit ${dependentItems} abhängigen Elementen zuweisen? Die abhängigen Produktaggregate/Seiten werden zusammen mit dem Schema atomar zugewiesen.`
+      : productDependency
+        ? `${items.length} Inhalte mit ${dependentItems} abhängigen Elementen zuweisen? Das Produktaggregat inklusive abhängiger Seiten wird atomar zugewiesen.`
+        : `${items.length} Inhalte mit ${dependentItems} abhängigen Elementen zuweisen? Alle Abhängigkeiten werden gemeinsam geprüft.`;
+    if (dependentItems > 0 && !window.confirm(dependencyMessage)) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const result = await assignProjectContentBatch(projectId, {
-        items: items.map((item) => ({ type: item.type, id: item.id, expectedUpdatedAt: item.updatedAt })),
+        items: items.map((item) => ({
+          type: item.type,
+          id: item.id,
+          expectedUpdatedAt: item.updatedAt,
+          ...(item.type === 'page_schemas' && item.dependencyCount > 0 ? { includeDependencies: true } : {}),
+        })),
         targetProjectId,
         reason: targetProjectId ? 'Projektzuweisung über die Inhaltsübersicht.' : 'Workspace-weite Freigabe über die Inhaltsübersicht.',
       });
-      setNotice(`Zuweisung gespeichert: ${result.updatedItems} Inhalte, ${result.productAggregates} Produktaggregate, ${result.eventPages} Ereignisseiten, ${result.schemas} Schemas, ${result.registrationAggregates ?? 0} Registrierungen.`);
+      setNotice(`Zuweisung gespeichert: ${result.updatedItems} Inhalte, ${result.productAggregates} Produktaggregate, ${result.eventPages} Ereignisseiten, ${result.schemas} Schemas, ${result.dependentPages ?? 0} abhängige Seiten, ${result.registrationAggregates ?? 0} Registrierungen.`);
       await onChanged();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Zuweisung fehlgeschlagen.');

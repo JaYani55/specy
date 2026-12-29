@@ -241,6 +241,7 @@ export interface ProjectContentAssignmentResult {
   eventPages: number;
   schemas: number;
   registrationAggregates: number;
+  dependentPages: number;
 }
 
 /** Safe service-role projection for the authorized bindings-topology read. */

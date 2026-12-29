@@ -83,7 +83,7 @@ export async function listProjectContentInventory(projectId: string, input: {
 }
 
 export async function assignProjectContentBatch(projectId: string, input: {
-  items: Array<{ type: ProjectInventoryType; id: string; expectedUpdatedAt: string }>;
+  items: Array<{ type: ProjectInventoryType; id: string; expectedUpdatedAt: string; includeDependencies?: boolean }>;
   targetProjectId?: string | null;
   reason: string;
 }): Promise<ProjectContentAssignmentResult> {
