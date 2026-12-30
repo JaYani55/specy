@@ -1255,6 +1255,16 @@ Verify the following surfaces:
 
 ---
 
+## Outbox and Storage Trigger Execution (202612300003)
+
+`edge_sync_outbox` intentionally exposes SELECT-only policies. Event trigger functions must therefore run as `SECURITY DEFINER`; otherwise a dashboard user's blog or schema write attempts the outbox INSERT as that user and fails RLS. Migration `202612300003_outbox_trigger_rls_fix.sql` applies this to entity, grant, schema, policy, and sub-tenant-purge producers without replacing their latest project-aware bodies.
+
+Direct INSERT/UPDATE/DELETE on the outbox is revoked from `anon` and `authenticated`. `claim_edge_sync_outbox` and `mark_edge_sync_outbox_sent` remain `SECURITY INVOKER` and are executable only by `service_role`, preserving the Worker-only drain boundary.
+
+The same correction applies to `sync_tenant_storage_allocation_usage()`: owners may write their storage objects, but the usage trigger updates the admin-managed allocation counter as its owner. Existing tenant/user predicates and shared-quota behavior are unchanged. Product/event functions explicitly marked `SECURITY INVOKER` remain caller-scoped and were not broadened.
+
+---
+
 ## Known Residual Risks
 
 ### 1. Legacy Rows Without A Trustworthy Owner

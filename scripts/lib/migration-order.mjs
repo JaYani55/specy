@@ -412,6 +412,10 @@ export const MIGRATION_ORDER_CORE = [
   // Private, bounded 24-hour repository snapshots with R2 content and
   // service-role-only metadata. Must stay above the catalogue repair tail.
   '202612300002_repository_snapshots.sql',
+  // RLS correction: outbox/event and storage-usage triggers must not execute
+  // as the dashboard caller; drain RPCs remain service-role-only. Keep above
+  // the catalogue repair tail and preserve the latest function bodies.
+  '202612300003_outbox_trigger_rls_fix.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification
