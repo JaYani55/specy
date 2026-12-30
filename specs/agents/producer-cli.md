@@ -1,6 +1,6 @@
 # Producer CLI (`@specy/cli`)
 
-**Status:** Phases 1–4 implemented in development as `@specy/cli` **0.1.0 / protocol 1** on 2026-12-30. The package includes profiles, scoped credentials, verified navigation, unified Clack/JSON configuration, project bindings/templates, bounded snapshots, and resumable content sync alongside the existing producer flow. Its 57-test suite, real ConPTY parity, independent two-project templates, archive adversaries, and package dry-run pass. No version upgrade is planned; Phase 5 pilot and live rollout remain gated.
+**Status:** Phases 1–3 implemented in development as `@specy/cli` **0.1.0 / protocol 1**. The package includes profiles, scoped credentials, verified navigation, unified Clack/JSON configuration, project bindings/templates, archive validation, and resumable content sync alongside the existing producer flow. Its **58-test suite**, real ConPTY parity, independent two-project templates, archive adversaries, and package dry-run pass. **Phase 4 snapshot storage requires the Apps/Connections correction in Phase 4B before use.** No version upgrade is planned; Phase 5 pilot and live rollout remain gated.
 
 - Satellite: `plugins/specy-cli/` (separate `.git`, gitignored workspace convention)
 - Package: `@specy/cli` 0.1.0, Node.js 22, MIT (separate work)
@@ -9,7 +9,7 @@
 - Package guide: `plugins/specy-cli/README.md`
 - Change records: `plugins/specy-cli/specs/changes/2026-12-29-cli-initial-package.md`, `plugins/specy-cli/specs/changes/2026-12-30-cli-phase2-profiles-navigation.md`, and `plugins/specy-cli/specs/changes/2026-12-30-cli-phase3-4-bindings-repository-sync.md`
 - Related plan: [Project Control Center](../plans/repository-control-center-cli.md) — shared Core spine for Console/CLI, project grants, environment-separated repository sync, bindings/templates, and multi-user workflows
-- Implementation progress: **Phases 1–4 implemented in dev 2026-12-30** — Core access/Control Center/snapshots plus CLI profiles, bindings/templates, and repository sync. Phase 5 pilot, live migration/multi-tenant proof, other-OS checks, and clean Node 22 installation remain open. The package stays at 0.1.0.
+- Implementation progress: **Phases 1–3 implemented; Phase 4 storage correction required** — Core access/Control Center plus CLI profiles, bindings/templates, archive validation, and repository sync. Phase 4B must integrate PluraDash Apps and Connections before snapshot use. Phase 5 pilot, aggregate workflow, live migration/multi-tenant proof, other-OS checks, and clean Node 22 installation remain open. The package stays at 0.1.0.
 
 ## 1. Boundary
 
@@ -67,7 +67,7 @@ CI uses `SPECY_TOKEN`. PAT exchange calls `POST /api/tokens/session` with option
 | `access show/grant/revoke` | Reads effective Core capabilities and administers grants through Control Center routes. Mutations require interactive review or explicit non-interactive `--yes`. |
 | `bindings list/available/configure/verify` | Uses project-scoped Core and PluraDash Edge-DB/R2 routes. Configuration writes only the gitignored local resource mapping after confirmation. |
 | `templates list/show/apply` | Validates reusable JSON requirements and explicit binding maps, materializes independent target projects, and never copies instance IDs or credentials. |
-| `repo status/diff/pull/push/import-legacy` | Uses bounded 24-hour R2 snapshots, hash-checked extraction, three-way base state, reviewed rebase, and resumable per-item mutation reports. Legacy originals and root deploy artifacts remain untouched. |
+| `repo status/diff/pull/push/import-legacy` | Uses bounded 24-hour snapshots with hash-checked extraction, three-way base state, reviewed rebase, and resumable per-item mutation reports. **Storage destination requires Phase 4B App/Connection integration.** Legacy originals and root deploy artifacts remain untouched. |
 | `schemas list/pull/diff/create/update/push` | Synchronizes project schemas, attached specs, and frontend metadata with integer `expected_revision` and shared-spec authorization. |
 | `collections list/pull/create/update/push` | Ordinary pages only with explicit `--include-collections` and integer `expected_version`; aggregate pages remain on their reviewed aggregate workflow. |
 | `objects list/pull/create/update/push` | Project-assigned Objects with explicit `--include-objects`, `projectId` creation authorization, and integer `expected_version`. |
@@ -106,4 +106,4 @@ Local preflight and Core enforcement use the same maximums: 40 MiB total request
 - `npm run test:perf` — **1/1 passed** against the Terser production build. Bundle budgets pass at **3,976,478 bytes**, leaving **123,522 bytes** below the 4,100,000-byte owner ceiling; the operational total budget is ratcheted to 4,096,000 bytes.
 - `npm run pack:dry` — **103 files**, **109.3 kB packed / 548.2 kB unpacked**. Clean temporary tarball installation with `--ignore-scripts` passed on the current Node 24 runner. The package remains **0.1.0**; no version upgrade is planned.
 
-Open gates: live authenticated disposable-tenant flow and Core migration/RPC proof, live R2/Cloudflare verification, the reviewed aggregate event/product sync workflow, macOS/Linux credential-store and real-TTY checks, clean Node 22 installation on all supported OSs, and the full `fieldnotes-dev` build/deploy pilot.
+Open gates: **Phase 4B App/Connection-native snapshot storage**, live authenticated disposable-tenant flow and Core migration/RPC proof, live R2/Cloudflare verification, the reviewed aggregate event/product sync workflow, macOS/Linux credential-store and real-TTY checks, clean Node 22 installation on all supported OSs, and the full `fieldnotes-dev` build/deploy pilot.

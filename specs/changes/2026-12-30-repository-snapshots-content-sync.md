@@ -13,6 +13,10 @@ Implemented the Core side of Project Control Center Phases 3–4 and the lazy Co
 
 `@specy/cli` remains **0.1.0 / protocol 1**. No version upgrade is planned.
 
+## Correction required — Apps/Connections
+
+Later code review confirmed that the direct-`MEDIA_BUCKET` destination bypassed the existing PluraDash Apps and Connections, with no mount resolution, storage catalog registration, or quota reservation. **This implementation is not accepted for rollout.** The verification below covers archive/sync behavior only, not the required storage integration. See [`2026-12-30-snapshot-apps-connections-correction.md`](./2026-12-30-snapshot-apps-connections-correction.md) and Phase 4B in `specs/plans/repository-control-center-cli.md`.
+
 ## Files Added
 
 - `migrations/202612300002_repository_snapshots.sql`

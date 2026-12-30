@@ -144,12 +144,12 @@ Assigned content mutations check the row’s project. Workspace-shared rows reta
 
 ### Repository snapshots and Console Control Center
 
-- `POST /api/projects/:projectId/repository-snapshots` creates an idempotent private R2 ZIP under `projects.read`; `GET .../:snapshotId` reads metadata and `GET .../:snapshotId/content` downloads it after expiry and integrity checks. `project_repository_snapshots` is service-role-only, and scheduled/route purges delete R2 content before metadata after 24 hours.
+- `POST /api/projects/:projectId/repository-snapshots` currently creates an idempotent ZIP under `projects.read`; `GET .../:snapshotId` reads metadata and `GET .../:snapshotId/content` downloads it after expiry and integrity checks. `project_repository_snapshots` is service-role-only, and scheduled/route purges delete object content before metadata after 24 hours. **Correction required:** the current direct-`MEDIA_BUCKET` destination bypasses PluraDash Apps and Connections and is not accepted for rollout; see Phase 4B in the Control Center plan.
 - Archives enforce request/file/entry/metadata/compression limits, path/symlink/duplicate/hash checks, secret canaries, and environment-ID separation. Live collections and Objects require explicit opt-in. No compile receipt, root `specy.bindings.json`, or `.specy/generated/*` is produced.
 - Project-assigned Object creation accepts and enforces `projectId`; revalidation tests require `contentManage`; shared-spec mutations check every enabled project attachment.
 - ProjectDetail uses the Control Center DTO with legacy fallback and a lazy snapshot panel. A development-only Terser pass measures **3,976,478 bytes**, leaving **123,522 bytes** below the 4,100,000-byte owner ceiling; the operational total budget is ratcheted to 4,096,000 bytes.
 
-**Rollout status:** Phases 1–4 migration/routes, CLI bindings/templates/repository sync, and Console panel are implemented in dev with focused and full regression tests. No live migration or multi-tenant production proof has been applied. Phase 5 pilot, aggregate event/product sync, live R2/Cloudflare verification, other-OS checks, and clean Node 22 installation remain open. `@specy/cli` remains **0.1.0 / protocol 1** with no version upgrade planned.
+**Rollout status:** Phases 1–3 and the archive/sync code are implemented in dev with focused and full regression tests. **Phase 4 snapshot storage is not accepted:** it must be reworked through authorized PluraDash Apps and Connections, including mount resolution, app limits, quota reservation, catalog registration, and expiry cleanup (Phase 4B). No live migration or multi-tenant production proof has been applied. Phase 5 pilot, aggregate event/product sync, live R2/Cloudflare verification, other-OS checks, and clean Node 22 installation remain open. `@specy/cli` remains **0.1.0 / protocol 1** with no version upgrade planned.
 
 ## 4. API and dashboard
 

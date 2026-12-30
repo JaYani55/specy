@@ -1,6 +1,6 @@
 # Project Control Center — Specy Console and `@specy/cli`
 
-> **Status:** Phases 1–4 implemented in dev 2026-12-30 — shared Core access model/Control Center, CLI profiles/navigation, project bindings/templates, bounded repository snapshots, and ordinary page/Object sync are wired and tested. Aggregate event/product sync remains a Phase 5 workflow gate, as do the pilot and live multi-tenant rollout. `@specy/cli` stays **0.1.0 / protocol 1**; no version upgrade is planned.
+> **Status:** Phases 1–3 are implemented in dev. Phase 4 archive/sync code exists, but its direct-`MEDIA_BUCKET` snapshot destination is **non-compliant and must be reworked before use**. Phase 4B below defines the required PluraDash Apps + Connections integration. Aggregate event/product sync and the Phase 5 pilot remain open. `@specy/cli` stays **0.1.0 / protocol 1**; no version upgrade is planned.
 > **Related:** [Deploy-Target Bindings](./deploy-target-bindings-implementation.md), [Producer CLI](../agents/producer-cli.md), [Core Projects](../platform/core-projects.md).
 
 ## 1. Purpose and shared spine
@@ -31,7 +31,7 @@ The existing trusted-producer deployment flow remains separate from repository s
 
 ## 2. Verified current state and gaps
 
-- `@specy/cli` 0.1.0 now includes Phases 1–4: named profiles, scoped credentials, verified navigation, unified Clack/JSON configuration, project bindings/templates, bounded snapshots, and resumable content sync. Its suite passes 58/58 tests, including real ConPTY parity, independent two-project template application, archive adversaries, and integer-version sync. No version upgrade is planned.
+- `@specy/cli` 0.1.0 includes profiles, scoped credentials, verified navigation, unified Clack/JSON configuration, project bindings/templates, archive validation, and resumable content sync. Its suite passes 58/58 tests, including real ConPTY parity, independent two-project template application, archive adversaries, and integer-version sync. **Those tests do not prove the required Apps/Connections storage integration; see Phase 4B.** No version upgrade is planned.
 - The external `fieldnotes-dev` demo has manually maintained `.specy/config.json`, schema/spec snapshots, and revalidation notes. It has no CLI-generated `.specy/cli/` state or root `specy.bindings.json`. Its installed CLI tarball is older than the current source, and its package files already contain uncommitted local-tarball changes that must be preserved.
 - Core already has projects, project bindings, deploy targets, content inventory/assignment, schema/spec/frontend/revalidation APIs, Object APIs, and PluraDash Edge-DB/R2 routes.
 - Phase 1 adds dev-implemented `access_mode`, `project_access_grants`, accessible-project filtering, and the authorized workspace catalog. Live migration and disposable multi-tenant proof remain open; the CLI consumes these Core decisions rather than implementing its own grant model.
@@ -179,7 +179,7 @@ Stale writes return `409` with the current integer version; no Postgres-versus-J
 
 ### D7 — Bounded, expiring, opt-in snapshots
 
-Repository snapshots have hard limits: 40 MiB total request, 16 MiB compressed per archive, 32 MiB uncompressed, 8 MiB per file, 5,000 entries, 20:1 compression ratio, and 1 MiB metadata. Snapshot metadata and R2 content expire after **24 hours**; expired content is unavailable.
+Repository snapshots are bounded and expire after **24 hours**. The current archive code has 40 MiB request, 16 MiB compressed, 32 MiB uncompressed, 8 MiB file, 5,000-entry, 20:1-ratio, and 1 MiB metadata checks, but **those are not authoritative for app-connected snapshots**. Phase 4B requires the app’s actual limits—500 files/10 MiB per save batch and 2 MiB per production-snapshot file—or a separately reviewed app capability. Metadata and object content expire through the selected Connection, with catalog/quota cleanup.
 
 Design/spec export is the default. Live CMS collections and Objects require explicit `--include-collections` and `--include-objects` flags on both pull and push so high-churn edits do not flood Git with merge noise.
 
@@ -376,7 +376,7 @@ GET /api/projects/:projectId/repository-snapshots/:snapshotId/content
 - Returns snapshot ID, expiry (`created_at + 24h`), integer resource versions, file hashes, and total content hash.
 - Contains environment-agnostic design files plus a clearly separated environment-mapping document. The CLI routes that mapping to gitignored `.specy/cli/profiles/<profile>.json`, never to tracked design files.
 - Contains read-only binding inventory, not root `specy.bindings.json`, `.specy/generated/*`, or a compilation receipt.
-- Enforces byte/entry/ratio caps and deletes/expires R2 content after 24 hours. Metadata is immutable only while retained.
+- Enforces the app’s byte/entry/ratio caps and deletes/expires object content after 24 hours through the selected Connection, including catalog and quota cleanup. Metadata is immutable only while retained.
 
 Extraction verifies authorization, protocol, versions, and every hash before writing. Paths, symlinks, duplicates, bombs, and secret canaries fail closed. Extraction occurs in a temporary directory followed by atomic rename; existing files require diff/backup and confirmation. Nothing is executed.
 
@@ -424,7 +424,7 @@ Git visibility remains a separate decision: restricted Project C belongs in a se
 4. Repository export requires `projects.read`; compile requires `projects.deploy` plus target policy.
 5. Root bindings and `.specy/generated/*` are written only by `specy compile`.
 6. Git is never described as enforcing Core project grants or folder ACLs.
-7. Snapshots have hard byte/entry/ratio caps and a 24-hour R2/metadata TTL.
+7. Snapshots have app-enforced byte/entry/ratio caps and a 24-hour metadata/object TTL through the authorized App and Connection, including quota/catalog cleanup.
 8. Live collections/Objects require explicit opt-in on pull and push.
 9. Integer versions prevent stale writes; no timestamp-precision concurrency checks.
 10. Secrets, registration codes, tokens, and raw provider configs never enter Git, snapshots, logs, or build environments.
@@ -485,20 +485,39 @@ Git visibility remains a separate decision: restricted Project C belongs in a se
 
 **Exit proof:** code-level tests apply one template to two projects with separate Edge-DB mappings and independent integer revisions, verify project-scoped routes and shared-spec authorization, and measure frontend JS at 3,976,478 bytes below 4,100,000. Live restricted-project and Cloudflare proof remains Phase 5.
 
-### Phase 4 — Project Content Sync (implemented in dev 2026-12-30; aggregate workflow open)
+### Phase 4 — Project Content Sync (code present; storage correction required)
 
-**Owners:** Core + CLI.
+**Owners:** Core + PluraDash + CLI.
 
-**Implementation status:** private R2 ZIP snapshots with service-role metadata, 24-hour expiry/purge, idempotent creation, authorized content download, hash/bounds/secret validation, three-way pull/diff/push, integer revisions, opt-in ordinary collections/Objects, legacy import, and secret-free frontend/revalidation commands are implemented. Root bindings and generated deploy files remain compile-only. Aggregate event/product pages are reported pending and remain on their reviewed aggregate workflow for Phase 5.
+**Implementation status:** archive validation and ordinary page/Object sync code exists, but the current snapshot destination bypasses PluraDash Apps and Connections by writing directly through `env.MEDIA_BUCKET`. It is **not accepted as complete**. Phase 4B defines the required correction. Root bindings and generated deploy files remain compile-only. Aggregate event/product pages are reported pending and remain on their reviewed aggregate workflow for Phase 5.
 
 **Deliverables:**
 
-- `projects.read`-scoped bounded repository snapshots with 24-hour R2 TTL, decoupled from `specy compile`.
+- `projects.read`-scoped bounded repository snapshots with 24-hour expiry through authorized Apps/Connections (Phase 4B required), decoupled from `specy compile`.
 - Schema/spec/frontend/revalidation pull/diff/push without secret leakage.
 - Explicit opt-in, integer-versioned, resumable collections/Objects pull/push.
 - Legacy `fieldnotes-dev` `.specy/config.json` compatibility import.
 
-**Exit proof:** code-level tests cover read-scoped design pull, content-manager push without deploy calls, stale-write failure reports, mode-0600 local secrets, zero code execution during pull, and unchanged root bindings/generated files. Live non-deploy user and disposable-tenant proof remains Phase 5.
+**Exit proof:** archive and sync tests cover read-scoped design pull, stale-write reports, mode-0600 local secrets, zero code execution during pull, and unchanged root bindings/generated files. **They do not satisfy the storage exit proof.** Phase 4B and live non-deploy user/disposable-tenant proof remain required.
+
+### Phase 4B — App/Connection-native snapshot storage (required correction; not implemented)
+
+**Owners:** PluraDash + Core + CLI.
+
+**Why this slice is required:** code review confirmed that **Apps** own repository mirroring, manifests, ZIP archives, per-app file/byte counts, save limits, quota checks, and provisioning. **Connections** own configured Supabase/R2/S3 mounts, default selection, endpoints, buckets, and managed S3 secrets. The current `api/lib/repositorySnapshots.ts` bypasses both with `env.MEDIA_BUCKET` and a custom `repository-snapshots/` prefix. It performs no mount resolution, no `tenant_storage_objects` registration, and no quota reservation. This conflicts with `specs/agents/r2-file-storage.md` §1 (every stored object needs a catalog row) and §9 (mount-aware identity and fail-closed external mounts).
+
+**Required work:**
+
+1. **Contain the current shortcut.** Disable or clearly mark the Console snapshot button and direct-bucket route as non-shippable until this slice lands. Keep the useful archive validation, but do not treat the current destination as valid. No silent fallback to `MEDIA_BUCKET` for external mounts.
+2. **Select and authorize the App.** Resolve the Core project to its assigned `pluradash.workspace_repos` app through RLS/project mapping. Missing, inactive, or cross-project apps fail closed. Reuse the app’s mirror/manifest/archive behavior through a documented PluraDash API or namespaced hook—**Core must not import `plugins/pluradash/api/sync/*` internals**. Register any new target, context schema, and dispatch point in `specs/agents/plugin-hooks.md` and the Core hook registry.
+3. **Reuse app mirroring and bundle rules.** Reuse `pullUpstream`, manifest handling, `buildWorkspaceArchive`, ignore rules, and app key layout instead of maintaining a second mirroring implementation. Honour the app’s actual constraints: 500 files/10 MiB per save batch (`sync/routes.ts`) and the 2 MiB per-file production-snapshot limit (`sync/engine.ts`). If repository snapshots need different limits, add a reviewed app capability rather than bypassing them.
+4. **Resolve the Connection.** Accept an optional `connectionId`/`sourceMountId`, otherwise use the authorized default mount. Reuse `getMediaSourceMounts` / `resolveAllMediaSourceMounts` and the `storage.mount.resolve` hook path; promote the private route-level resolver in `api/routes/media.ts` into a shared service rather than copying it. Enforce tenant/project access and mount status. Native R2 may use `MEDIA_BUCKET` only when it is the resolved mount. S3-compatible mounts must use their configured endpoint/bucket/region and managed secret through the existing `aws4fetch` path. Supabase mounts use the Supabase Storage client. Never expose access keys or secret values in DTOs, logs, archives, or the browser.
+5. **Provision and account for storage.** Compute archive bytes and net delta before writing. Use `ensureTenantStorageSummary` / `assertTenantStorageQuota` or `withTenantStorageReservation` with the **actual** `sourceMountId` and app-compatible object key. Register the object in `tenant_storage_objects` unless the app manifest explicitly marks it engine-owned/untracked. Finalize on success and release/compensate on every failure. Expiry must delete both bytes and catalog rows and release quota; no orphans.
+6. **Record safe provenance.** Snapshot metadata records app/repo ID, connection/mount ID, object key, reservation generation, and expiry—never credentials. `storage.ts` also has a `requireBucket()` shortcut, so the adapter must inject the resolved Connection rather than copying that assumption. Do not add plugin-owned `r2_buckets` intents; native R2 remains core-owned and S3 uses Connections/managed secrets.
+7. **Share one contract.** Console and CLI call the same app/connection-aware Core API. The button selects the app and Connection and shows app file count, bytes, quota, and expiry. CLI passes the same IDs and receives the same provenance. Console remains remote-only; a local `.specy` repository is only a CLI pull destination.
+8. **Prove the integration.** Test app-mirror parity, default and explicitly selected S3 mounts, endpoint/bucket/secret-reference use without secret leakage, quota exceeded/suspended/missing allocations, reservation rollback, cross-tenant/project denial, missing app/mount failure, expiry quota release, and zero orphan catalog rows. Any legacy direct-binding fallback requires explicit owner approval and its own test.
+
+**Exit proof:** an authorized app and selected Connection are demonstrably used for create/read/delete; app mirror output and limits match; quota and catalog usage increase and then release correctly; unauthorized apps/mounts fail closed; no direct-unresolved `MEDIA_BUCKET` write occurs.
 
 ### Phase 5 — `fieldnotes-dev` Pilot & Multi-User Verification (`@specy/cli` 0.1.0)
 
@@ -506,6 +525,7 @@ Git visibility remains a separate decision: restricted Project C belongs in a se
 
 **Deliverables:**
 
+- Complete Phase 4B before using the Console snapshot button or direct-bucket route in a pilot.
 - Pilot on a `fieldnotes-dev` branch while preserving uncommitted tarball changes.
 - Complete the reviewed aggregate event/product create/update sync workflow; ordinary collection sync must not treat aggregate pages as ordinary pages.
 - Two users with different project grants, Edge-DB binding, Blog + product schemas, revalidation, and template instantiation onto a second project.
@@ -527,6 +547,7 @@ Git visibility remains a separate decision: restricted Project C belongs in a se
 | Git visibility | Documentation and tests distinguish Core API denial from Git clone visibility; invisible Project C uses a separate repository |
 | Sync vs compile | `projects.read` can export design without deploy/support; only compile writes root bindings/generated files |
 | Snapshot bounds | Byte/entry/ratio limits, traversal/symlink/canary/hash failures, and 24-hour expiry all enforced |
+| App/Connection storage | Authorized app and selected mount demonstrably used; app limits, quota reservation/catalog cleanup, S3 secret handling, cross-tenant denial, and no unresolved `MEDIA_BUCKET` fallback |
 | Live-content opt-in | Collections/Objects are absent by default and included only with explicit pull/push flags |
 | Integer concurrency | Schema/page/Object stale writes return 409 with current integer version; no timestamp comparisons |
 | Templates | One template configures two projects with different binding maps and independent revisions; no instance IDs/secrets copied |
@@ -552,10 +573,11 @@ The slice is complete when:
 4. Repository sync is read-scoped and completely decoupled from compile/deploy.
 5. Git visibility limitations are explicit and respected by repository layout.
 6. Workspace switching is authenticated for both OAuth and PAT flows.
-7. Integer concurrency, bounded 24-hour snapshots, and opt-in live-content sync are proven.
-8. Templates configure multiple projects without copying instance state.
-9. `fieldnotes-dev` builds with Specy-only exact-pin enforcement and passes multi-user/deployment regression.
-10. Console and CLI remain below the 4,100,000-byte frontend ceiling and all release gates pass.
+7. Integer concurrency, bounded 24-hour snapshots through authorized Apps/Connections, and opt-in live-content sync are proven.
+8. App mirroring, Connection mount resolution, quota reservation/catalog cleanup, and expiry release are proven without an unresolved `MEDIA_BUCKET` fallback.
+9. Templates configure multiple projects without copying instance state.
+10. `fieldnotes-dev` builds with Specy-only exact-pin enforcement and passes multi-user/deployment regression.
+11. Console and CLI remain below the 4,100,000-byte frontend ceiling and all release gates pass.
 
 ---
 
