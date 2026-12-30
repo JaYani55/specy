@@ -85,6 +85,7 @@ Existing change logs:
 - `2026-12-30-repository-control-center-cli-plan.md`
 - `2026-12-30-project-control-center-foundation.md`
 - `2026-12-30-repository-snapshots-content-sync.md`
+- `2026-12-30-lint-generated-output-cleanup.md`
 
 ---
 
