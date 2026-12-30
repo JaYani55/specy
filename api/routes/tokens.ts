@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { createSupabaseClient, type Env } from '../lib/supabase';
-import { requireAuthSession, unauthorizedWithChallenge, ALL_TOKEN_AUDIENCES } from '../lib/auth';
+import { requireAuthSession, verifyAuthSession, unauthorizedWithChallenge, ALL_TOKEN_AUDIENCES } from '../lib/auth';
+import { exchangeApiTokenForSession } from '../lib/apiTokens';
 import {
   MAX_ACTIVE_TOKENS_PER_USER,
   generateApiToken,
@@ -230,19 +231,37 @@ tokens.post('/session', async (c) => {
     return unauthorizedWithChallenge(c, 'Provide an API token as `Authorization: Bearer spc_…`.');
   }
 
-  const auth = await requireAuthSession(c);
-  if (auth instanceof Response) {
+  const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
+  const requestedWorkspace = body?.workspaceId;
+  if (requestedWorkspace !== undefined && (typeof requestedWorkspace !== 'string' || !UUID_RE.test(requestedWorkspace))) {
+    return c.json({ error: 'workspaceId must be a UUID.' }, 400);
+  }
+  const workspaceId = typeof requestedWorkspace === 'string' ? requestedWorkspace : undefined;
+
+  try {
+    const session = await exchangeApiTokenForSession(c.env, rawToken, workspaceId ? { workspaceId } : {});
+    if (!session) return c.json({ error: 'Unknown, revoked or expired API token.' }, 401);
+    const auth = await verifyAuthSession(c.env, session.accessToken);
+    if (!auth) return c.json({ error: 'Unknown, revoked or expired API token.' }, 401);
+    if (workspaceId && auth.tenantId !== workspaceId) {
+      return c.json({ error: 'Active membership in the requested workspace is required.', code: 'workspace_membership_required' }, 403);
+    }
+
+    return c.json({
+      token_type: 'Bearer',
+      access_token: session.accessToken,
+      expires_at: new Date(session.expiresAt).toISOString(),
+      expires_in: Math.max(0, Math.floor((session.expiresAt - Date.now()) / 1000)),
+      ...(workspaceId ? { workspaceId } : {}),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('pin-mismatch')) {
+      return c.json({ error: 'Active membership in the requested workspace is required.', code: 'workspace_membership_required' }, 403);
+    }
+    console.error('[api-tokens] session exchange failed:', message);
     return c.json({ error: 'Unknown, revoked or expired API token.' }, 401);
   }
-
-  const expClaim = auth.claims.exp;
-  const expiresAt = typeof expClaim === 'number' ? expClaim * 1000 : Date.now() + 3_600_000;
-
-  return c.json({
-    token_type: 'Bearer',
-    access_token: auth.token,
-    expires_at: new Date(expiresAt).toISOString(),
-  });
 });
 
 export default tokens;

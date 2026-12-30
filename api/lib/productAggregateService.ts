@@ -38,7 +38,7 @@ export async function listProductAggregates(client: UserClient, tenantId: string
   const rows = products ?? [];
   const pageIds = rows.map((product) => product.page_id).filter((id): id is string => typeof id === 'string');
   const { data: pages, error: pagesError } = pageIds.length
-    ? await client.from('pages').select('id, schema_id, slug, status, content, updated_at').eq('tenant_id', tenantId).in('id', pageIds)
+    ? await client.from('pages').select('id, schema_id, slug, status, content, project_id, updated_at').eq('tenant_id', tenantId).in('id', pageIds)
     : { data: [], error: null };
   if (pagesError) throwDatabaseError(pagesError);
   const pageById = new Map((pages ?? []).map((page) => [page.id, page]));
@@ -56,7 +56,7 @@ export async function getProductAggregate(client: UserClient, id: string, tenant
   if (!product) throw new ProductAggregateError('Product not found.', 404, 'P0002');
   const { data: page, error: pageError } = await client
     .from('pages')
-    .select('id, schema_id, slug, status, content, updated_at')
+    .select('id, schema_id, slug, status, content, project_id, updated_at')
     .eq('tenant_id', tenantId)
     .eq('id', product.page_id)
     .maybeSingle();

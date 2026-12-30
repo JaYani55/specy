@@ -30,6 +30,8 @@ import { requireAuthSession } from '../lib/auth';
 import { createSupabaseAdminClient, createSupabaseClient, type Env } from '../lib/supabase';
 import { getConfigValue, CORE_NAMESPACE } from '../lib/systemConfig';
 import { generateSubTenantSlug } from './subTenants';
+import { listAuthorizedWorkspaces } from '../lib/workspaceCatalog';
+import { BindingValidationError } from '../lib/bindingValidation';
 
 const selfWorkspaces = new Hono<{ Bindings: Env }>();
 
@@ -138,6 +140,22 @@ async function loadWorkspaceState(env: Env, userId: string) {
     canCreate: profile?.allow_independent_workspace !== false && adminCreatedIds.size < maxWorkspaces,
   };
 }
+
+// GET /api/workspaces — authorized root workspaces for Console and CLI.
+selfWorkspaces.get('/workspaces', async (c) => {
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+  try {
+    const workspaces = await listAuthorizedWorkspaces(c.env, auth);
+    return c.json({ workspaces, total: workspaces.length });
+  } catch (error) {
+    if (error instanceof BindingValidationError) {
+      return c.json({ error: error.message, code: error.code }, error.status as 400 | 401 | 403 | 404 | 409 | 422 | 500);
+    }
+    console.error('workspace catalog failed:', error);
+    return c.json({ error: 'Arbeitsbereiche konnten nicht geladen werden.' }, 500);
+  }
+});
 
 // GET /api/workspace-state
 selfWorkspaces.get('/workspace-state', async (c) => {

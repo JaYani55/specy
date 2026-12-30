@@ -11,6 +11,13 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
   ].filter(Boolean),
+  build: {
+    minify: 'terser',
+    terserOptions: {
+      compress: { passes: 2 },
+      format: { comments: 'some' },
+    },
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

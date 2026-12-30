@@ -5,21 +5,27 @@ import { BindingValidationError } from './bindingValidation.ts';
 export const PROJECT_CAPABILITIES = [
   'projects.read',
   'projects.write',
+  'projects.content.manage',
   'projects.resources.read',
   'projects.resources.manage',
   'projects.deploy',
 ] as const;
 
 export type ProjectCapabilityTag = typeof PROJECT_CAPABILITIES[number];
-export type ProjectCapability = 'read' | 'write' | 'resourcesRead' | 'resourcesManage' | 'deploy' | 'admin';
+export type ProjectAccessMode = 'workspace' | 'restricted';
+export type ProjectCapability = 'read' | 'write' | 'contentManage' | 'resourcesRead' | 'resourcesManage' | 'deploy' | 'admin';
 
 export interface ProjectCapabilities {
   read: boolean;
   write: boolean;
+  /** Present when the project-scoped Control Center RPC is used. */
+  contentManage?: boolean;
   resourcesRead: boolean;
   resourcesManage: boolean;
   deploy: boolean;
   admin: boolean;
+  /** Present when the project-scoped Control Center RPC is used. */
+  accessMode?: ProjectAccessMode;
 }
 
 export const NO_PROJECT_CAPABILITIES: Readonly<ProjectCapabilities> = Object.freeze({
@@ -29,6 +35,8 @@ export const NO_PROJECT_CAPABILITIES: Readonly<ProjectCapabilities> = Object.fre
   resourcesManage: false,
   deploy: false,
   admin: false,
+  contentManage: false,
+  accessMode: 'workspace',
 });
 
 export interface ProjectRow {
@@ -37,6 +45,7 @@ export interface ProjectRow {
   slug: string;
   name: string;
   status: 'active' | 'archived';
+  access_mode?: ProjectAccessMode;
   legacy_key: string | null;
   created_by: string | null;
   created_at: string;
@@ -229,6 +238,8 @@ export interface ProjectContentInventoryItemDto {
   status: string;
   projectId: string | null;
   updatedAt: string;
+  /** Integer optimistic-lock revision when supplied by the content table. */
+  version?: number;
   assignable: boolean;
   blockedReason: string | null;
   dependencyCount: number;
@@ -280,7 +291,7 @@ export interface ProjectLifecycleHookContext {
 
 export function capabilitiesFromRpc(value: unknown): ProjectCapabilities {
   const row = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
-  return {
+  const capabilities: ProjectCapabilities = {
     read: row['projects.read'] === true,
     write: row['projects.write'] === true,
     resourcesRead: row['projects.resources.read'] === true,
@@ -288,6 +299,15 @@ export function capabilitiesFromRpc(value: unknown): ProjectCapabilities {
     deploy: row['projects.deploy'] === true,
     admin: row['projects.admin'] === true,
   };
+  // Keep the legacy DTO shape for the two-argument workspace RPC. The
+  // project-scoped overload adds these fields additively.
+  if (Object.prototype.hasOwnProperty.call(row, 'projects.content.manage')) {
+    capabilities.contentManage = row['projects.content.manage'] === true;
+  }
+  if (row['projects.access_mode'] === 'workspace' || row['projects.access_mode'] === 'restricted') {
+    capabilities.accessMode = row['projects.access_mode'];
+  }
+  return capabilities;
 }
 
 export function requireProjectCapability(

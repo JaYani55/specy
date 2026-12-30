@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Archive, RefreshCw, Trash2 } from 'lucide-react';
 import { ProjectSections } from '@/components/projects/ProjectSections';
@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { LoadingState } from '@/components/ui/LoadingState';
+const ProjectControlCenterPanel = lazy(() => import('@/components/projects/ProjectControlCenterPanel'));
+
 import {
   archiveProject,
   deleteProject,
@@ -19,11 +21,20 @@ import {
   verifyProjectBinding,
   type ProjectDetailResponse,
 } from '@/services/projectService';
+import {
+  createProjectRepositorySnapshot,
+  getProjectControlCenter,
+  type ProjectControlCenterDto,
+  type RepositorySnapshotMetadata,
+} from '@/services/controlCenterService';
 
 export default function ProjectDetail() {
   const { projectId = '' } = useParams();
   const navigate = useNavigate();
   const [detail, setDetail] = useState<ProjectDetailResponse | null>(null);
+  const [controlCenter, setControlCenter] = useState<ProjectControlCenterDto | null>(null);
+  const [controlCenterError, setControlCenterError] = useState<string | null>(null);
+  const [snapshot, setSnapshot] = useState<RepositorySnapshotMetadata | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,11 +52,23 @@ export default function ProjectDetail() {
   const refresh = useCallback(async () => {
     if (!projectId) return;
     setError(null);
-    try {
-      const next = await getProject(projectId);
+    setControlCenterError(null);
+    const applyDetail = (next: ProjectDetailResponse) => {
       setDetail(next);
       setName(next.project.name);
       setSlug(next.project.slug);
+    };
+    try {
+      try {
+        const next = await getProjectControlCenter(projectId);
+        setControlCenter(next);
+        applyDetail({ project: next.project, resources: next.resources });
+      } catch (reason) {
+        const next = await getProject(projectId);
+        setControlCenter(null);
+        setControlCenterError(reason instanceof Error ? reason.message : 'Control Center konnte nicht geladen werden.');
+        applyDetail(next);
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Projekt konnte nicht geladen werden.');
     } finally {
@@ -81,7 +104,7 @@ export default function ProjectDetail() {
     return <div className="p-6"><div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">{error ?? 'Projekt nicht gefunden.'}</div><Link className="mt-4 inline-block text-sm underline" to="/projects">Zurück zu Projekten</Link></div>;
   }
   const { project, resources } = detail;
-  const { capabilities, counts } = project;
+  const { capabilities } = project;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-6">
@@ -110,18 +133,6 @@ export default function ProjectDetail() {
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">{error}</div>}
       {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">{notice}</div>}
 
-      {counts && (
-        <dl className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
-          {([
-            ['Seiten', counts.pages], ['Formulare', counts.forms], ['Registrierungslinks', counts.registrationLinks ?? 0],
-            ['Produkte', counts.products ?? 0], ['Schemas', counts.pageSchemas], ['Objekte', counts.objects],
-            ['Bindungen', counts.bindings], ['Deploy-Ziele', counts.deployTargets],
-          ] as Array<[string, number]>).map(([label, value]) => (
-            <div key={label} className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"><dt className="text-xs text-slate-500">{label}</dt><dd className="mt-1 text-2xl font-semibold">{value}</dd></div>
-          ))}
-        </dl>
-      )}
-
       {capabilities.write && (
         <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <h2 className="text-lg font-semibold">Projektmetadaten</h2>
@@ -134,6 +145,19 @@ export default function ProjectDetail() {
       )}
 
       <ProjectSections project={project} capabilities={capabilities} refresh={refresh} />
+
+      <Suspense fallback={<div role="status" className="rounded-2xl border border-slate-200 p-5 text-sm text-slate-500 dark:border-slate-800">Control Center wird geladen …</div>}>
+        <ProjectControlCenterPanel
+          controlCenter={controlCenter}
+          snapshot={snapshot}
+          busy={busy}
+          error={controlCenterError}
+          onCreateSnapshot={(options) => void run(async () => {
+            const created = await createProjectRepositorySnapshot(project.id, options);
+            setSnapshot(created);
+          }, 'Snapshot erstellt.', false)}
+        />
+      </Suspense>
 
       {capabilities.resourcesRead && (
         <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">

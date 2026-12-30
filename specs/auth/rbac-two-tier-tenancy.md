@@ -1,6 +1,6 @@
 # RBAC Two-Tier Tenancy — Scoped Roles, Audiences & Hard Cutover
 
-> Status: Implemented (RBAC Rework v2 — see [`../plans/rbac-rework.md`](../plans/rbac-rework.md)
+> Status: Implemented (RBAC Rework v2 — see [`../plans/plans-archive/rbac-rework.md`](../plans/plans-archive/rbac-rework.md)
 > and the change record `specs/changes/2026-11-28-rbac-rework.md`)
 
 ## Claim contract (hook v2)
@@ -15,7 +15,7 @@
 | `sub_tenant_id` | sub-tenant scope; **absent/NULL = staff/root wildcard** (full workspace) |
 | `tenant_roles` | workspace-scoped roles of the active membership |
 | `is_tenant_admin` | derived from the active membership row |
-| `token_audiences` | entitled surfaces: `specy-console`, `specy-mcp`, `specy-objects-do`, `specy-customer-app`. **Sub-Tenancy Rework 2 (2026-12-16):** sub-tenant-scoped memberships (non-NULL `sub_tenant_id`) mint **without** `specy-console` — they are SSO-only identities (see [`../plans/sub-tenancy-rework-2-sso-identity.md`](../plans/sub-tenancy-rework-2-sso-identity.md)); the strip applies after both resolution paths incl. pinned PAT intents |
+| `token_audiences` | entitled surfaces: `specy-console`, `specy-mcp`, `specy-objects-do`, `specy-customer-app`. **Sub-Tenancy Rework 2 (2026-12-16):** sub-tenant-scoped memberships (non-NULL `sub_tenant_id`) mint **without** `specy-console` — they are SSO-only identities (see [`../plans/plans-archive/sub-tenancy-rework-2-sso-identity.md`](../plans/plans-archive/sub-tenancy-rework-2-sso-identity.md)); the strip applies after both resolution paths incl. pinned PAT intents |
 
 The standard `aud` claim stays `"authenticated"` — GoTrue validates it internally;
 it is **never** overridden. Audience entitlement is checked per surface via
@@ -148,6 +148,7 @@ alternative authority path.
 
 Assignable tags are `projects.read`, `projects.write`,
 `projects.resources.read`, `projects.resources.manage`, and `projects.deploy`.
+The 2026-12-30 Project Control Center adds `projects.content.manage` as the unified content-mutation tag; workspace mode also accepts legacy `projects.write` for it. Projects can opt into `access_mode = 'restricted'`, where `project_access_grants` assigns `projects.read`, `projects.content.manage`, `projects.resources.manage`, and `projects.deploy` per user or workspace role. The default `workspace` mode preserves the existing matrix, and root workspace admins retain full access in both modes.
 Archive/restore/delete remains workspace-admin-only. Global platform roles do
 not imply workspace access, and sub-tenant/SSO sessions receive no project
 administration. Project scope does not alter the entity-visibility rules above.

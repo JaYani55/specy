@@ -2,7 +2,9 @@ import { Hono, type Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { Env } from '../lib/supabase';
 import { createSupabaseAdminClient, createSupabaseClient } from '../lib/supabase';
-import { requireAuthSession } from '../lib/auth';
+import { requireAuthSession, type VerifiedAuthSession } from '../lib/auth';
+import { BindingValidationError, safeErrorMessage } from '../lib/bindingValidation';
+import { authorizeContentById, authorizeProjectActor, listAccessibleProjectIds } from '../lib/projectAuthz';
 import { getPublicWorkerUrl } from '../lib/systemConfig';
 import { parseCreateServiceProductInput, parseUpdateServiceProductInput } from '../lib/productAggregates';
 import {
@@ -21,6 +23,9 @@ import {
 const products = new Hono<{ Bindings: Env }>();
 
 function errorResponse(c: Context<{ Bindings: Env }>, error: unknown) {
+  if (error instanceof BindingValidationError) {
+    return c.json({ error: error.message, code: error.code }, error.status as ContentfulStatusCode);
+  }
   if (error instanceof ProductAggregateError) {
     return c.json({
       error: error.message,
@@ -35,15 +40,39 @@ async function readJson(c: Context<{ Bindings: Env }>): Promise<unknown | Respon
   try { return await c.req.json(); } catch { return c.json({ error: 'Invalid JSON body.' }, 400); }
 }
 
+async function authorizeProductById(
+  c: Context<{ Bindings: Env }>,
+  auth: VerifiedAuthSession,
+  productId: string,
+  tenantId: string,
+  capability: 'read' | 'contentManage',
+) {
+  const admin = await createSupabaseAdminClient(c.env);
+  const { data, error } = await admin.from('mentorbooking_products')
+    .select('product_page_id')
+    .eq('id', productId)
+    .eq('tenant_id', tenantId)
+    .maybeSingle();
+  if (error) throw new BindingValidationError(safeErrorMessage(error, 'Product could not be loaded.'), 500, 'product_access_failed');
+  if (!data?.product_page_id) throw new BindingValidationError('Product not found.', 404, 'product_not_found');
+  return authorizeContentById(c.env, auth, 'pages', String(data.product_page_id), capability);
+}
+
 products.get('/', async (c) => {
   const auth = await requireAuthSession(c);
   if (auth instanceof Response) return auth;
   const tenantId = c.req.query('tenant_id');
   if (!tenantId) return c.json({ error: 'tenant_id is required.' }, 400);
+  await authorizeProjectActor(c.env, auth, tenantId, 'read');
+  const accessibleIds = await listAccessibleProjectIds(c.env, auth, tenantId);
   const client = await createSupabaseClient(c.env, auth.token);
   try {
     const rows = await listProductAggregates(client, tenantId);
-    return c.json({ products: rows, total: rows.length });
+    const visible = rows.filter((row) => {
+      const page = row.page as { project_id?: string | null } | null;
+      return page && (!page.project_id || accessibleIds.includes(page.project_id));
+    });
+    return c.json({ products: visible, total: visible.length });
   } catch (error) { return errorResponse(c, error); }
 });
 
@@ -52,6 +81,8 @@ products.get('/by-page/:pageId', async (c) => {
   if (auth instanceof Response) return auth;
   const tenantId = c.req.query('tenant_id');
   if (!tenantId) return c.json({ error: 'tenant_id is required.' }, 400);
+  await authorizeProjectActor(c.env, auth, tenantId, 'read');
+  await authorizeContentById(c.env, auth, 'pages', c.req.param('pageId'), 'read');
   const client = await createSupabaseClient(c.env, auth.token);
   try {
     const product = await getProductAggregateByPage(client, c.req.param('pageId'), tenantId);
@@ -106,6 +137,8 @@ products.get('/:id', async (c) => {
   if (auth instanceof Response) return auth;
   const tenantId = c.req.query('tenant_id');
   if (!tenantId) return c.json({ error: 'tenant_id is required.' }, 400);
+  await authorizeProjectActor(c.env, auth, tenantId, 'read');
+  await authorizeProductById(c, auth, c.req.param('id'), tenantId, 'read');
   const client = await createSupabaseClient(c.env, auth.token);
   try {
     const product = await getProductAggregate(client, c.req.param('id'), tenantId);
@@ -120,6 +153,8 @@ products.post('/', async (c) => {
   if (body instanceof Response) return body;
   const parsed = parseCreateServiceProductInput(body);
   if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+  await authorizeProjectActor(c.env, auth, parsed.value.tenant_id, 'write');
+  await authorizeContentById(c.env, auth, 'page_schemas', parsed.value.schema_id, 'contentManage');
   const client = await createSupabaseClient(c.env, auth.token);
   try {
     const product = await createProductAggregate(client, parsed.value) as { page_id?: string };
@@ -151,6 +186,9 @@ products.patch('/:id/schema', async (c) => {
     || Number(input.expected_version) < 1 || Number(input.expected_definition_revision) < 1) {
     return c.json({ error: 'tenant_id, expected_version, schema_id and expected_definition_revision are required.' }, 400);
   }
+  await authorizeProjectActor(c.env, auth, input.tenant_id, 'write');
+  await authorizeProductById(c, auth, c.req.param('id'), input.tenant_id, 'contentManage');
+  await authorizeContentById(c.env, auth, 'page_schemas', input.schema_id, 'contentManage');
   const client = await createSupabaseClient(c.env, auth.token);
   try {
     const product = await changeProductSchemaAggregate(
@@ -172,6 +210,8 @@ products.patch('/:id', async (c) => {
   if (body instanceof Response) return body;
   const parsed = parseUpdateServiceProductInput(body);
   if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+  await authorizeProjectActor(c.env, auth, parsed.value.tenant_id, 'write');
+  await authorizeProductById(c, auth, c.req.param('id'), parsed.value.tenant_id, 'contentManage');
   const client = await createSupabaseClient(c.env, auth.token);
   try {
     const product = await updateProductAggregate(client, c.req.param('id'), parsed.value);
@@ -191,6 +231,8 @@ products.post('/:id/publish', async (c) => {
     || !['draft', 'published'].includes(String(input.status))) {
     return c.json({ error: 'tenant_id, expected_version, expected_definition_revision and draft/published status are required.' }, 400);
   }
+  await authorizeProjectActor(c.env, auth, input.tenant_id, 'write');
+  await authorizeProductById(c, auth, c.req.param('id'), input.tenant_id, 'contentManage');
   const client = await createSupabaseClient(c.env, auth.token);
   try {
     const product = await publishProductAggregate(
@@ -215,6 +257,8 @@ products.delete('/:id', async (c) => {
   if (typeof input.tenant_id !== 'string' || !Number.isSafeInteger(input.expected_version)) {
     return c.json({ error: 'tenant_id and expected_version are required.' }, 400);
   }
+  await authorizeProjectActor(c.env, auth, input.tenant_id, 'write');
+  await authorizeProductById(c, auth, c.req.param('id'), input.tenant_id, 'contentManage');
   const client = await createSupabaseClient(c.env, auth.token);
   try {
     const result = await deleteProductAggregate(client, c.req.param('id'), input.tenant_id, Number(input.expected_version));
@@ -232,6 +276,8 @@ products.post('/:id/archive', async (c) => {
   if (typeof input.tenant_id !== 'string' || !Number.isSafeInteger(input.expected_version)) {
     return c.json({ error: 'tenant_id and expected_version are required.' }, 400);
   }
+  await authorizeProjectActor(c.env, auth, input.tenant_id, 'write');
+  await authorizeProductById(c, auth, c.req.param('id'), input.tenant_id, 'contentManage');
   const client = await createSupabaseClient(c.env, auth.token);
   try {
     const product = await archiveProductAggregate(client, c.req.param('id'), input.tenant_id, Number(input.expected_version));

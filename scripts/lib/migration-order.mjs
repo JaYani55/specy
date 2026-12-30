@@ -404,6 +404,14 @@ export const MIGRATION_ORDER_CORE = [
   // Correct integer product-source IDs and generic-record field access in the
   // content assignment trigger/RPC. Must stay above the catalogue repair tail.
   '202612290002_fix_content_assignment_record_types.sql',
+  // Shared Project Control Center: per-project access modes/grants, effective
+  // capabilities, accessible-project filtering and integer page versions.
+  // Additive; existing workspace mode remains the default. Must stay above
+  // the catalogue repair tail.
+  '202612300001_project_control_center.sql',
+  // Private, bounded 24-hour repository snapshots with R2 content and
+  // service-role-only metadata. Must stay above the catalogue repair tail.
+  '202612300002_repository_snapshots.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification

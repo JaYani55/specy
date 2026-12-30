@@ -10,6 +10,8 @@ import {
   type LlmSpecStatus,
 } from '../lib/specRegistry';
 import { getPublicWorkerUrl } from '../lib/systemConfig';
+import { authorizeContentById, authorizeProjectActor, authorizeSchemaSlug, authorizeSpecMutation } from '../lib/projectAuthz';
+import { BindingValidationError } from '../lib/bindingValidation';
 
 const specs = new Hono<{ Bindings: Env }>();
 
@@ -136,6 +138,7 @@ specs.get('/schema/:schemaSlug', async (c) => {
   const schemaSlug = c.req.param('schemaSlug');
   const auth = await requireAppRole(c, 'user');
   if (auth instanceof Response) return auth;
+  await authorizeSchemaSlug(c.env, auth, schemaSlug, 'read');
 
   const supabase = await createSupabaseClient(c.env, auth.token);
   const { data: schema, error } = await supabase
@@ -260,6 +263,11 @@ specs.post('/', async (c) => {
     return c.json({ spec: { ...data, global: true, is_standard: true } });
   }
 
+  const targetTenantId = typeof body.tenant_id === 'string' && body.tenant_id.trim() ? body.tenant_id.trim() : auth.tenantId;
+  if (!targetTenantId) throw new BindingValidationError('No active workspace.', 403, 'console_scope_required');
+  if (targetTenantId !== auth.tenantId) throw new BindingValidationError('Spec not found.', 404, 'spec_not_found');
+  await authorizeProjectActor(c.env, auth, targetTenantId, 'write');
+
   const { data, error } = await supabase
     .from('llm_specs')
     .insert({
@@ -288,6 +296,7 @@ specs.post('/', async (c) => {
 specs.put('/schema/:schemaId/attachments', async (c) => {
   const auth = await requireAppRole(c, 'user');
   if (auth instanceof Response) return auth;
+  await authorizeContentById(c.env, auth, 'page_schemas', c.req.param('schemaId'), 'contentManage');
 
   let body: { main_spec_id?: string | null; additional_spec_ids?: string[] };
   try {
@@ -327,7 +336,7 @@ specs.put('/schema/:schemaId/attachments', async (c) => {
   if (allTargetSpecIds.length > 0) {
     const { data: specsData, error: specsError } = await supabase
       .from('llm_specs')
-      .select('id')
+      .select('id, tenant_id')
       .in('id', allTargetSpecIds);
 
     if (specsError) {
@@ -338,6 +347,14 @@ specs.put('/schema/:schemaId/attachments', async (c) => {
     const missing = allTargetSpecIds.filter((id) => !foundIds.has(id));
     if (missing.length > 0) {
       return c.json({ error: `Unknown spec ids: ${missing.join(', ')}` }, 400);
+    }
+    for (const spec of specsData ?? []) {
+      if (spec.tenant_id && spec.tenant_id !== auth.tenantId) {
+        return c.json({ error: 'Spec not found.' }, 404);
+      }
+    }
+    for (const specId of allTargetSpecIds) {
+      await authorizeSpecMutation(c.env, auth, specId, 'contentManage', 'skip');
     }
   }
 
@@ -448,6 +465,22 @@ specs.put('/:id', async (c) => {
   }
 
   const supabase = await createSupabaseClient(c.env, auth.token);
+  const { data: existing, error: loadError } = await supabase
+    .from('llm_specs')
+    .select('tenant_id')
+    .eq('id', c.req.param('id'))
+    .maybeSingle();
+  if (loadError) return c.json({ error: loadError.message }, 400);
+  if (!existing) return c.json({ error: `Spec "${c.req.param('id')}" not found` }, 404);
+  const sourceTenantId = typeof existing.tenant_id === 'string' ? existing.tenant_id : auth.tenantId;
+  if (!sourceTenantId) throw new BindingValidationError('No active workspace.', 403, 'console_scope_required');
+  if (sourceTenantId !== auth.tenantId) throw new BindingValidationError('Spec not found.', 404, 'spec_not_found');
+  await authorizeProjectActor(c.env, auth, sourceTenantId, 'write');
+  const targetTenantId = typeof body.tenant_id === 'string' && body.tenant_id.trim() ? body.tenant_id.trim() : sourceTenantId;
+  if (targetTenantId !== auth.tenantId) throw new BindingValidationError('Spec not found.', 404, 'spec_not_found');
+  await authorizeProjectActor(c.env, auth, targetTenantId, 'write');
+  await authorizeSpecMutation(c.env, auth, c.req.param('id'), 'contentManage');
+
   const { data, error } = await supabase
     .from('llm_specs')
     .update(updateData)
@@ -467,6 +500,19 @@ specs.delete('/:id', async (c) => {
   if (auth instanceof Response) return auth;
 
   const supabase = await createSupabaseClient(c.env, auth.token);
+  const { data: existing, error: loadError } = await supabase
+    .from('llm_specs')
+    .select('tenant_id')
+    .eq('id', c.req.param('id'))
+    .maybeSingle();
+  if (loadError) return c.json({ error: loadError.message }, 400);
+  if (!existing) return c.json({ error: `Spec "${c.req.param('id')}" not found` }, 404);
+  const targetTenantId = typeof existing.tenant_id === 'string' ? existing.tenant_id : auth.tenantId;
+  if (!targetTenantId) throw new BindingValidationError('No active workspace.', 403, 'console_scope_required');
+  if (targetTenantId !== auth.tenantId) throw new BindingValidationError('Spec not found.', 404, 'spec_not_found');
+  await authorizeProjectActor(c.env, auth, targetTenantId, 'admin');
+  await authorizeSpecMutation(c.env, auth, c.req.param('id'), 'contentManage');
+
   const { error } = await supabase
     .from('llm_specs')
     .delete()
@@ -482,6 +528,7 @@ specs.delete('/:id', async (c) => {
 specs.post('/bootstrap/schema/:schemaId', async (c) => {
   const auth = await requireAppRole(c, 'user');
   if (auth instanceof Response) return auth;
+  await authorizeContentById(c.env, auth, 'page_schemas', c.req.param('schemaId'), 'contentManage');
 
   const schemaId = c.req.param('schemaId');
   const supabase = await createSupabaseClient(c.env, auth.token);

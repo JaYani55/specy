@@ -3,7 +3,7 @@ import type { VerifiedAuthSession } from './auth.ts';
 import type { ProjectBindingRow } from './bindingHooks.ts';
 import type { ProjectDeployTargetRow } from './deployTargetHooks.ts';
 import { BindingValidationError, safeErrorMessage, sha256Hex } from './bindingValidation.ts';
-import { authorizeCoreProject, authorizeProjectActor, type ProjectActor } from './projectAuthz.ts';
+import { authorizeCoreProject, authorizeProjectActor, listAccessibleProjectIds, type ProjectActor } from './projectAuthz.ts';
 import { getCoreProject, resolveCoreProject } from './projectIdentity.ts';
 import { slugifyProjectName, uniqueProjectSlug } from './projectSlug.ts';
 import {
@@ -93,8 +93,12 @@ export async function listProjects(
   const limit = Math.min(Math.max(filter.limit ?? 50, 1), 50);
   const offset = Math.max(filter.offset ?? 0, 0);
   const admin = await createSupabaseAdminClient(env);
+  const accessibleIds = await listAccessibleProjectIds(env, auth, tenantId);
+  if (accessibleIds.length === 0) return { rows: [], total: 0, capabilities: actor.capabilities };
+
   let query = admin.from('projects').select('*', { count: 'exact' })
     .eq('tenant_id', tenantId)
+    .in('id', accessibleIds)
     .order('name', { ascending: true })
     .range(offset, offset + limit - 1);
   if (filter.status) query = query.eq('status', filter.status);

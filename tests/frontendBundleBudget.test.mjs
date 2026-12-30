@@ -49,14 +49,18 @@ const BUDGETS = {
    *  2026-12-29: raised 4,000,000 → 4,100,000 with owner approval — measured
    *  total 4,001,052 bytes after project Apps isolate/container topology and
    *  lightweight deploy-target management. The eager chunk remains 1,125,498
-   *  bytes and the largest lazy chunk 558,175 bytes; no split boundary was lost. */
-  totalJs: 4_100_000,
-  /** Largest single eager chunk (index-*.js = main/auth shell + shared UI + plugin registry contribution). Measured: 1,049 KB. */
+   *  bytes and the largest lazy chunk 558,175 bytes; no split boundary was lost.
+   *  2026-12-30: development-only Terser pass measured 3,976,478 bytes with the
+   *  lazy Control Center panel included. Owner ceiling remains 4,100,000; the
+   *  operational budget is ratcheted to 4,096,000 (measured + ~3%). */
+  totalJs: 4_096_000,
+  /** Largest single eager chunk. Terser measured 1,119,082 bytes; the budget is
+   *  retained because measured + ~3% would exceed it and increases are forbidden. */
   mainChunk: 1_150_000,
-  /** Largest lazy chunk. Measured: PageBuilderPage 559 KB (Tiptap/dnd-kit cluster). */
-  largestLazyChunk: 650_000,
-  /** PluraDash React Flow canvas only (page/list fallback is a separate chunk). Measured: 180,061 bytes. */
-  bindingsFlowchartChunk: 200_000,
+  /** Largest lazy chunk. Terser measured 550,416 bytes; ratcheted to measured + ~3%. */
+  largestLazyChunk: 567_000,
+  /** PluraDash React Flow canvas only. Terser measured 179,098 bytes; ratcheted to measured + ~3%. */
+  bindingsFlowchartChunk: 184_500,
   /** Minimum number of JS chunks — proves route-level splitting is active. */
   minChunks: 20,
 };

@@ -40,6 +40,10 @@ import {
 } from '../lib/schemaRevalidation';
 import { createEventPageAggregate, EventPageAggregateError, parseEventPageCreateInput, updateEventPageAggregate } from '../lib/eventPageAggregates';
 import { resolvePublicSchema, schemaNotFoundMessage } from '../lib/schemaLookup';
+import { createRepositorySchema, getRepositorySchemaExport } from '../lib/repositorySchemas';
+import { BindingValidationError } from '../lib/bindingValidation';
+import { assertContentVersion, ContentVersionConflict, parseExpectedVersion } from '../lib/contentVersion';
+import { authorizeContentRow, authorizeSchemaSlug } from '../lib/projectAuthz';
 import {
   applyDefaultPublicEventInclude,
   parsePublicEntityIncludes,
@@ -675,6 +679,22 @@ async function getSchemaSecretStatus(
   }
 }
 
+// POST /api/schemas — create in the authorized workspace and assign to one project.
+schemas.post('/', async (c) => {
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+  try {
+    const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
+    if (!body) return c.json({ error: 'Invalid JSON body.' }, 400);
+    return c.json(await createRepositorySchema(c.env, auth, body), 201);
+  } catch (error) {
+    if (error instanceof BindingValidationError) {
+      return c.json({ error: error.message, code: error.code }, error.status as ContentfulStatusCode);
+    }
+    throw error;
+  }
+});
+
 // GET /api/schemas — Discovery endpoint: list all available schemas
 schemas.get('/', async (c) => {
   // Bearer values may be PATs (`spc_…`) — exchange via getOptionalAuthSession
@@ -829,6 +849,7 @@ schemas.post('/templates/import', async (c) => {
 schemas.patch('/:slug/definition', async (c) => {
   const auth = await requireAuthSession(c);
   if (auth instanceof Response) return auth;
+  await authorizeSchemaSlug(c.env, auth, c.req.param('slug'), 'contentManage');
 
   let body: unknown;
   try {
@@ -842,6 +863,20 @@ schemas.patch('/:slug/definition', async (c) => {
   const client = await createSupabaseClient(c.env, auth.token);
   const result = await updateSchemaDefinition(client, c.req.param('slug'), parsed.patch);
   return c.json(result.body, result.status as ContentfulStatusCode);
+});
+
+// GET /api/schemas/:slug/repository-export — safe Control Center export.
+schemas.get('/:slug/repository-export', async (c) => {
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+  try {
+    return c.json(await getRepositorySchemaExport(c.env, auth, c.req.param('slug')));
+  } catch (error) {
+    if (error instanceof BindingValidationError) {
+      return c.json({ error: error.message, code: error.code }, error.status as ContentfulStatusCode);
+    }
+    throw error;
+  }
 });
 
 // GET /api/schemas/:slug/spec.txt — LLM-ready plaintext schema specification
@@ -945,11 +980,12 @@ schemas.post('/:slug/pages', async (c) => {
   const input = body as Record<string, unknown>;
   const client = await createSupabaseClient(c.env, auth.token);
   const { data: schema, error: schemaError } = await client.from('page_schemas')
-    .select('id, api_slug, slug, tenant_id, name, entity_kind, content_scope, definition_revision, schema, frontend_url, slug_structure')
+    .select('id, api_slug, slug, tenant_id, project_id, name, entity_kind, content_scope, definition_revision, schema, frontend_url, slug_structure')
     .eq('api_slug', c.req.param('slug'))
     .maybeSingle();
   if (schemaError) return c.json({ error: schemaError.message }, 500);
   if (!schema) return c.json({ error: 'Schema not found.' }, 404);
+  await authorizeContentRow(c.env, auth, schema, 'contentManage');
   if (schema.content_scope === 'single-page') return c.json({ error: 'This is a single-page schema; it cannot receive additional entries.' }, 409);
 
   if (schema.entity_kind === 'event' || schema.entity_kind === 'service-product') {
@@ -1022,7 +1058,7 @@ schemas.post('/:slug/pages', async (c) => {
   };
   if (schema.tenant_id) pageInsert.tenant_id = schema.tenant_id;
   const { data: page, error: pageError } = await client.from('pages').insert(pageInsert)
-    .select('id, slug, name, status, content, schema_id, tenant_id, domain_url, updated_at, published_at')
+    .select('id, slug, name, status, content, schema_id, tenant_id, domain_url, content_version, updated_at, published_at')
     .single();
   if (pageError || !page) return c.json({ error: pageError?.message || 'Failed to create page.' }, pageError?.code === '23505' ? 409 : 500);
   // ISR push: also for draft pages, so the frontend can (re)build preview routes.
@@ -1198,11 +1234,12 @@ schemas.patch('/:slug/pages/:pageId', async (c) => {
   const input = body as Record<string, unknown>;
   const client = await createSupabaseClient(c.env, auth.token);
   const { data: schema, error: schemaError } = await client.from('page_schemas')
-    .select('id, api_slug, tenant_id, entity_kind, definition_revision, schema')
+    .select('id, api_slug, tenant_id, project_id, entity_kind, definition_revision, schema')
     .eq('api_slug', c.req.param('slug'))
     .maybeSingle();
   if (schemaError) return c.json({ error: schemaError.message }, 500);
   if (!schema) return c.json({ error: 'Schema not found.' }, 404);
+  await authorizeContentRow(c.env, auth, schema, 'contentManage');
 
   if (schema.entity_kind === 'event' || schema.entity_kind === 'service-product') {
     if (input.event !== undefined) return c.json({ error: 'Operational event schedule changes are managed through the event editor; Pages PATCH updates page content and publication only.' }, 400);
@@ -1251,12 +1288,34 @@ schemas.patch('/:slug/pages/:pageId', async (c) => {
   if (schema.entity_kind === 'event' || schema.entity_kind === 'service-product') {
     return c.json({ error: 'Use the product aggregate API to update product pages.', code: 'aggregate_operation_required' }, 409);
   }
+  let expectedVersion: number | undefined;
+  try {
+    expectedVersion = parseExpectedVersion(input.expected_version);
+  } catch (error) {
+    if (error instanceof BindingValidationError) {
+      return c.json({ error: error.message, code: error.code }, error.status as ContentfulStatusCode);
+    }
+    throw error;
+  }
+
   const pageId = c.req.param('pageId');
   const { data: currentPage, error: pageError } = await client.from('pages')
-    .select('id, slug, name, content, status, tenant_id, schema_id')
+    .select('id, slug, name, content, status, tenant_id, project_id, schema_id, content_version')
     .eq('id', pageId).eq('schema_id', schema.id).maybeSingle();
   if (pageError) return c.json({ error: pageError.message }, 500);
   if (!currentPage) return c.json({ error: 'Page not found in the requested schema.' }, 404);
+  await authorizeContentRow(c.env, auth, currentPage, 'contentManage');
+  try {
+    assertContentVersion(currentPage.content_version, expectedVersion);
+  } catch (error) {
+    if (error instanceof ContentVersionConflict) {
+      return c.json({ error: error.message, code: error.code, current_version: error.currentVersion }, 409);
+    }
+    if (error instanceof BindingValidationError) {
+      return c.json({ error: error.message, code: error.code }, error.status as ContentfulStatusCode);
+    }
+    throw error;
+  }
   if (Object.prototype.hasOwnProperty.call(input, 'tenant_id') && input.tenant_id !== currentPage.tenant_id) {
     return c.json({ error: 'Page tenant cannot be reassigned.' }, 409);
   }
@@ -1288,9 +1347,14 @@ schemas.patch('/:slug/pages/:pageId', async (c) => {
     const validation = validateSchemaContent(schema.schema, content);
     if (!validation.ok) return c.json({ error: 'Page content does not satisfy its schema.', details: validation.errors }, 400);
   }
-  const { data: page, error } = await client.from('pages').update(patch)
-    .eq('id', pageId).eq('schema_id', schema.id).eq('tenant_id', currentPage.tenant_id)
-    .select('id, slug, name, status, content, schema_id, tenant_id, domain_url, updated_at, published_at').single();
+  let updateQuery = client.from('pages').update(patch)
+    .eq('id', pageId).eq('schema_id', schema.id).eq('tenant_id', currentPage.tenant_id);
+  if (expectedVersion !== undefined) updateQuery = updateQuery.eq('content_version', expectedVersion);
+  const { data: page, error } = await updateQuery
+    .select('id, slug, name, status, content, schema_id, tenant_id, domain_url, content_version, updated_at, published_at').single();
+  if (expectedVersion !== undefined && (error?.code === 'PGRST116' || !page)) {
+    return c.json({ error: 'Version conflict.', code: 'version_conflict' }, 409);
+  }
   if (error || !page) return c.json({ error: error?.message || 'Page update failed.' }, 500);
   // ISR push: drafts and publication transitions alike, so the frontend can
   // (re)build preview and public routes from API-driven updates.
@@ -1457,6 +1521,7 @@ schemas.put('/:slug/frontend-targets', async (c) => {
   // security on page_schemas still determines which schemas they can mutate.
   const auth = await requireAuthSession(c);
   if (auth instanceof Response) return auth;
+  await authorizeSchemaSlug(c.env, auth, c.req.param('slug'), 'contentManage');
 
   const slug = c.req.param('slug');
   let body: { targets?: SchemaFrontendTargetInput[] };
@@ -1479,6 +1544,7 @@ schemas.patch('/:slug/system-data', async (c) => {
   // Allow user and OAuth agent sessions; RLS remains the authoritative scope.
   const auth = await requireAuthSession(c);
   if (auth instanceof Response) return auth;
+  await authorizeSchemaSlug(c.env, auth, c.req.param('slug'), 'contentManage');
 
   const slug = c.req.param('slug');
   let body: unknown;
@@ -1518,6 +1584,7 @@ schemas.patch('/:slug/system-data', async (c) => {
 schemas.get('/:slug/revalidation-secret/status', async (c) => {
   const auth = await requireAppRole(c, 'admin');
   if (auth instanceof Response) return auth;
+  await authorizeSchemaSlug(c.env, auth, c.req.param('slug'), 'read');
 
   const slug = c.req.param('slug');
   const { schema, managementAvailable, warning, warningCode } = await getSchemaSecretStatus(c.env, slug, {
@@ -1546,6 +1613,7 @@ schemas.get('/:slug/revalidation-secret/status', async (c) => {
 schemas.put('/:slug/revalidation-secret', async (c) => {
   const auth = await requireAppRole(c, 'admin');
   if (auth instanceof Response) return auth;
+  await authorizeSchemaSlug(c.env, auth, c.req.param('slug'), 'contentManage');
 
   const slug = c.req.param('slug');
   let schema: SchemaSecretStatusRow | null;
@@ -1633,6 +1701,7 @@ schemas.post('/revalidation-secrets/backfill', async (c) => {
 schemas.delete('/:slug/revalidation-secret', async (c) => {
   const auth = await requireAppRole(c, 'admin');
   if (auth instanceof Response) return auth;
+  await authorizeSchemaSlug(c.env, auth, c.req.param('slug'), 'contentManage');
 
   const slug = c.req.param('slug');
   let schema: SchemaSecretStatusRow | null;
@@ -1672,6 +1741,7 @@ schemas.delete('/:slug/revalidation-secret', async (c) => {
 schemas.post('/:slug/unhook', async (c) => {
   const auth = await requireAppRole(c, 'admin');
   if (auth instanceof Response) return auth;
+  await authorizeSchemaSlug(c.env, auth, c.req.param('slug'), 'contentManage');
 
   const slug = c.req.param('slug');
   let schema: SchemaSecretStatusRow | null;
@@ -1716,6 +1786,7 @@ schemas.post('/:slug/unhook', async (c) => {
 schemas.delete('/:slug', async (c) => {
   const auth = await requireAppRole(c, 'super-admin');
   if (auth instanceof Response) return auth;
+  await authorizeSchemaSlug(c.env, auth, c.req.param('slug'), 'contentManage');
 
   const slug = c.req.param('slug');
   const admin = await createSupabaseAdminClient(c.env);
@@ -1782,6 +1853,8 @@ schemas.post('/:slug/revalidate', async (c) => {
   if (!body.page_slug) {
     return c.json({ error: 'Missing required field: page_slug' }, 400);
   }
+  if (!auth) return c.json({ error: 'Authentication required.' }, 401);
+  await authorizeSchemaSlug(c.env, auth, slug, 'contentManage');
 
   const { data: schema, error } = await supabase
     .from('page_schemas')

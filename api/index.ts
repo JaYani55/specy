@@ -33,6 +33,7 @@ import tenantRegistrationRoute from './routes/tenantRegistration';
 import entryGrantsRoute from './routes/entryGrants';
 import adminBindingsRoute from './routes/adminBindings';
 import projectsRoute from './routes/projects';
+import repositorySnapshotsRoute from './routes/repositorySnapshots';
 import deployExecutionsRoute from './routes/deployExecutions';
 import { drainDeployExecutionOutbox, handleDeployExecutionBatch } from './lib/deployExecutionDispatcher';
 import { mountPluginRoutes } from './plugin-routes';
@@ -41,6 +42,7 @@ import { agentLogger } from './middleware/agentLogger';
 import { QUEUE_MESSAGE_HOOK, SYSTEM_SCHEDULED_HOOK, type QueueMessageHookContext, type ScheduledHookContext } from './lib/queueHooks';
 import { drainEdgeSyncOutbox } from './lib/queueEvents';
 import { getPublicUrlConfig } from './lib/systemConfig';
+import { BindingValidationError } from './lib/bindingValidation';
 
 import { formsWithMeta, handleFormReminders } from './routes/forms';
 import { objectsWithMeta } from './routes/objects';
@@ -273,6 +275,7 @@ app.route('/api/webhooks', webhooksRoute);
 app.route('/api/edge-sync', edgeSyncRoute);
 app.route('/api/admin/bindings', adminBindingsRoute);
 app.route('/api', deployExecutionsRoute);
+app.route('/api', repositorySnapshotsRoute);
 app.route('/api', projectsRoute);
 app.route('/api/knowledge-base', knowledgeBase);
 app.route('/api', subTenantsRoute);
@@ -300,6 +303,9 @@ app.notFound(async (c) => {
 app.onError((err, c) => {
   if (err instanceof HTTPException) {
     return err.getResponse();
+  }
+  if (err instanceof BindingValidationError) {
+    return c.json({ error: err.message, code: err.code }, err.status as 400 | 401 | 403 | 404 | 409 | 422 | 500 | 502 | 503 | 504);
   }
   console.error('Unhandled error:', err);
   return c.json({ error: 'Internal server error' }, 500);
@@ -340,6 +346,20 @@ export default {
           if (published > 0) console.log(`[cron] deploy outbox published: ${published} message(s)`);
         } catch (error) {
           console.error('[cron] deploy outbox drain failed:', error instanceof Error ? error.message : String(error));
+        }
+      })(),
+    );
+
+    // Private repository archives expire after 24 hours. R2 deletion precedes
+    // metadata deletion so a failed purge remains retryable.
+    ctx.waitUntil(
+      (async () => {
+        try {
+          const { purgeExpiredRepositorySnapshots } = await import('./lib/repositorySnapshotExpiry');
+          const purged = await purgeExpiredRepositorySnapshots(env);
+          if (purged > 0) console.log(`[cron] repository snapshots purged: ${purged}`);
+        } catch (error) {
+          console.error('[cron] repository snapshot purge failed:', error instanceof Error ? error.message : String(error));
         }
       })(),
     );

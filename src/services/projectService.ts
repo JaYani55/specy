@@ -28,7 +28,7 @@ async function headers(json = false): Promise<Headers> {
   return result;
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${API_URL}${path}`, {
     ...init,
     headers: await headers(init.body !== undefined),

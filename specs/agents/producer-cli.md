@@ -1,13 +1,15 @@
 # Producer CLI (`@specy/cli`)
 
-**Status:** implemented in development as `@specy/cli` 0.1.0 on 2026-12-29. The package is built, contract-tested, packed, installed from its tarball, and smoke-tested. It includes flag-driven commands plus an interactive TUI for project/target selection and confirmations. External publication and authenticated/live deployment remain gated.
+**Status:** Phases 1–4 implemented in development as `@specy/cli` **0.1.0 / protocol 1** on 2026-12-30. The package includes profiles, scoped credentials, verified navigation, unified Clack/JSON configuration, project bindings/templates, bounded snapshots, and resumable content sync alongside the existing producer flow. Its 57-test suite, real ConPTY parity, independent two-project templates, archive adversaries, and package dry-run pass. No version upgrade is planned; Phase 5 pilot and live rollout remain gated.
 
 - Satellite: `plugins/specy-cli/` (separate `.git`, gitignored workspace convention)
 - Package: `@specy/cli` 0.1.0, Node.js 22, MIT (separate work)
 - Upstream repository URL: **owner-supplied; not present in this workspace**
 - Core contract: [`../platform/deploy-execution-engine.md`](../platform/deploy-execution-engine.md)
 - Package guide: `plugins/specy-cli/README.md`
-- Change record: `plugins/specy-cli/specs/changes/2026-12-29-cli-initial-package.md`
+- Change records: `plugins/specy-cli/specs/changes/2026-12-29-cli-initial-package.md`, `plugins/specy-cli/specs/changes/2026-12-30-cli-phase2-profiles-navigation.md`, and `plugins/specy-cli/specs/changes/2026-12-30-cli-phase3-4-bindings-repository-sync.md`
+- Related plan: [Project Control Center](../plans/repository-control-center-cli.md) — shared Core spine for Console/CLI, project grants, environment-separated repository sync, bindings/templates, and multi-user workflows
+- Implementation progress: **Phases 1–4 implemented in dev 2026-12-30** — Core access/Control Center/snapshots plus CLI profiles, bindings/templates, and repository sync. Phase 5 pilot, live migration/multi-tenant proof, other-OS checks, and clean Node 22 installation remain open. The package stays at 0.1.0.
 
 ## 1. Boundary
 
@@ -27,44 +29,54 @@ npx specy --version
 
 CI pins the exact version and installs with scripts disabled. The package has no lifecycle scripts, auto-update, remote executable downloads, Cloudflare credentials, Supabase service-role key, or approval authority.
 
-## 3. First-time auth configuration
+## 3. Profiles, auth, and environment separation
 
 ```bash
-# Default discovery
-npx specy auth configure --api-url https://specy.example.com
-npx specy auth login
+# New installations default to production / https://console.pluracon.org
+npx specy auth login --profile production
 
-# Community issuer
-npx specy auth configure \
-  --api-url https://specy.example.com \
-  --auth-issuer https://auth.example.com/auth/v1
-npx specy auth login
+# Explicit development profile
+npx specy profile create \
+  --name dev \
+  --api-url https://specy-dev.jay-rathjen55.workers.dev \
+  --auth-issuer https://<dev-project-ref>.supabase.co/auth/v1 \
+  --use
+npx specy auth login --profile dev
 
-# Loopback dev-server
-npx specy auth configure \
-  --api-url http://localhost:8787 \
-  --auth-issuer http://localhost:54321/auth/v1
-npx specy auth login
+npx specy profile list
+npx specy profile use --name production
+npx specy auth status --profile production --json
 ```
 
-The first login without saved configuration prompts for API URL and optional issuer URL. `--auth-issuer` / `SPECY_AUTH_ISSUER` takes a full issuer base URL, not a bare TLD. Custom issuers must exactly match the issuer advertised and trusted by Core. Remote URLs require HTTPS; only loopback development permits HTTP.
+`--auth-issuer` / `SPECY_AUTH_ISSUER` takes a full issuer base URL and must exactly match Core's advertised trusted issuer. Remote URLs require HTTPS; only loopback development permits HTTP. Interactive login uses OAuth 2.1 Authorization Code + PKCE, random `state`, S256, exact loopback callback validation, and OS-protected refresh-token storage. Access tokens remain in memory. Credential keys are isolated by profile + verified JWT subject; logout clears only the selected scope.
 
-Interactive login uses OAuth 2.1 Authorization Code + PKCE, random `state`, S256, exact loopback callback validation, and OS-protected refresh-token storage (macOS Keychain, Linux Secret Service, Windows DPAPI). Access tokens remain in memory. `auth logout` clears the refresh token; `--purge-config` also deletes saved connection configuration.
+OS-user configuration contains connection data only. Workspace/project UUIDs, active slugs, resource mappings, revisions, snapshot IDs, and receipt IDs live in gitignored `.specy/cli/profiles/<profile>.json`, never in tracked design files or credential records. `.specy/.gitignore` must ignore `cli/`; otherwise local writes fail closed. Shared checkouts require distinct profile names per user, and cross-subject local profiles are rejected. Legacy `config.json` and unscoped credentials remain fallback during migration.
 
-CI uses an existing Specy PAT through `SPECY_TOKEN` or stdin. The CLI calls `POST /api/tokens/session`; PATs inherit the user’s authority and cannot repair missing claims or capabilities.
+CI uses `SPECY_TOKEN`. PAT exchange calls `POST /api/tokens/session` with optional `workspaceId`; fresh `sub`/`tenant_id` claims and Core membership are verified. PATs inherit the user's authority and cannot repair missing claims or capabilities.
 
 ## 4. Commands
 
 | Command | Contract |
 |---|---|
-| `project list` | `GET /api/projects?status=active&limit=50&offset=N`; paginates active projects in the current workspace through the existing authorized project service. |
-| `project configure` | Retrieves available projects, opens the interactive selector, and saves the selected `projectId` locally. `--project <id>` validates and saves directly without a prompt. |
-| `project current` | Prints the locally saved `projectId` without making an API request. |
+| `profile list/create/use/current` | Manages named production/dev connection profiles. Production defaults to `https://console.pluracon.org`; development requires an explicit URL/issuer. |
+| `configure [--json]` | Unified Clack Account → Workspace → Project menu with search/pagination/back/cancel and capability explanations. `--json` returns the same status deterministically and never prompts. |
+| `workspace list/use/current` | Lists Core-authorized root workspaces. `use` verifies membership plus fresh PAT/OAuth target-tenant claims before saving and clears prior project state. |
+| `project list` | `GET /api/projects?status=active&limit=50&offset=N`; paginates active projects in the current workspace through the authorized project service. |
+| `project use` / `project configure` | Validates and saves the selected project in the repository-local ignored profile. Interactive selection supports search/pagination/cancel; explicit `--project` validates without a prompt. |
+| `project current` | Prints the locally saved profile/workspace/project selection without an API request. |
+| `access show/grant/revoke` | Reads effective Core capabilities and administers grants through Control Center routes. Mutations require interactive review or explicit non-interactive `--yes`. |
+| `bindings list/available/configure/verify` | Uses project-scoped Core and PluraDash Edge-DB/R2 routes. Configuration writes only the gitignored local resource mapping after confirmation. |
+| `templates list/show/apply` | Validates reusable JSON requirements and explicit binding maps, materializes independent target projects, and never copies instance IDs or credentials. |
+| `repo status/diff/pull/push/import-legacy` | Uses bounded 24-hour R2 snapshots, hash-checked extraction, three-way base state, reviewed rebase, and resumable per-item mutation reports. Legacy originals and root deploy artifacts remain untouched. |
+| `schemas list/pull/diff/create/update/push` | Synchronizes project schemas, attached specs, and frontend metadata with integer `expected_revision` and shared-spec authorization. |
+| `collections list/pull/create/update/push` | Ordinary pages only with explicit `--include-collections` and integer `expected_version`; aggregate pages remain on their reviewed aggregate workflow. |
+| `objects list/pull/create/update/push` | Project-assigned Objects with explicit `--include-objects`, `projectId` creation authorization, and integer `expected_version`. |
+| `frontend targets/revalidation` and `revalidation test` | Returns secret-free frontend/status metadata, optional mode-0600 local secret generation with guided Wrangler handoff, and sanitized acknowledgement-only revalidation results. |
 | `deploy-targets list` | `GET /api/projects/:projectId/deploy-targets/available`; prints public aliases, readiness, requirements, engine kind/RPC version, and upload limits. |
 | `deploy-targets configure` | `PUT /api/projects/:projectId/deploy-targets/:publicTargetKey` with JSON config, automatic current baseline, and idempotency key. `--default` applies provider schema defaults and marks the target as default; interactive configuration can select an unconfigured target. |
 | `deploy-targets check` | Validates local Node 22, CLI protocol, engine contract/capabilities, readiness, and upload limits. Never authorizes deployment. |
 | `compile` | `POST /api/projects/:projectId/deploy`; writes only validated compiler-owned files and canonical read-only `specy.bindings.json`. |
-| `build` | Verifies exact pins and lockfile, runs `npm ci --ignore-scripts` and fixed `npm run build` with an allowlisted child environment. `--update-lockfile` is explicit. |
+| `build` | Verifies exact drift only for compile-managed Specy packages (`@specy/edge-runtime` in protocol 1 or explicitly named packages). Customer semver/file ranges remain valid through satisfying lockfile versions. Runs `npm ci --ignore-scripts` and fixed `npm run build` with an allowlisted child environment; `--update-lockfile` is explicit and cannot rewrite `package.json`. |
 | `upload-bundle` | Creates bounded `bundle.zip` and `review-source.zip` plus build attestation. Manifest is only at review-source root. |
 | `request-deploy` | Sends `{ bundleId, idempotencyKey }`; normally returns `awaiting_approval`. A super-admin approves through `POST /api/deploy-executions/:executionId/approve`; the CLI cannot approve and the German dashboard UI is not yet implemented. |
 | `promote` | Sends `{ promoteFromExecutionId, targetKey?, idempotencyKey }`; destination compatibility is checked, Core derives everything else. |
@@ -76,11 +88,11 @@ CI uses an existing Specy PAT through `SPECY_TOKEN` or stdin. The CLI calls `POS
 
 Exactly one operation selector is accepted per execution-creation request. `targetKey` is valid only for promotion. Promotion/rollback start at attempt 1 with a parent and fresh authorization/approval.
 
-### Interactive TUI and saved project selection
+### Interactive TUI and saved selection
 
-The TUI is an optional interactive layer over the same HTTP contracts; it is not a separate authorization path. `project configure` lists active projects in the current workspace, lets the user select one, and saves `projectId` in the local CLI config. Later commands use that ID when `--project` is omitted. Explicit `--project` always wins for one invocation and does not overwrite the saved selection. If no ID is saved, interactive commands open the selector; non-TTY/CI shells return `project_id_required` with flag instructions.
+`specy configure` is an interactive layer over the same Core HTTP contracts, not a separate authorization path. It provides Account/Profile → Workspace → Authorized Project breadcrumbs, named-profile/workspace/project switching, search/pagination, back/cancel, effective-capability explanations, and read-only content/resource status. `specy configure --json` uses the deterministic status path and never prompts, even on a TTY. Non-TTY invocation without `--json` returns `interactive_required`.
 
-The same TUI selects among multiple compatible deploy targets and confirms `deploy`, `rollback`, and `cancel`. A target marked `isDefault` is preferred automatically. `--yes` bypasses confirmation. `deploy-targets configure --default` applies provider schema defaults and marks the target as default; reconfiguration supplies the current baseline automatically. Compatibility errors include the actual readiness and Node-version reasons. Flags remain authoritative in CI and non-interactive shells. Project listing is capped at 500 entries with an explicit error rather than silent truncation.
+Project/target selectors and destructive confirmations retain their flag-driven equivalents. Explicit `--project` wins for one invocation without overwriting the saved selection, while environment-mapping mutations require the saved project/workspace to match the target. Non-interactive destructive actions require explicit `--yes`; interactive confirmation defaults to No. A default target is preferred automatically, and reconfiguration supplies the current baseline. Project listing is capped at 500 entries with an explicit error rather than silent truncation. Bindings, templates, repository sync, and frontend/revalidation commands use these same review and authorization boundaries.
 
 ## 5. Archive limits
 
@@ -88,9 +100,10 @@ Local preflight and Core enforcement use the same maximums: 40 MiB total request
 
 ## 6. Verification
 
-- `npm run typecheck`
-- `npm test` — 26 tests covering URLs, real loopback OAuth+PKCE, PAT exchange, target/project selection, default-target configuration, saved-project reuse, compile paths, build isolation, archives, selectors, confirmations, and watch behavior; includes a real Windows DPAPI round-trip on Windows
-- `npm run pack:dry`
-- Install-from-tarball smoke test: `specy --help` and `specy --version`
+- CLI `npm run typecheck` and `npm test` — **58/58 passed**, including independent two-project templates, archive tamper/traversal/symlink/bounds/secret checks, three-way sync, stale writes, opt-in content, legacy import, and secret handling.
+- Core — **1009/1009 tests**, **46/46 root UI tests**, and **105/105 PluraDash tests** passed; frontend typecheck and production build passed. Touched API files have no filtered diagnostics; the full API typecheck retains known generated/plugin errors.
+- Real Windows DPAPI scoped round-trips and an isolated real-ConPTY Clack-versus-JSON test passed. A real Chromium ProjectDetail smoke test created an opt-in snapshot with a UUID idempotency key and no browser errors.
+- `npm run test:perf` — **1/1 passed** against the Terser production build. Bundle budgets pass at **3,976,478 bytes**, leaving **123,522 bytes** below the 4,100,000-byte owner ceiling; the operational total budget is ratcheted to 4,096,000 bytes.
+- `npm run pack:dry` — **103 files**, **109.3 kB packed / 548.2 kB unpacked**. Clean temporary tarball installation with `--ignore-scripts` passed on the current Node 24 runner. The package remains **0.1.0**; no version upgrade is planned.
 
-Open gates: real-TTY TUI rendering and keyboard/cancel flows on every supported OS, OS credential-store smoke tests on all supported platforms, authenticated disposable-tenant flow, live Core migration/RPC and Supabase support-role validation, Cloudflare staging, and external npm publication.
+Open gates: live authenticated disposable-tenant flow and Core migration/RPC proof, live R2/Cloudflare verification, the reviewed aggregate event/product sync workflow, macOS/Linux credential-store and real-TTY checks, clean Node 22 installation on all supported OSs, and the full `fieldnotes-dev` build/deploy pilot.

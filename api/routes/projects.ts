@@ -31,6 +31,13 @@ import {
 import { archiveProject, deleteProject, restoreProject } from '../lib/projectLifecycle.ts';
 import type { ProjectRow, ProjectInventoryType } from '../lib/projectTypes.ts';
 import { assignProjectContentBatch, listProjectContentInventory } from '../lib/projectContent.ts';
+import {
+  getProjectControlCenter,
+  listProjectAccessGrants,
+  revokeProjectAccessGrant,
+  setProjectAccessMode,
+  upsertProjectAccessGrant,
+} from '../lib/projectControlCenter.ts';
 
 const projects = new Hono<{ Bindings: Env }>();
 type ProjectContext = Context<{ Bindings: Env }>;
@@ -119,6 +126,52 @@ projects.get('/projects', async (c) => {
       limit: Number(c.req.query('limit') ?? 50),
       offset: Number(c.req.query('offset') ?? 0),
     });
+  });
+});
+
+projects.get('/projects/:projectId/control-center', async (c) => {
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+  return respond(c, () => getProjectControlCenter(c.env, auth, c.req.param('projectId')));
+});
+
+projects.patch('/projects/:projectId/access-mode', async (c) => {
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+  return respond(c, async () => {
+    const input = await body(c);
+    await setProjectAccessMode(c.env, auth, c.req.param('projectId'), input.accessMode);
+    return getProjectControlCenter(c.env, auth, c.req.param('projectId'));
+  });
+});
+
+projects.get('/projects/:projectId/access-grants', async (c) => {
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+  return respond(c, async () => ({
+    grants: await listProjectAccessGrants(c.env, auth, c.req.param('projectId')),
+  }));
+});
+
+projects.put('/projects/:projectId/access-grants', async (c) => {
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+  return respond(c, async () => {
+    const input = await body(c);
+    return upsertProjectAccessGrant(c.env, auth, c.req.param('projectId'), {
+      granteeUserId: input.granteeUserId,
+      granteeRoleId: input.granteeRoleId,
+      capabilities: input.capabilities,
+    });
+  });
+});
+
+projects.delete('/projects/:projectId/access-grants/:grantId', async (c) => {
+  const auth = await requireAuthSession(c);
+  if (auth instanceof Response) return auth;
+  return respond(c, async () => {
+    await revokeProjectAccessGrant(c.env, auth, c.req.param('projectId'), c.req.param('grantId'));
+    return { revoked: true };
   });
 });
 

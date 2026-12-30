@@ -255,32 +255,48 @@ async function touchLastUsed(env: Env, tokenId: string): Promise<void> {
  * Returns null when the token is unknown/revoked/expired.
  * Throws with a descriptive message on minting infrastructure failures.
  */
+export interface PatExchangeOptions {
+  /** Explicit root workspace requested by CI. Existing PAT pins cannot be widened. */
+  workspaceId?: string;
+}
+
 export async function exchangeApiTokenForSession(
   env: Env,
   rawToken: string,
+  options: PatExchangeOptions = {},
 ): Promise<MintedSession | null> {
   if (!isApiToken(rawToken)) return null;
 
   const tokenHash = await hashApiToken(rawToken);
-
-  const cached = mintedSessionCache.get(tokenHash);
+  const cacheKey = `${tokenHash}:${options.workspaceId ?? 'default'}`;
+  const cached = mintedSessionCache.get(cacheKey);
   if (cached && cached.cachedUntil > Date.now()) {
     return cached.session;
   }
 
   const row = await resolveActiveTokenRow(env, tokenHash);
   if (!row) return null;
+  if (options.workspaceId && row.pinned_tenant_id && row.pinned_tenant_id !== options.workspaceId) {
+    throw new Error('token-exchange/pin-mismatch: the requested workspace exceeds the PAT pin.');
+  }
+  if (options.workspaceId && row.pinned_sub_tenant_id) {
+    throw new Error('token-exchange/pin-mismatch: a sub-tenant PAT pin cannot be switched to a root workspace.');
+  }
+
+  const exchangeRow: ApiTokenRow = options.workspaceId
+    ? { ...row, pinned_tenant_id: options.workspaceId, pinned_sub_tenant_id: null }
+    : row;
 
   // PAT pinning: write the mint intent BEFORE the GoTrue magic-link exchange —
   // the hook is the only claim source, so this is the only race-free way to
   // pin without mutating interactive workspace state.
-  await writeMintIntent(env, row);
+  await writeMintIntent(env, exchangeRow);
 
-  const session = await mintSupabaseSession(env, row.user_id);
-  verifyPin(row, session.accessToken);
+  const session = await mintSupabaseSession(env, exchangeRow.user_id);
+  verifyPin(exchangeRow, session.accessToken);
   void touchLastUsed(env, row.id);
 
-  mintedSessionCache.set(tokenHash, {
+  mintedSessionCache.set(cacheKey, {
     session,
     cachedUntil: Math.min(session.expiresAt - MINTED_SESSION_CACHE_TTL_MARGIN_MS, Date.now() + 3_600_000),
   });

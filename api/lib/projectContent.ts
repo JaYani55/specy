@@ -26,15 +26,15 @@ const STANDARD_CONFIG = {
   },
   pages: {
     table: 'pages',
-    select: 'id, tenant_id, project_id, name, slug, status, updated_at',
+    select: 'id, tenant_id, project_id, name, slug, status, content_version, updated_at',
   },
   page_schemas: {
     table: 'page_schemas',
-    select: 'id, tenant_id, project_id, name, slug, registration_status, updated_at',
+    select: 'id, tenant_id, project_id, name, slug, registration_status, definition_revision, updated_at',
   },
   objects: {
     table: 'objects',
-    select: 'id, tenant_id, project_id, name, slug, status, source_product_id, updated_at',
+    select: 'id, tenant_id, project_id, name, slug, status, source_product_id, version, updated_at',
   },
 } as const;
 const REGISTRATION_LINK_SELECT =
@@ -50,6 +50,7 @@ function dto(
   overrides: Partial<ProjectContentInventoryItemDto> = {},
 ): ProjectContentInventoryItemDto {
   const generated = type === 'objects' && row.source_product_id !== null && row.source_product_id !== undefined;
+  const numericVersion = Number(row.content_version ?? row.version ?? row.definition_revision);
   return {
     id: String(row.id),
     type,
@@ -58,6 +59,7 @@ function dto(
     status: String(row.status ?? row.registration_status ?? 'active'),
     projectId: row.project_id ? String(row.project_id) : null,
     updatedAt: String(row.updated_at),
+    ...(Number.isSafeInteger(numericVersion) && numericVersion > 0 ? { version: numericVersion } : {}),
     assignable: !generated,
     blockedReason: generated ? 'Systemprojektionen werden über ihre Quelle zugewiesen.' : null,
     dependencyCount: 0,

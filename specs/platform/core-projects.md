@@ -106,6 +106,51 @@ receive no project administration access.
 The same matrix guards project routes and the existing binding service. The
 super-admin `/api/admin/bindings/*` cross-workspace surface remains separate.
 
+## 3A. Project Control Center (implemented in dev 2026-12-30)
+
+`migrations/202612300001_project_control_center.sql` adds the shared Control Center foundation without changing the default access behavior of existing projects.
+
+### Access modes and grants
+
+- `projects.access_mode` is `workspace` (default, backward compatible) or `restricted` (explicit opt-in).
+- `public.project_access_grants` assigns `projects.read`, `projects.content.manage`, `projects.resources.manage`, and `projects.deploy` to a user or workspace role. Root workspace admins retain full access. Direct user grants still require an active root membership and live support grant.
+- `has_project_permission()` evaluates the effective project capability. Restricted mode maps legacy `projects.write` to `projects.content.manage` and `projects.resources.read` to `projects.read`.
+- The three-argument `get_core_project_capabilities(tenant, user, project)` returns effective capabilities and access mode, and rejects tenant/project mismatches. `list_accessible_project_ids()` filters project lists through the same check.
+- Restricted projects without read access return 404; visible projects missing the requested operation return 403.
+
+### Shared Console/CLI read model and administration
+
+`GET /api/projects/:projectId/control-center` returns the shared DTO used by Console and CLI: project and effective capabilities, assigned schemas/collections/Objects, explicit workspace-shared references, resource bindings/deploy targets, integer versions, and active-target metadata. It never compiles.
+
+Root workspace admins can manage access through:
+
+- `PATCH /api/projects/:projectId/access-mode`
+- `GET|PUT /api/projects/:projectId/access-grants`
+- `DELETE /api/projects/:projectId/access-grants/:grantId`
+
+Assigned content mutations check the row’s project. Workspace-shared rows retain workspace-level authorization and appear only as explicit read/reference entries in the Control Center DTO. PluraDash Edge-DB and R2 routes use the same `authorizeCoreProject` path; legacy workspace-database routes without a project ID remain supported.
+
+### Workspace switching
+
+- `GET /api/workspaces` lists active root memberships through the caller-scoped client and marks the token’s current tenant as `active`.
+- Interactive switching keeps the existing membership-switch + OAuth refresh flow and must verify the new `tenant_id` before saving selection.
+- `POST /api/tokens/session` accepts optional `{ "workspaceId": "<uuid>" }`. The PAT mint intent and verification enforce that workspace and its active membership. Existing PAT tenant/sub-tenant pins cannot be widened, and cached sessions are keyed per workspace.
+
+### Schema export and integer concurrency
+
+- `GET /api/schemas/:slug/repository-export` returns a safe pending+registered schema DTO with definition, attached specs, frontend targets, and revalidation metadata. Registration codes and revalidation secret values are excluded.
+- `POST /api/schemas` requires `projectId` and `projects.content.manage`, reuses `createPendingSchema()`, then explicitly assigns the new schema to that project.
+- Ordinary pages gain integer `content_version`; Objects reuse `objects.version`. Updates accept `expected_version` and return 409 on stale writes. Legacy callers may omit it during compatibility; repository sync must supply it.
+
+### Repository snapshots and Console Control Center
+
+- `POST /api/projects/:projectId/repository-snapshots` creates an idempotent private R2 ZIP under `projects.read`; `GET .../:snapshotId` reads metadata and `GET .../:snapshotId/content` downloads it after expiry and integrity checks. `project_repository_snapshots` is service-role-only, and scheduled/route purges delete R2 content before metadata after 24 hours.
+- Archives enforce request/file/entry/metadata/compression limits, path/symlink/duplicate/hash checks, secret canaries, and environment-ID separation. Live collections and Objects require explicit opt-in. No compile receipt, root `specy.bindings.json`, or `.specy/generated/*` is produced.
+- Project-assigned Object creation accepts and enforces `projectId`; revalidation tests require `contentManage`; shared-spec mutations check every enabled project attachment.
+- ProjectDetail uses the Control Center DTO with legacy fallback and a lazy snapshot panel. A development-only Terser pass measures **3,976,478 bytes**, leaving **123,522 bytes** below the 4,100,000-byte owner ceiling; the operational total budget is ratcheted to 4,096,000 bytes.
+
+**Rollout status:** Phases 1–4 migration/routes, CLI bindings/templates/repository sync, and Console panel are implemented in dev with focused and full regression tests. No live migration or multi-tenant production proof has been applied. Phase 5 pilot, aggregate event/product sync, live R2/Cloudflare verification, other-OS checks, and clean Node 22 installation remain open. `@specy/cli` remains **0.1.0 / protocol 1** with no version upgrade planned.
+
 ## 4. API and dashboard
 
 Core mounts tenant/project routes in `api/routes/projects.ts`:

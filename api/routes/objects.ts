@@ -5,10 +5,14 @@ import { getOptionalAuthSession, parseBearerToken, requireAppRole, requireAuthSe
 import { isPublicObjectReadable } from '../lib/objectVisibility';
 import { enforcePublishTokenGate, parsePublishToken } from '../lib/publishTokenGate';
 import { emitWebhookEvent } from '../lib/webhookEmission';
+import { BindingValidationError } from '../lib/bindingValidation';
+import { assertContentVersion, ContentVersionConflict, parseExpectedVersion } from '../lib/contentVersion';
+import { authorizeContentById, authorizeContentRow, authorizeCoreProject, authorizeProjectActor } from '../lib/projectAuthz';
+import { isUuid } from '../lib/projectIdentity';
 
 const objects = new Hono<{ Bindings: Env }>();
 
-const OBJECT_API_COLUMNS = 'id, name, slug, description, agent_description, object_type, schema, data, status, requires_auth, api_enabled, share_enabled, share_slug, tenant_id, created_at, updated_at';
+const OBJECT_API_COLUMNS = 'id, name, slug, description, agent_description, object_type, schema, data, status, requires_auth, api_enabled, share_enabled, share_slug, tenant_id, version, created_at, updated_at';
 const OBJECT_PUBLIC_COLUMNS = 'id, name, slug, description, agent_description, object_type, schema, data, status, requires_auth, api_enabled, share_enabled, share_slug, created_at, updated_at';
 
 interface ObjectRow {
@@ -28,6 +32,7 @@ interface ObjectRow {
   share_slug: string | null;
   tenant_id?: string | null;
   source_product_id?: number | null;
+  version?: number;
   created_at: string;
   updated_at: string;
 }
@@ -65,6 +70,7 @@ const serializeObject = (obj: ObjectRow) => ({
   share_slug: obj.share_slug,
   schema: obj.schema,
   data: obj.data,
+  version: obj.version,
   updated_at: obj.updated_at,
 });
 
@@ -515,11 +521,12 @@ objects.patch('/:id/access', async (c) => {
   const objectId = c.req.param('id');
   const caller = await createSupabaseClient(c.env, auth.token);
   const { data: visibleObject, error: visibleError } = await caller.from('objects')
-    .select('id, status, tenant_id')
+    .select('id, status, tenant_id, project_id')
     .eq('id', objectId)
     .maybeSingle();
   if (visibleError) return c.json({ error: 'Could not load the Object.' }, 500);
   if (!visibleObject) return c.json({ error: 'Object not found.' }, 404);
+  await authorizeContentRow(c.env, auth, visibleObject, 'contentManage');
 
   const admin = await createSupabaseAdminClient(c.env);
   const { data: source, error: sourceError } = await admin.from('objects')
@@ -678,6 +685,7 @@ objects.post('/:id/patch', async (c) => {
     return c.json({ error: 'expected_version must be a non-negative integer.' }, 400);
   }
 
+  await authorizeContentById(c.env, auth, 'objects', objectId, 'contentManage');
   const supabase = await createSupabaseClient(c.env, auth.token);
   const { data, error } = await supabase.rpc('patch_object', {
     p_object_id: objectId,
@@ -718,12 +726,24 @@ objects.post('/', async (c) => {
   }
 
   const { name, slug, description, agent_description, object_type, schema, data, status, requires_auth, api_enabled, api_token_required, share_enabled, share_slug, tenant_id } = body;
+  const selectedProjectId = body.projectId ?? body.project_id;
 
   if (typeof name !== 'string' || !name.trim()) {
     return c.json({ error: 'name is required.' }, 400);
   }
   if (typeof slug !== 'string' || !slug.trim()) {
     return c.json({ error: 'slug is required.' }, 400);
+  }
+
+  const targetTenantId = typeof tenant_id === 'string' && tenant_id.trim() ? tenant_id.trim() : auth.tenantId;
+  if (!targetTenantId) return c.json({ error: 'No active workspace.' }, 400);
+  if (targetTenantId !== auth.tenantId) return c.json({ error: 'Object not found.' }, 404);
+  if (selectedProjectId !== undefined) {
+    if (typeof selectedProjectId !== 'string' || !isUuid(selectedProjectId)) return c.json({ error: 'projectId must be a UUID.' }, 400);
+    const { project } = await authorizeCoreProject(c.env, auth, selectedProjectId, 'contentManage');
+    if (project.tenant_id !== targetTenantId) return c.json({ error: 'Object not found.' }, 404);
+  } else {
+    await authorizeProjectActor(c.env, auth, targetTenantId, 'write');
   }
 
   const supabase = await createSupabaseClient(c.env, auth.token);
@@ -744,6 +764,7 @@ objects.post('/', async (c) => {
       share_enabled: Boolean(share_enabled),
       share_slug: share_enabled ? (typeof share_slug === 'string' && share_slug.trim() ? share_slug.trim() : slug.trim()) : null,
       tenant_id: typeof tenant_id === 'string' && tenant_id.trim() ? tenant_id.trim() : null,
+      ...(selectedProjectId ? { project_id: selectedProjectId } : {}),
     })
     .select(OBJECT_API_COLUMNS)
     .single();
@@ -781,6 +802,15 @@ objects.put('/:id', async (c) => {
   }
 
   const { name, slug, description, agent_description, object_type, schema, data, status, requires_auth, api_enabled, api_token_required, share_enabled, share_slug, tenant_id } = body;
+  let expectedVersion: number | undefined;
+  try {
+    expectedVersion = parseExpectedVersion(body.expected_version);
+  } catch (error) {
+    if (error instanceof BindingValidationError) {
+      return c.json({ error: error.message, code: error.code }, error.status as ContentfulStatusCode);
+    }
+    throw error;
+  }
 
   const patch: Record<string, unknown> = {};
   if (typeof name === 'string' && name.trim()) patch.name = name.trim();
@@ -807,24 +837,41 @@ objects.put('/:id', async (c) => {
   const supabase = await createSupabaseClient(c.env, auth.token);
   const { data: current, error: currentError } = await supabase
     .from('objects')
-    .select('id')
+    .select('id, version, project_id, tenant_id')
     .eq('id', id)
     .maybeSingle();
   if (currentError) return c.json({ error: 'Failed to load object.' }, 500);
   if (!current) return c.json({ error: 'Object not found.' }, 404);
+  await authorizeContentRow(c.env, auth, current, 'contentManage');
+  try {
+    assertContentVersion(current.version, expectedVersion);
+  } catch (error) {
+    if (error instanceof ContentVersionConflict) {
+      return c.json({ error: error.message, code: error.code, current_version: error.currentVersion }, 409);
+    }
+    if (error instanceof BindingValidationError) {
+      return c.json({ error: error.message, code: error.code }, error.status as ContentfulStatusCode);
+    }
+    throw error;
+  }
   const admin = await createSupabaseAdminClient(c.env);
   const { data: source, error: sourceError } = await admin.from('objects').select('source_product_id').eq('id', id).maybeSingle();
   if (sourceError) return c.json({ error: 'Failed to load object source.' }, 500);
   if (source?.source_product_id != null) return c.json({ error: 'This object is managed by its product and cannot be edited here.' }, 409);
 
-  const { data: updated, error } = await supabase
+  let updateQuery = supabase
     .from('objects')
     .update(patch)
-    .eq('id', id)
+    .eq('id', id);
+  if (expectedVersion !== undefined) updateQuery = updateQuery.eq('version', expectedVersion);
+  const { data: updated, error } = await updateQuery
     .select(OBJECT_API_COLUMNS)
     .single();
 
   if (error) {
+    if (expectedVersion !== undefined && error.code === 'PGRST116') {
+      return c.json({ error: 'Version conflict.', code: 'version_conflict' }, 409);
+    }
     if (error.code === '23505') {
       return c.json({ error: getObjectConflictMessage(error) }, 409);
     }
@@ -832,6 +879,9 @@ objects.put('/:id', async (c) => {
   }
 
   if (!updated) {
+    if (expectedVersion !== undefined) {
+      return c.json({ error: 'Version conflict.', code: 'version_conflict' }, 409);
+    }
     return c.json({ error: 'Object not found.' }, 404);
   }
 
@@ -856,11 +906,12 @@ objects.delete('/:id', async (c) => {
 
   const { data: current, error: currentError } = await supabase
     .from('objects')
-    .select('id')
+    .select('id, project_id, tenant_id')
     .eq('id', id)
     .maybeSingle();
   if (currentError) return c.json({ error: 'Failed to load object.' }, 500);
   if (!current) return c.json({ error: 'Object not found.' }, 404);
+  await authorizeContentRow(c.env, auth, current, 'contentManage');
   const admin = await createSupabaseAdminClient(c.env);
   const { data: source, error: sourceError } = await admin.from('objects').select('source_product_id').eq('id', id).maybeSingle();
   if (sourceError) return c.json({ error: 'Failed to load object source.' }, 500);

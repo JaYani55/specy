@@ -82,6 +82,9 @@ Existing change logs:
 - `2026-11-25-n8n-nodes-specy-connector-scaffold.md`
 - `2026-11-25-outbound-webhook-subsystem.md`
 - `2026-12-29-deploy-target-implementation.md`
+- `2026-12-30-repository-control-center-cli-plan.md`
+- `2026-12-30-project-control-center-foundation.md`
+- `2026-12-30-repository-snapshots-content-sync.md`
 
 ---
 
