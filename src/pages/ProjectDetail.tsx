@@ -22,10 +22,10 @@ import {
   type ProjectDetailResponse,
 } from '@/services/projectService';
 import {
-  createProjectRepositorySnapshot,
+  createProjectRepositoryArchive,
   getProjectControlCenter,
   type ProjectControlCenterDto,
-  type RepositorySnapshotMetadata,
+  type ProjectRepositoryArchiveMetadata,
 } from '@/services/controlCenterService';
 
 export default function ProjectDetail() {
@@ -34,7 +34,7 @@ export default function ProjectDetail() {
   const [detail, setDetail] = useState<ProjectDetailResponse | null>(null);
   const [controlCenter, setControlCenter] = useState<ProjectControlCenterDto | null>(null);
   const [controlCenterError, setControlCenterError] = useState<string | null>(null);
-  const [snapshot, setSnapshot] = useState<RepositorySnapshotMetadata | null>(null);
+  const [archive, setArchive] = useState<ProjectRepositoryArchiveMetadata | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -149,13 +149,19 @@ export default function ProjectDetail() {
       <Suspense fallback={<div role="status" className="rounded-2xl border border-slate-200 p-5 text-sm text-slate-500 dark:border-slate-800">Control Center wird geladen …</div>}>
         <ProjectControlCenterPanel
           controlCenter={controlCenter}
-          snapshot={snapshot}
+          archive={archive}
           busy={busy}
           error={controlCenterError}
-          onCreateSnapshot={(options) => void run(async () => {
-            const created = await createProjectRepositorySnapshot(project.id, options);
-            setSnapshot(created);
-          }, 'Snapshot erstellt.', false)}
+          onCreateArchive={(options) => void run(async () => {
+            const created = await createProjectRepositoryArchive(project.id, project.tenantId, options);
+            const url = URL.createObjectURL(created.blob);
+            const anchor = document.createElement('a');
+            anchor.href = url;
+            anchor.download = created.filename;
+            anchor.click();
+            setTimeout(() => URL.revokeObjectURL(url), 0);
+            setArchive(created.metadata);
+          }, 'Repository-Archiv erstellt.', false)}
         />
       </Suspense>
 

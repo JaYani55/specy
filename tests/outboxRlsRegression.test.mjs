@@ -48,7 +48,7 @@ test('outbox and storage trigger RLS correction preserves latest bodies and leas
   assert.doesNotMatch(fix, /ALTER FUNCTION public\.delete_event_page_after_event_delete/);
 
   const correction = order.indexOf('202612300003_outbox_trigger_rls_fix.sql');
-  assert.ok(correction > order.indexOf('202612300002_repository_snapshots.sql'));
+  assert.ok(correction > order.indexOf('202612300001_project_control_center.sql'));
   assert.ok(correction < order.indexOf('202610120001_repair_catalogue_product_aggregate_rpcs.sql'));
 });
 

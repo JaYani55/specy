@@ -33,7 +33,6 @@ import tenantRegistrationRoute from './routes/tenantRegistration';
 import entryGrantsRoute from './routes/entryGrants';
 import adminBindingsRoute from './routes/adminBindings';
 import projectsRoute from './routes/projects';
-import repositorySnapshotsRoute from './routes/repositorySnapshots';
 import deployExecutionsRoute from './routes/deployExecutions';
 import { drainDeployExecutionOutbox, handleDeployExecutionBatch } from './lib/deployExecutionDispatcher';
 import { mountPluginRoutes } from './plugin-routes';
@@ -275,7 +274,6 @@ app.route('/api/webhooks', webhooksRoute);
 app.route('/api/edge-sync', edgeSyncRoute);
 app.route('/api/admin/bindings', adminBindingsRoute);
 app.route('/api', deployExecutionsRoute);
-app.route('/api', repositorySnapshotsRoute);
 app.route('/api', projectsRoute);
 app.route('/api/knowledge-base', knowledgeBase);
 app.route('/api', subTenantsRoute);
@@ -290,9 +288,12 @@ mountPluginRoutes(app);
 
 // SPA Fallback for routes caught by run_worker_first but not handled by Hono
 app.notFound(async (c) => {
+  const url = new URL(c.req.url);
+  if (url.pathname === '/api' || url.pathname.startsWith('/api/') || url.pathname === '/mcp' || url.pathname.startsWith('/mcp/')) {
+    return c.json({ error: 'Not found' }, 404);
+  }
   const assets = c.env.ASSETS;
   if (assets) {
-    const url = new URL(c.req.url);
     const response = await assets.fetch(new Request(new URL('/index.html', url).toString()));
     if (response.ok) return response;
   }
@@ -346,20 +347,6 @@ export default {
           if (published > 0) console.log(`[cron] deploy outbox published: ${published} message(s)`);
         } catch (error) {
           console.error('[cron] deploy outbox drain failed:', error instanceof Error ? error.message : String(error));
-        }
-      })(),
-    );
-
-    // Private repository archives expire after 24 hours. R2 deletion precedes
-    // metadata deletion so a failed purge remains retryable.
-    ctx.waitUntil(
-      (async () => {
-        try {
-          const { purgeExpiredRepositorySnapshots } = await import('./lib/repositorySnapshotExpiry');
-          const purged = await purgeExpiredRepositorySnapshots(env);
-          if (purged > 0) console.log(`[cron] repository snapshots purged: ${purged}`);
-        } catch (error) {
-          console.error('[cron] repository snapshot purge failed:', error instanceof Error ? error.message : String(error));
         }
       })(),
     );

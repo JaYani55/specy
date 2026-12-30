@@ -28,14 +28,33 @@ async function headers(json = false): Promise<Headers> {
   return result;
 }
 
-export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export interface ProjectRequestInit extends RequestInit {
+  download?: boolean;
+}
+
+export async function request<T>(path: string, init: ProjectRequestInit = {}): Promise<T> {
+  const { download = false, ...requestInit } = init;
   const response = await fetch(`${API_URL}${path}`, {
-    ...init,
-    headers: await headers(init.body !== undefined),
+    ...requestInit,
+    headers: await headers(requestInit.body !== undefined),
   });
-  const payload = await response.json().catch(() => null) as ({ error?: string; code?: string } & T) | null;
-  if (!response.ok) throw new ProjectClientError(payload?.error ?? `HTTP ${response.status}`, response.status, payload?.code);
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as { error?: string; code?: string } | null;
+    throw new ProjectClientError(payload?.error ?? `HTTP ${response.status}`, response.status, payload?.code);
+  }
+  if (download) {
+    const disposition = response.headers.get('content-disposition') ?? '';
+    const requested = disposition.match(/filename="?([^";]+)"?/i)?.[1] ?? 'repository.zip';
+    const filename = requested.replace(/[^A-Za-z0-9._-]/g, '_') || 'repository.zip';
+    return { blob: await response.blob(), filename } as T;
+  }
+  const payload = await response.json().catch(() => null) as T | null;
   return payload as T;
+}
+
+export interface ProjectDownload {
+  blob: Blob;
+  filename: string;
 }
 
 function mutation(method: string, value?: unknown): RequestInit {

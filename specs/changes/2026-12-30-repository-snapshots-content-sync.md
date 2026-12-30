@@ -15,7 +15,11 @@ Implemented the Core side of Project Control Center Phases 3–4 and the lazy Co
 
 ## Correction required — Apps/Connections
 
-Later code review confirmed that the direct-`MEDIA_BUCKET` destination bypassed the existing PluraDash Apps and Connections, with no mount resolution, storage catalog registration, or quota reservation. **This implementation is not accepted for rollout.** The verification below covers archive/sync behavior only, not the required storage integration. See [`2026-12-30-snapshot-apps-connections-correction.md`](./2026-12-30-snapshot-apps-connections-correction.md) and Phase 4B in `specs/plans/repository-control-center-cli.md`.
+Later code review confirmed that the custom snapshot route/table/format bypassed the existing PluraDash App → Project wiring and default Connection mount. **This implementation is not accepted for rollout.** The clarified correction is to revert/omit it and use the default mount with the existing App sync/archive logic—no new migration or parallel storage implementation. The verification below covers archive/sync behavior only, not the required storage integration. See [`2026-12-30-snapshot-apps-connections-correction.md`](./2026-12-30-snapshot-apps-connections-correction.md) and Phase 4B in `specs/plans/repository-control-center-cli.md`.
+
+## Phase 4B implementation follow-up
+
+The custom files and migration listed below were subsequently removed and replaced by the existing App/default-mount workflow. Current status and verification are recorded in [`2026-12-30-app-native-repository-sync.md`](./2026-12-30-app-native-repository-sync.md): **1003/1003 Core**, **49/49 root UI**, **121/121 PluraDash**, **67/67 CLI**, and **3,976,420 bytes** of frontend JS with **123,580 bytes** of headroom. The historical verification below describes the earlier custom implementation only.
 
 ## Files Added
 
@@ -69,8 +73,8 @@ Later code review confirmed that the direct-`MEDIA_BUCKET` destination bypassed 
 
 ## Open Gates
 
-- Apply both new migrations twice on disposable Postgres and prove restricted A/B/C access with real RLS/RPCs and private R2 content.
-- Verify scheduled expiry and content download against live R2/Cloudflare; no live infrastructure was changed here.
+- Apply Core migrations twice on disposable Postgres and prove restricted A/B/C access with real RLS/RPCs.
+- Confirm/set a native-R2 default Connection and verify live App quota/catalog accounting, staging expiry, and real GitHub archive/commit behavior; no live infrastructure was changed here.
 - Complete live non-deploy user, content-manager, multi-user, and other-OS credential/TTY checks.
 - Aggregate event/product pages intentionally remain on their reviewed, versioned aggregate workflow. The ordinary collection synchronizer reports them as pending instead of treating them as ordinary pages; complete that workflow in the Phase 5 product pilot.
 - Complete the clean Node 22 matrix and full `fieldnotes-dev` build/deploy pilot. The package stays at 0.1.0.

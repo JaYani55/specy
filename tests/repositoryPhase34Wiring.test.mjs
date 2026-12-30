@@ -25,11 +25,11 @@ test('Object creation enforces projectId and revalidation requires contentManage
   assert.match(schemas, /authorizeSchemaSlug\(c\.env, auth, slug, 'contentManage'\)/);
 });
 
-test('snapshot creation and download use project read rather than deploy authorization', async () => {
-  // Wiring contract: repository export is decoupled from compile/deploy and
-  // never imports the deployment compiler or mints a receipt.
-  const [service, routes] = await Promise.all([read('api/lib/repositorySnapshots.ts'), read('api/routes/repositorySnapshots.ts')]);
-  assert.match(service, /authorizeCoreProject\(env, auth, projectId, 'read'\)/);
-  assert.doesNotMatch(service, /compileManagedDeployment|compileProjectBindings|projects\.deploy|support/);
-  assert.match(routes, /repository-snapshots\/:snapshotId\/content/);
+test('custom snapshot storage route, expiry worker, and migration stay removed', async () => {
+  // Wiring contract: Phase 4B uses the existing PluraDash App sync/archive
+  // API and its staging expiry, never a parallel Core bucket/table workflow.
+  const [index, order] = await Promise.all([read('api/index.ts'), read('scripts/lib/migration-order.mjs')]);
+  assert.doesNotMatch(index, /repositorySnapshots|repositorySnapshotExpiry|repository-snapshots/);
+  assert.doesNotMatch(order, /202612300002_repository_snapshots|project_repository_snapshots/);
+  assert.match(index, /pathname === '\/api' \|\| url\.pathname\.startsWith\('\/api\/'\)[\s\S]*?c\.json\(\{ error: 'Not found' \}, 404\)/);
 });

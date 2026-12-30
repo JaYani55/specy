@@ -409,9 +409,6 @@ export const MIGRATION_ORDER_CORE = [
   // Additive; existing workspace mode remains the default. Must stay above
   // the catalogue repair tail.
   '202612300001_project_control_center.sql',
-  // Private, bounded 24-hour repository snapshots with R2 content and
-  // service-role-only metadata. Must stay above the catalogue repair tail.
-  '202612300002_repository_snapshots.sql',
   // RLS correction: outbox/event and storage-usage triggers must not execute
   // as the dashboard caller; drain RPCs remain service-role-only. Keep above
   // the catalogue repair tail and preserve the latest function bodies.

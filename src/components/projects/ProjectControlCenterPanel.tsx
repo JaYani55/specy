@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ProjectControlCenterDto, RepositorySnapshotMetadata } from '@/services/controlCenterService';
+import type { ProjectControlCenterDto, ProjectRepositoryArchiveMetadata } from '@/services/controlCenterService';
 import type { ProjectCapabilities } from '@/types/project';
 
 const BADGE_CLASS = 'inline-flex rounded-full border border-slate-300 px-2.5 py-0.5 text-xs font-semibold dark:border-slate-700';
@@ -17,15 +17,14 @@ const CAPABILITY_LABELS: Array<[keyof ProjectCapabilities, string]> = [
 
 interface PanelProps {
   controlCenter: ProjectControlCenterDto | null;
-  snapshot: RepositorySnapshotMetadata | null;
+  archive: ProjectRepositoryArchiveMetadata | null;
   busy: boolean;
   error?: string | null;
-  onCreateSnapshot: (options: { includeCollections: boolean; includeObjects: boolean }) => void;
+  onCreateArchive: (options: { includeLiveContent: boolean }) => void;
 }
 
-export default function ProjectControlCenterPanel({ controlCenter, snapshot, busy, error, onCreateSnapshot }: PanelProps) {
-  const [includeCollections, setIncludeCollections] = useState(false);
-  const [includeObjects, setIncludeObjects] = useState(false);
+export default function ProjectControlCenterPanel({ controlCenter, archive, busy, error, onCreateArchive }: PanelProps) {
+  const [includeLiveContent, setIncludeLiveContent] = useState(false);
 
   if (!controlCenter) {
     return <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">{error ?? 'Control Center nicht gefunden.'}</div>;
@@ -60,27 +59,25 @@ export default function ProjectControlCenterPanel({ controlCenter, snapshot, bus
       {contentScope.truncated && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Weitere Inhalte sind nicht in dieser Übersicht enthalten.</p>}
 
       <div className="mt-5 border-t border-slate-200 pt-4 dark:border-slate-800">
-        <h3 className="text-sm font-semibold">Repository-Snapshot</h3>
+        <h3 className="text-sm font-semibold">Repository-Archiv</h3>
         <div className="mt-3 flex flex-wrap items-center gap-4 text-sm">
-          <label className="flex items-center gap-2"><input type="checkbox" checked={includeCollections} onChange={(event) => setIncludeCollections(event.target.checked)} />Seiteninhalte einbeziehen</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={includeObjects} onChange={(event) => setIncludeObjects(event.target.checked)} />Objekte einbeziehen</label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={includeLiveContent} onChange={(event) => setIncludeLiveContent(event.target.checked)} />
+            Collections und Objects einschließen
+          </label>
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || !includeLiveContent || !effectiveCapabilities.read}
             className={BUTTON_CLASS}
-            onClick={() => onCreateSnapshot({ includeCollections, includeObjects })}
+            onClick={() => onCreateArchive({ includeLiveContent })}
           >
-            {busy ? 'Wird erstellt …' : 'Snapshot erstellen'}
+            {busy ? 'Wird erstellt …' : 'Archiv herunterladen'}
           </button>
         </div>
-        {snapshot && (
-          <dl className="mt-4 grid grid-cols-2 gap-2 text-sm md:grid-cols-4">
-            <div><dt className="text-slate-500">Dateien</dt><dd>{snapshot.fileCount}</dd></div>
-            <div><dt className="text-slate-500">Größe</dt><dd>{Math.ceil(snapshot.compressedBytes / 1024)} KB</dd></div>
-            <div><dt className="text-slate-500">Seiteninhalte</dt><dd>{snapshot.includeCollections ? 'Ja' : 'Nein'}</dd></div>
-            <div><dt className="text-slate-500">Objekte</dt><dd>{snapshot.includeObjects ? 'Ja' : 'Nein'}</dd></div>
-            <div className="md:col-span-4"><dt className="text-slate-500">Gültig bis</dt><dd>{new Date(snapshot.expiresAt).toLocaleString('de-DE')}</dd></div>
-          </dl>
+        {archive && (
+          <p className="mt-4 text-sm text-slate-600 dark:text-slate-300">
+            {`${archive.fileCount} Dateien · ${Math.ceil(archive.compressedBytes / 1024)} KB · Gültig bis ${new Date(archive.expiresAt).toLocaleString('de-DE')}`}
+          </p>
         )}
       </div>
     </section>

@@ -1,15 +1,15 @@
 # Producer CLI (`@specy/cli`)
 
-**Status:** Phases 1–3 implemented in development as `@specy/cli` **0.1.0 / protocol 1**. The package includes profiles, scoped credentials, verified navigation, unified Clack/JSON configuration, project bindings/templates, archive validation, and resumable content sync alongside the existing producer flow. Its **58-test suite**, real ConPTY parity, independent two-project templates, archive adversaries, and package dry-run pass. **Phase 4 snapshot storage requires the Apps/Connections correction in Phase 4B before use.** No version upgrade is planned; Phase 5 pilot and live rollout remain gated.
+**Status:** Phases 1–4B implemented in development as `@specy/cli` **0.1.0 / protocol 1**. The package includes profiles, scoped credentials, verified navigation, unified Clack/JSON configuration, project bindings/templates, native PluraDash App archive validation, and resumable content sync alongside the existing producer flow. Its **67-test suite**, real ConPTY parity, independent two-project templates, App archive adversaries, and package dry-run pass. The custom snapshot route/table/format was removed; Console and CLI use the default Connection mount and existing App → Project sync logic with no new migration or parallel storage implementation. No version upgrade is planned; Phase 5 pilot and live rollout remain gated.
 
 - Satellite: `plugins/specy-cli/` (separate `.git`, gitignored workspace convention)
 - Package: `@specy/cli` 0.1.0, Node.js 22, MIT (separate work)
 - Upstream repository URL: **owner-supplied; not present in this workspace**
 - Core contract: [`../platform/deploy-execution-engine.md`](../platform/deploy-execution-engine.md)
 - Package guide: `plugins/specy-cli/README.md`
-- Change records: `plugins/specy-cli/specs/changes/2026-12-29-cli-initial-package.md`, `plugins/specy-cli/specs/changes/2026-12-30-cli-phase2-profiles-navigation.md`, and `plugins/specy-cli/specs/changes/2026-12-30-cli-phase3-4-bindings-repository-sync.md`
+- Change records: `plugins/specy-cli/specs/changes/2026-12-29-cli-initial-package.md`, `plugins/specy-cli/specs/changes/2026-12-30-cli-phase2-profiles-navigation.md`, `plugins/specy-cli/specs/changes/2026-12-30-cli-phase3-4-bindings-repository-sync.md`, and `plugins/specy-cli/specs/changes/2026-12-30-cli-app-native-repository-sync.md`
 - Related plan: [Project Control Center](../plans/repository-control-center-cli.md) — shared Core spine for Console/CLI, project grants, environment-separated repository sync, bindings/templates, and multi-user workflows
-- Implementation progress: **Phases 1–3 implemented; Phase 4 storage correction required** — Core access/Control Center plus CLI profiles, bindings/templates, archive validation, and repository sync. Phase 4B must integrate PluraDash Apps and Connections before snapshot use. Phase 5 pilot, aggregate workflow, live migration/multi-tenant proof, other-OS checks, and clean Node 22 installation remain open. The package stays at 0.1.0.
+- Implementation progress: **Phases 1–4B implemented in dev** — Core access/Control Center plus CLI profiles, bindings/templates, native App archive validation, and repository sync. The default Connection mount and existing App → Project sync/archive logic are wired without a new migration or parallel storage resolver. Phase 5 pilot, aggregate workflow, live migration/multi-tenant proof, other-OS checks, and clean Node 22 installation remain open. The package stays at 0.1.0.
 
 ## 1. Boundary
 
@@ -67,7 +67,7 @@ CI uses `SPECY_TOKEN`. PAT exchange calls `POST /api/tokens/session` with option
 | `access show/grant/revoke` | Reads effective Core capabilities and administers grants through Control Center routes. Mutations require interactive review or explicit non-interactive `--yes`. |
 | `bindings list/available/configure/verify` | Uses project-scoped Core and PluraDash Edge-DB/R2 routes. Configuration writes only the gitignored local resource mapping after confirmation. |
 | `templates list/show/apply` | Validates reusable JSON requirements and explicit binding maps, materializes independent target projects, and never copies instance IDs or credentials. |
-| `repo status/diff/pull/push/import-legacy` | Uses bounded 24-hour snapshots with hash-checked extraction, three-way base state, reviewed rebase, and resumable per-item mutation reports. **Storage destination requires Phase 4B App/Connection integration.** Legacy originals and root deploy artifacts remain untouched. |
+| `repo status/diff/pull/push/import-legacy` | Uses the project-assigned PluraDash App and default Connection mount through `GET /apps` and existing `/sync/pull`, `/sync/status`, `/sync/changes`, `/sync/files`, `/sync/archive`, `/sync/save`, and `/sync/push`. Native manifest/blob-hash extraction, three-way base state, reviewed rebase, deterministic staging sessions, 500-file/10 MiB save batches, strict App commits, and resumable per-item reports are implemented. Legacy originals and root deploy artifacts remain untouched. |
 | `schemas list/pull/diff/create/update/push` | Synchronizes project schemas, attached specs, and frontend metadata with integer `expected_revision` and shared-spec authorization. |
 | `collections list/pull/create/update/push` | Ordinary pages only with explicit `--include-collections` and integer `expected_version`; aggregate pages remain on their reviewed aggregate workflow. |
 | `objects list/pull/create/update/push` | Project-assigned Objects with explicit `--include-objects`, `projectId` creation authorization, and integer `expected_version`. |
@@ -94,16 +94,18 @@ Exactly one operation selector is accepted per execution-creation request. `targ
 
 Project/target selectors and destructive confirmations retain their flag-driven equivalents. Explicit `--project` wins for one invocation without overwriting the saved selection, while environment-mapping mutations require the saved project/workspace to match the target. Non-interactive destructive actions require explicit `--yes`; interactive confirmation defaults to No. A default target is preferred automatically, and reconfiguration supplies the current baseline. Project listing is capped at 500 entries with an explicit error rather than silent truncation. Bindings, templates, repository sync, and frontend/revalidation commands use these same review and authorization boundaries.
 
-## 5. Archive limits
+## 5. App archive and save limits
 
-Local preflight and Core enforcement use the same maximums: 40 MiB total request, 16 MiB compressed and 32 MiB uncompressed per archive, 8 MiB per file, 5,000 files per archive, 20:1 compression ratio, and 1 MiB metadata. Larger inputs require a separately reviewed profile, not a silent limit increase.
+The CLI uses the existing PluraDash App contract rather than the removed generic snapshot limits: **500 files or 10 MiB per save batch** (including base64 overhead), **80 MiB per development file**, **2 MiB per production-snapshot file**, and the existing `PLURADASH_STAGING_TTL_HOURS` staging expiry (default 24 hours). ZIP entry count and compression-ratio checks remain defensive extraction guards, not a second snapshot format. Local design reads/writes use the same App development-file and ZIP-entry limits; the former 8 MiB/32 MiB/5,000-file profile was removed.
 
 ## 6. Verification
 
-- CLI `npm run typecheck` and `npm test` — **58/58 passed**, including independent two-project templates, archive tamper/traversal/symlink/bounds/secret checks, three-way sync, stale writes, opt-in content, legacy import, and secret handling.
-- Core — **1009/1009 tests**, **46/46 root UI tests**, and **105/105 PluraDash tests** passed; frontend typecheck and production build passed. Touched API files have no filtered diagnostics; the full API typecheck retains known generated/plugin errors.
-- Real Windows DPAPI scoped round-trips and an isolated real-ConPTY Clack-versus-JSON test passed. A real Chromium ProjectDetail smoke test created an opt-in snapshot with a UUID idempotency key and no browser errors.
-- `npm run test:perf` — **1/1 passed** against the Terser production build. Bundle budgets pass at **3,976,478 bytes**, leaving **123,522 bytes** below the 4,100,000-byte owner ceiling; the operational total budget is ratcheted to 4,096,000 bytes.
-- `npm run pack:dry` — **103 files**, **109.3 kB packed / 548.2 kB unpacked**. Clean temporary tarball installation with `--ignore-scripts` passed on the current Node 24 runner. The package remains **0.1.0**; no version upgrade is planned.
+- CLI `npm run typecheck` and `npm test` — **67/67 passed**, including independent two-project templates, native App manifest/blob-hash tamper/traversal/symlink/bounds/secret checks, 500-file/10 MiB batching, local 9 MiB acceptance, three-way sync, stale heads/writes, commit-failure base preservation, ambiguous/truncated mapping denial, opt-in content, legacy import, and secret handling.
+- Core — **1003/1003 tests**, **49/49 root UI tests**, and **121/121 PluraDash tests** passed; frontend typecheck and production build passed. Touched API files have no filtered diagnostics; the full API typecheck retains 64 known unrelated diagnostics.
+- Real Windows DPAPI scoped round-trips and an isolated real-ConPTY Clack-versus-JSON test passed. A real Chromium ProjectDetail smoke test downloaded the stub App archive after explicit opt-in with **0 browser errors**.
+- Worker smoke — removed custom snapshot route returns JSON **404** and unauthenticated `GET /api/plugin/pluradash/apps` returns **401**.
+- `npm run test:perf` — **1/1 passed** against the Terser production build. Bundle budgets pass at **3,976,420 bytes**, leaving **123,580 bytes** below the 4,100,000-byte owner ceiling; the operational total budget remains 4,096,000 bytes.
+- `npm run pack:dry` — **103 files**, **116.9 kB packed / 585.2 kB unpacked**. The package remains **0.1.0**; no version upgrade is planned. Clean Node 22 installation on every supported OS remains open.
+- ESLint — **0 errors**, with the same 11 pre-existing warnings.
 
-Open gates: **Phase 4B App/Connection-native snapshot storage**, live authenticated disposable-tenant flow and Core migration/RPC proof, live R2/Cloudflare verification, the reviewed aggregate event/product sync workflow, macOS/Linux credential-store and real-TTY checks, clean Node 22 installation on all supported OSs, and the full `fieldnotes-dev` build/deploy pilot.
+Open gates: live authenticated disposable-tenant flow and Core migration/RPC proof, live default-mount R2/Cloudflare quota/catalog/expiry and real GitHub archive/commit verification, restricted A/B/C multi-user proof, the reviewed aggregate event/product sync workflow, macOS/Linux credential-store and real-TTY checks, clean Node 22 installation on all supported OSs, and the full `fieldnotes-dev` build/deploy pilot.

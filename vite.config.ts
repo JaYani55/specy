@@ -14,7 +14,7 @@ export default defineConfig(({ mode }) => ({
   build: {
     minify: 'terser',
     terserOptions: {
-      compress: { passes: 2 },
+      compress: { passes: 3 },
       format: { comments: 'some' },
     },
   },

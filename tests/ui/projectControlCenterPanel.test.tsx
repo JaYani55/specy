@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import ProjectControlCenterPanel from '@/components/projects/ProjectControlCenterPanel';
-import type { ProjectControlCenterDto, RepositorySnapshotMetadata } from '@/services/controlCenterService';
+import type { ProjectControlCenterDto, ProjectRepositoryArchiveMetadata } from '@/services/controlCenterService';
 
 const PROJECT_ID = '11111111-1111-4111-8111-111111111111';
 
@@ -34,30 +34,19 @@ function dto(): ProjectControlCenterDto {
   } as unknown as ProjectControlCenterDto;
 }
 
-function snapshot(): RepositorySnapshotMetadata {
+function archive(): ProjectRepositoryArchiveMetadata {
   return {
-    repositoryProtocolVersion: 1,
-    snapshotId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-    projectId: PROJECT_ID,
-    tenantId: '22222222-2222-4222-8222-222222222222',
-    createdAt: '2026-12-30T00:00:00.000Z',
-    expiresAt: '2026-12-31T00:00:00.000Z',
-    include: ['design', 'schemas', 'frontend'],
-    includeCollections: true,
-    includeObjects: true,
     fileCount: 7,
-    totalBytes: 2048,
     compressedBytes: 1024,
-    contentHash: 'a'.repeat(64),
-    versions: { 'schema:blog': 3 },
+    expiresAt: '2026-12-31T00:00:00.000Z',
   };
 }
 
 describe('ProjectControlCenterPanel', () => {
-  it('renders effective access and forwards opt-in snapshot creation', () => {
-    const onCreateSnapshot = vi.fn();
+  it('requires live-content opt-in and forwards App archive creation', () => {
+    const onCreateArchive = vi.fn();
     const { rerender } = render(
-      <ProjectControlCenterPanel controlCenter={dto()} snapshot={null} busy={false} onCreateSnapshot={onCreateSnapshot} />,
+      <ProjectControlCenterPanel controlCenter={dto()} archive={null} busy={false} onCreateArchive={onCreateArchive} />,
     );
 
     expect(screen.getByText('Projekt-Control-Center')).toBeTruthy();
@@ -66,20 +55,22 @@ describe('ProjectControlCenterPanel', () => {
     expect(screen.getByText(/Bereitstellen/).parentElement?.textContent).toContain('Nicht erlaubt');
     expect(screen.getByText('Weitere Inhalte sind nicht in dieser Übersicht enthalten.')).toBeTruthy();
 
-    fireEvent.click(screen.getByLabelText('Seiteninhalte einbeziehen'));
-    fireEvent.click(screen.getByLabelText('Objekte einbeziehen'));
-    fireEvent.click(screen.getByRole('button', { name: 'Snapshot erstellen' }));
-    expect(onCreateSnapshot).toHaveBeenCalledWith({ includeCollections: true, includeObjects: true });
+    const button = screen.getByRole('button', { name: 'Archiv herunterladen' });
+    expect(button).toBeDisabled();
+    fireEvent.click(screen.getByLabelText('Collections und Objects einschließen'));
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(onCreateArchive).toHaveBeenCalledWith({ includeLiveContent: true });
 
     rerender(
-      <ProjectControlCenterPanel controlCenter={dto()} snapshot={snapshot()} busy={false} onCreateSnapshot={onCreateSnapshot} />,
+      <ProjectControlCenterPanel controlCenter={dto()} archive={archive()} busy={false} onCreateArchive={onCreateArchive} />,
     );
-    expect(screen.getByText('Gültig bis')).toBeTruthy();
-    expect(screen.getByText('7')).toBeTruthy();
+    expect(screen.getByText(/Gültig bis/)).toBeTruthy();
+    expect(screen.getByText(/7 Dateien/)).toBeTruthy();
   });
 
   it('shows a safe error when Control Center is unavailable', () => {
-    render(<ProjectControlCenterPanel controlCenter={null} snapshot={null} busy={false} error="Nicht autorisiert" onCreateSnapshot={vi.fn()} />);
+    render(<ProjectControlCenterPanel controlCenter={null} archive={null} busy={false} error="Nicht autorisiert" onCreateArchive={vi.fn()} />);
     expect(screen.getByRole('alert')).toHaveTextContent('Nicht autorisiert');
   });
 
@@ -88,5 +79,7 @@ describe('ProjectControlCenterPanel', () => {
     const source = await import('node:fs/promises').then(({ readFile }) => readFile(resolve(process.cwd(), 'src/pages/ProjectDetail.tsx'), 'utf8'));
     expect(source).toContain("lazy(() => import('@/components/projects/ProjectControlCenterPanel'))");
     expect(source).toContain('<Suspense');
+    expect(source).toContain('createProjectRepositoryArchive');
+    expect(source).not.toContain('createProjectRepositorySnapshot');
   });
 });
