@@ -11,7 +11,7 @@ import {
   type ExecutionConfirmation,
   type ExecutionRecordStore,
 } from './deployExecutionEngine.ts';
-import { assertSafeText } from './bindingValidation.ts';
+import { assertSafeText, canonicalJson } from './bindingValidation.ts';
 
 export interface CompilationReceiptRecord {
   id: string;
@@ -104,6 +104,19 @@ export interface DeployExecutionStore extends ExecutionRecordStore, EngineReceip
     bundle: DeployBundleRecord | null;
     receipt: CompilationReceiptRecord | null;
   } | null>;
+}
+
+function sameReceiptContent(left: CompilationReceiptRecord, right: CompilationReceiptRecord): boolean {
+  return left.receiptHash === right.receiptHash &&
+    left.tenantId === right.tenantId &&
+    left.projectId === right.projectId &&
+    left.targetId === right.targetId &&
+    left.targetKey === right.targetKey &&
+    left.manifestHash === right.manifestHash &&
+    left.scopeHash === right.scopeHash &&
+    left.targetBaselineHash === right.targetBaselineHash &&
+    left.packagePlanHash === right.packagePlanHash &&
+    canonicalJson(left.receiptJson) === canonicalJson(right.receiptJson);
 }
 
 function assertStatus(status: string): asserts status is DeployExecutionStatus {
@@ -204,8 +217,16 @@ export class InMemoryDeployExecutionStore implements DeployExecutionStore {
   }
 
   async insertReceipt(receipt: CompilationReceiptRecord): Promise<CompilationReceiptRecord> {
+    const byId = this.compilationReceipts.get(receipt.id);
+    const duplicate = byId ?? [...this.compilationReceipts.values()].find((value) => value.receiptHash === receipt.receiptHash);
+    if (duplicate) {
+      if (!sameReceiptContent(duplicate, receipt)) {
+        throw new DeployExecutionError(409, 'receipt_conflict', 'Compilation receipt content or ownership conflict.');
+      }
+      return { ...duplicate, receiptJson: { ...duplicate.receiptJson } };
+    }
     this.compilationReceipts.set(receipt.id, { ...receipt, receiptJson: { ...receipt.receiptJson } });
-    return { ...receipt };
+    return { ...receipt, receiptJson: { ...receipt.receiptJson } };
   }
 
   async getReceipt(receiptId: string): Promise<CompilationReceiptRecord | null> {
@@ -288,9 +309,23 @@ export class InMemoryDeployExecutionStore implements DeployExecutionStore {
   async record(checkpoint: ExecutionCheckpoint, execution: DeployExecutionRecord) {
     const validation = await this.checkpointService.record(checkpoint, execution);
     if (!validation.accepted) return validation;
-    const duplicate = this.checkpoints.some((value) => value.executionId === checkpoint.executionId &&
+    const duplicate = this.checkpoints.find((value) => value.executionId === checkpoint.executionId &&
       value.generation === checkpoint.generation && value.stepKey === checkpoint.stepKey && value.stepAttempt === checkpoint.stepAttempt);
-    if (duplicate) return { accepted: true };
+    if (duplicate) {
+      const identical = duplicate.status === checkpoint.status &&
+        duplicate.providerVersionId === checkpoint.providerVersionId &&
+        duplicate.providerOperationId === checkpoint.providerOperationId &&
+        duplicate.runtimePolicyHash === checkpoint.runtimePolicyHash &&
+        duplicate.evidenceRef === checkpoint.evidenceRef &&
+        duplicate.confirmationLevel === checkpoint.confirmationLevel &&
+        duplicate.safeReason === checkpoint.safeReason;
+      if (identical) return { accepted: true };
+      const stepAttempt = Math.max(0, ...this.checkpoints
+        .filter((value) => value.executionId === checkpoint.executionId && value.generation === checkpoint.generation && value.stepKey === checkpoint.stepKey)
+        .map((value) => value.stepAttempt)) + 1;
+      this.checkpoints.push({ ...checkpoint, stepAttempt });
+      return { accepted: true };
+    }
     this.checkpoints.push({ ...checkpoint });
     return { accepted: true };
   }

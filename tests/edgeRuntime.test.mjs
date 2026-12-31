@@ -10,6 +10,7 @@ import {
 } from '../packages/edge-runtime/index.ts';
 
 const NOW = 1_000_000;
+const ISSUER = 'https://identity.test/auth/v1';
 
 function base64url(value) {
   return Buffer.from(value).toString('base64url');
@@ -17,22 +18,23 @@ function base64url(value) {
 
 async function identityProvider() {
   const pair = await crypto.subtle.generateKey(
-    { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    { name: 'ECDSA', namedCurve: 'P-256' },
     true,
     ['sign', 'verify'],
   );
   const jwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
   jwk.kid = 'test-key';
-  jwk.alg = 'RS256';
+  jwk.alg = 'ES256';
   jwk.use = 'sig';
 
   return {
     jwk,
-    async token(overrides = {}) {
+    async token(overrides = {}, headerOverrides = {}) {
       const nowSeconds = Math.floor(NOW / 1000);
-      const header = base64url(JSON.stringify({ alg: 'RS256', kid: 'test-key', typ: 'JWT' }));
+      const header = base64url(JSON.stringify({ alg: 'ES256', kid: 'test-key', typ: 'JWT', ...headerOverrides }));
       const payload = base64url(JSON.stringify({
         sub: 'user-1',
+        iss: ISSUER,
         tenant_id: 'tenant-1',
         sub_tenant_id: null,
         tenant_roles: ['reader'],
@@ -44,7 +46,7 @@ async function identityProvider() {
         ...overrides,
       }));
       const data = new TextEncoder().encode(`${header}.${payload}`);
-      const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, data);
+      const signature = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, pair.privateKey, data);
       return `${header}.${payload}.${base64url(signature)}`;
     },
   };
@@ -132,6 +134,7 @@ async function runtime(identity, tokenOverrides = {}) {
   const binding = createSpecyD1Binding(fakeDb(), {
     expectedTenantId: 'tenant-1',
     expectedProjectId: 'project-1',
+    expectedIssuer: ISSUER,
     jwksUrl: 'https://identity.test/jwks',
     fetchFn: async () => new Response(JSON.stringify({ keys: [idp.jwk] }), { status: 200 }),
     now: () => NOW,
@@ -160,12 +163,81 @@ test('rejects wrong tenant, wrong audience, expired and tampered tokens', async 
   const binding = createSpecyD1Binding(fakeDb(), {
     expectedTenantId: 'tenant-1',
     expectedProjectId: 'project-1',
+    expectedIssuer: ISSUER,
     jwksUrl: 'https://identity.test/jwks',
     fetchFn: async () => new Response(JSON.stringify({ keys: [idp.jwk] }), { status: 200 }),
     now: () => NOW,
   });
   await assert.rejects(
     binding.authenticate(new Request('https://app.test', { headers: { Authorization: `Bearer ${tampered}` } })),
+    (error) => error.code === 'invalid_signature',
+  );
+});
+
+test('requires ES256, a matching issuer and strict EC P-256 key metadata', async () => {
+  await assert.rejects(runtime(null, { iss: 'https://wrong.example/auth/v1' }), (error) => error.code === 'issuer_mismatch');
+  await assert.rejects(runtime(null, { iss: null }), (error) => error.code === 'issuer_mismatch');
+  assert.throws(() => createSpecyD1Binding(fakeDb(), {
+    expectedTenantId: 'tenant-1',
+    expectedProjectId: 'project-1',
+    jwksUrl: 'https://identity.test/jwks',
+  }), /expectedIssuer/);
+
+  const idp = await identityProvider();
+  const rs256Token = await idp.token({}, { alg: 'RS256' });
+  const binding = createSpecyD1Binding(fakeDb(), {
+    expectedTenantId: 'tenant-1',
+    expectedProjectId: 'project-1',
+    expectedIssuer: ISSUER,
+    jwksUrl: 'https://identity.test/jwks',
+    fetchFn: async () => new Response(JSON.stringify({ keys: [idp.jwk] }), { status: 200 }),
+    now: () => NOW,
+  });
+  await assert.rejects(
+    binding.authenticate(new Request('https://app.test', { headers: { Authorization: `Bearer ${rs256Token}` } })),
+    (error) => error.code === 'invalid_jwt_algorithm',
+  );
+
+  for (const override of [{ kty: 'RSA' }, { crv: 'P-384' }, { alg: 'RS256' }, { use: 'enc' }]) {
+    const invalidKeyBinding = createSpecyD1Binding(fakeDb(), {
+      expectedTenantId: 'tenant-1',
+      expectedProjectId: 'project-1',
+      expectedIssuer: ISSUER,
+      jwksUrl: 'https://identity.test/jwks',
+      fetchFn: async () => new Response(JSON.stringify({ keys: [{ ...idp.jwk, ...override }] }), { status: 200 }),
+      now: () => NOW,
+    });
+    const token = await idp.token();
+    await assert.rejects(
+      invalidKeyBinding.authenticate(new Request('https://app.test', { headers: { Authorization: `Bearer ${token}` } })),
+      (error) => error.code === 'jwks_key_not_found',
+    );
+  }
+});
+
+test('refreshes JWKS for key rotation and rejects malformed ES256 signature lengths', async () => {
+  const idp = await identityProvider();
+  const token = await idp.token();
+  let calls = 0;
+  const binding = createSpecyD1Binding(fakeDb(), {
+    expectedTenantId: 'tenant-1',
+    expectedProjectId: 'project-1',
+    expectedIssuer: ISSUER,
+    jwksUrl: 'https://identity.test/rotation-jwks',
+    fetchFn: async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ keys: calls === 1 ? [] : [idp.jwk] }), { status: 200 });
+    },
+    now: () => NOW,
+  });
+  const identity = await binding.authenticate(new Request('https://app.test', { headers: { Authorization: `Bearer ${token}` } }));
+  assert.equal(identity.userId, 'user-1');
+  assert.equal(calls, 2);
+
+  const parts = token.split('.');
+  parts[2] = base64url(new Uint8Array(63));
+  await assert.rejects(
+    binding.authenticate(new Request('https://app.test', { headers: { Authorization: `Bearer ${parts.join('.')}` } })),
     (error) => error.code === 'invalid_signature',
   );
 });
@@ -220,6 +292,7 @@ test('rejects a mismatched D1 project config pin', async () => {
   const binding = createSpecyD1Binding(fakeDb(), {
     expectedTenantId: 'tenant-1',
     expectedProjectId: 'project-2',
+    expectedIssuer: ISSUER,
     jwksUrl: 'https://identity.test/jwks',
     fetchFn: async () => new Response(JSON.stringify({ keys: [idp.jwk] }), { status: 200 }),
     now: () => NOW,
@@ -253,6 +326,7 @@ test('R2 enforces project prefixes and explicit operation allowlists', async () 
   const options = {
     expectedTenantId: 'tenant-1',
     expectedProjectId: 'project-1',
+    expectedIssuer: ISSUER,
     jwksUrl: 'https://identity.test/jwks',
     fetchFn: async () => new Response(JSON.stringify({ keys: [idp.jwk] }), { status: 200 }),
     now: () => NOW,
@@ -295,6 +369,7 @@ test('R2 catalog reserves, finalizes, releases and reconciles delete operations'
   const options = {
     expectedTenantId: 'tenant-1',
     expectedProjectId: 'project-1',
+    expectedIssuer: ISSUER,
     jwksUrl: 'https://identity.test/jwks',
     fetchFn: async () => new Response(JSON.stringify({ keys: [idp.jwk] }), { status: 200 }),
     now: () => NOW,

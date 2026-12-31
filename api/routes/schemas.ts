@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { createSupabaseAdminClient, createSupabaseClient, hasSupabaseAdminCredential, type Env } from '../lib/supabase';
 import { getOptionalAuthSession, parseBearerToken, requireAppRole, requireAuthSession } from '../lib/auth';
@@ -39,7 +39,7 @@ import {
   type PageRevalidationTriggerInput,
 } from '../lib/schemaRevalidation';
 import { createEventPageAggregate, EventPageAggregateError, parseEventPageCreateInput, updateEventPageAggregate } from '../lib/eventPageAggregates';
-import { resolvePublicSchema, schemaNotFoundMessage } from '../lib/schemaLookup';
+import { resolvePublicSchema, schemaNotFoundMessage, type PublicSchemaRow } from '../lib/schemaLookup';
 import { createRepositorySchema, getRepositorySchemaExport } from '../lib/repositorySchemas';
 import { BindingValidationError } from '../lib/bindingValidation';
 import { assertContentVersion, ContentVersionConflict, parseExpectedVersion } from '../lib/contentVersion';
@@ -679,6 +679,30 @@ async function getSchemaSecretStatus(
   }
 }
 
+const PUBLIC_SPEC_COLUMNS = 'id, slug, api_slug, name, description, schema, llm_instructions, registration_status, frontend_url, revalidation_endpoint, slug_structure, integration_requirements, is_default, created_at, updated_at, tenant_id, entity_kind, definition_revision, editor_config, content_scope, api_token_required';
+
+async function resolveRegisteredSpec(c: Context<{ Bindings: Env }>, slug: string): Promise<{ schema: PublicSchemaRow } | { response: Response }> {
+  // Public specs and pages share the same admin resolver and publication gate.
+  // The explicit projection never returns registration codes or revalidation secrets.
+  const admin = await createSupabaseAdminClient(c.env);
+  const resolution = await resolvePublicSchema(admin, slug, PUBLIC_SPEC_COLUMNS);
+  if (!resolution.schema) return { response: c.json({ error: schemaNotFoundMessage(slug, resolution.hint) }, 404) };
+  const schema = resolution.schema;
+  if (schema.registration_status !== 'registered') {
+    return { response: c.json({ error: `Schema "${slug}" is not publicly registered` }, 404) };
+  }
+  if (schema.tenant_id) {
+    const gate = await enforcePublishTokenGate(c.env, c.req.header('Authorization'), {
+      tenantId: schema.tenant_id,
+      surface: 'pages',
+      resourceId: schema.id,
+      apiTokenRequired: schema.api_token_required,
+    });
+    if (!gate.ok) return { response: c.json({ error: gate.error }, gate.status) };
+  }
+  return { schema };
+}
+
 // POST /api/schemas — create in the authorized workspace and assign to one project.
 schemas.post('/', async (c) => {
   const auth = await requireAuthSession(c);
@@ -885,22 +909,19 @@ schemas.get('/:slug/spec.txt', async (c) => {
   // Bearer values may be PATs — exchange first (specs/auth/api-tokens.md §4).
   const auth = await getOptionalAuthSession(c);
   if (auth instanceof Response) return auth;
-  const supabase = await createSupabaseClient(c.env, auth?.token);
-
-  const resolution = await resolvePublicSchema(supabase, slug, '*');
-  if (!resolution.schema) {
-    return c.text(`${schemaNotFoundMessage(slug, resolution.hint)}.`, 404);
-  }
-  const schema = resolution.schema;
+  const resolved = await resolveRegisteredSpec(c, slug);
+  if ('response' in resolved) return resolved.response;
+  const schema = resolved.schema;
 
   // Count pages using this schema
-  const { count } = await supabase
+  const admin = await createSupabaseAdminClient(c.env);
+  const { count } = await admin
     .from('pages')
     .select('*', { count: 'exact', head: true })
     .eq('schema_id', schema.id);
 
-  const specBundle = await getSchemaSpecBundle(c.env, { id: schema.id }, auth ? { token: auth.token } : undefined);
-  const targets = await getSchemaFrontendTargets(c.env, schema.id, auth?.token);
+  const specBundle = await getSchemaSpecBundle(c.env, { id: schema.id }, { publicOnly: true, token: auth?.token });
+  const targets = await getSchemaFrontendTargets(c.env, schema.id, undefined, { publicRead: true });
   const baseUrl = await getPublicWorkerUrl(c.env, new URL(c.req.url).origin);
   const lines = buildSpecSections(schema, count ?? 0, baseUrl, specBundle, targets);
   lines.push(
@@ -927,21 +948,18 @@ schemas.get('/:slug/spec', async (c) => {
   // Bearer values may be PATs — exchange first (specs/auth/api-tokens.md §4).
   const auth = await getOptionalAuthSession(c);
   if (auth instanceof Response) return auth;
-  const supabase = await createSupabaseClient(c.env, auth?.token);
+  const resolved = await resolveRegisteredSpec(c, slug);
+  if ('response' in resolved) return resolved.response;
+  const schema = resolved.schema;
 
-  const resolution = await resolvePublicSchema(supabase, slug, '*');
-  if (!resolution.schema) {
-    return c.json({ error: schemaNotFoundMessage(slug, resolution.hint) }, 404);
-  }
-  const schema = resolution.schema;
-
-  const { count } = await supabase
+  const admin = await createSupabaseAdminClient(c.env);
+  const { count } = await admin
     .from('pages')
     .select('*', { count: 'exact', head: true })
     .eq('schema_id', schema.id);
 
-  const specBundle = await getSchemaSpecBundle(c.env, { id: schema.id }, auth ? { token: auth.token } : undefined);
-  const targets = await getSchemaFrontendTargets(c.env, schema.id, auth?.token);
+  const specBundle = await getSchemaSpecBundle(c.env, { id: schema.id }, { publicOnly: true, token: auth?.token });
+  const targets = await getSchemaFrontendTargets(c.env, schema.id, undefined, { publicRead: true });
 
   return c.json({
     schema: { ...schema, slug: schema.api_slug, schema_slug: schema.slug },
@@ -1054,6 +1072,7 @@ schemas.post('/:slug/pages', async (c) => {
   const pageInsert: Record<string, unknown> = {
     name: input.name.trim(), slug: uniqueSlug, content: pageContent,
     status: input.status ?? 'draft', schema_id: schema.id, owner_user_id: auth.userId,
+    ...(typeof schema.project_id === 'string' && schema.project_id ? { project_id: schema.project_id } : {}),
     ...(input.domain_url !== undefined ? { domain_url: input.domain_url } : {}),
   };
   if (schema.tenant_id) pageInsert.tenant_id = schema.tenant_id;

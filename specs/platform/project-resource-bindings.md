@@ -1,6 +1,6 @@
 # Project Resource Bindings
 
-**Status:** implemented (dev) 2026-12-26; Core project identity/lifecycle added 2026-12-27 · **Live rollout verification pending**
+**Status:** implemented and exercised in development; Edge Runtime 0.4.0 and Field Notes authenticated acceptance verified · **Production rollout and canonical package publication remain open**
 
 Provider-agnostic resource bindings for customer projects, a super-admin
 operations overview, and the PluraDash D1/GitHub implementations. Design and
@@ -254,20 +254,23 @@ secret provider is included because native D1 needs no runtime token.
 
 ## 8. Runtime package
 
-`@specy/edge-runtime@0.3.0` is implemented in `packages/edge-runtime` and linked
+`@specy/edge-runtime@0.4.0` is implemented in `packages/edge-runtime` and linked
 as a workspace dependency. Generated adapters export `createBinding(env)` and
 the compiler emits the `@specy/edge-runtime` dependency. Contract and security
 guide: [`../agents/edge-runtime.md`](../agents/edge-runtime.md).
 
-It verifies RS256 JWTs against cached JWKS, requires `specy-customer-app` and
-`authenticated` audiences, pins `tenant_id` and `expected_project_id`, enforces
+It verifies ES256 JWTs and exact issuers against cached JWKS, requires
+`specy-customer-app` and `authenticated` audiences, pins `tenant_id` and
+`expected_project_id`, enforces
 entry grants and sub-workspace visibility, and projects object data in the worker
 using Core read-path semantics. D1 queries allow shared rows plus the pinned
 project. The server-side R2 adapter adds operation and relative-prefix
 allowlists. Identity/binding resolution is local; optional catalog callbacks
 call Specy only for shared quota accounting, never for object-byte transport.
 
-## 9. Verification and rollout limits
+## 9. Historical verification checkpoint (2026-12-26)
+
+The results below are an early checkpoint, not the current baseline. Current evidence is Core **1026/1026**, Edge Runtime **13/13**, PluraDash **137/137**, CLI **91/91**, root UI **49/49**, and Field Notes **16/16**, plus real development deployment/readback and two complete sub-tenant browser flows. See [`../agents/fieldnotes-producer-pilot.md`](../agents/fieldnotes-producer-pilot.md) and [`../architecture/deploy-runtime.md`](../architecture/deploy-runtime.md).
 
 - `npm run typecheck` — passed.
 - `npm run typecheck:edge-runtime` — passed.
@@ -291,7 +294,7 @@ one repository before testing a dev push and production deploy.
 
 **Package rollout prerequisite:** the workspace link works only inside this
 repository. Before an external customer build, publish
-`@specy/edge-runtime@0.3.0` to the chosen package registry or supply the same
+`@specy/edge-runtime@0.4.0` to the chosen package registry or supply the same
 package artifact through the customer's approved dependency mirror.
 
 ## 10. Core Projects expansion (2026-12-27)

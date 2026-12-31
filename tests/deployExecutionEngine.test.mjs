@@ -173,6 +173,44 @@ test('dispatcher separates policy decision from engine execution and honors requ
   await assert.rejects(() => denyRunner.dispatch(denied.executionId), /denied by target policy/);
 });
 
+test('dispatcher reconcile recovers only dispatches without provider IDs', async () => {
+  const store = new InMemoryDeployExecutionStore();
+  const record = execution();
+  await store.insertExecution(record);
+  const engine = new FakeEngine();
+  const runner = dispatcher(store, engine);
+  const recovered = await runner.reconcile(record.executionId);
+  assert.equal(recovered.status, 'accepted');
+  assert.equal(engine.starts.length, 1);
+  assert.equal(engine.reconcileCalls, 0);
+
+  const recoveryStore = new InMemoryDeployExecutionStore();
+  const recoveryRecord = execution({
+    executionId: '88888888-8888-4888-8888-888888888888',
+    status: 'reconciliation_required',
+  });
+  await recoveryStore.insertExecution(recoveryRecord);
+  const recoveryEngine = new FakeEngine();
+  const recoveryRunner = dispatcher(recoveryStore, recoveryEngine);
+  const restarted = await recoveryRunner.reconcile(recoveryRecord.executionId);
+  assert.equal(restarted.status, 'accepted');
+  assert.equal(recoveryEngine.starts.length, 1);
+  assert.equal(recoveryEngine.reconcileCalls, 0);
+
+  const providerStore = new InMemoryDeployExecutionStore();
+  const providerRecord = execution({
+    executionId: '77777777-7777-4777-8777-777777777777',
+    providerVersionId: 'version-1',
+  });
+  await providerStore.insertExecution(providerRecord);
+  const providerEngine = new FakeEngine();
+  const providerRunner = dispatcher(providerStore, providerEngine);
+  const reconciled = await providerRunner.reconcile(providerRecord.executionId);
+  assert.equal(reconciled.status, 'succeeded');
+  assert.equal(providerEngine.starts.length, 0);
+  assert.equal(providerEngine.reconcileCalls, 1);
+});
+
 test('checkpoint service rejects stale generations and requires active readback evidence', async () => {
   const service = new DeployCheckpointService();
   const record = execution();
@@ -216,6 +254,40 @@ test('in-memory store inserts final state directly and protects approval hashes 
   await assert.rejects(() => store.insertExecution(execution({ executionId: '99999999-9999-4999-8999-999999999999', idempotencyKey: 'other' })), /active execution/);
 });
 
+test('checkpoint attempts deduplicate retries and preserve conflicting evidence', async () => {
+  const store = new InMemoryDeployExecutionStore();
+  const record = execution();
+  await store.insertExecution(record);
+  const checkpoint = {
+    executionId: record.executionId,
+    generation: record.generation,
+    stepKey: 'readback',
+    stepAttempt: 1,
+    status: 'succeeded',
+    providerVersionId: 'version-1',
+    providerOperationId: 'operation-1',
+    runtimePolicyHash: HASH_A,
+    evidenceRef: 'cloudflare-active-readback',
+    confirmationLevel: 'readback-verified',
+  };
+  await store.record(checkpoint, record);
+  await store.record({ ...checkpoint }, record);
+  assert.equal(store.checkpoints.length, 1);
+  await store.record({ ...checkpoint, providerOperationId: 'operation-2' }, record);
+  assert.equal(store.checkpoints.length, 2);
+  assert.equal(store.checkpoints[1].stepAttempt, 2);
+  const confirmation = await store.confirm({
+    executionId: record.executionId,
+    generation: record.generation,
+    providerVersionId: 'version-1',
+    providerOperationId: 'operation-2',
+    runtimePolicyHash: HASH_A,
+    evidenceRef: 'cloudflare-active-readback',
+    confirmationLevel: 'readback-verified',
+  }, record);
+  assert.equal(confirmation.accepted, true);
+});
+
 test('outbox leases recover published and processing rows after timeout', async () => {
   let now = Date.now();
   const store = new InMemoryDeployExecutionStore(() => new Date(now));
@@ -236,6 +308,7 @@ test('outbox leases recover published and processing rows after timeout', async 
 test('Workflow adapter maps duplicate instance responses to the existing receipt', async () => {
   const receipts = new InMemoryEngineReceiptStore();
   let creates = 0;
+  let fetchedId = '';
   const binding = {
     async create({ id }) {
       creates += 1;
@@ -245,6 +318,7 @@ test('Workflow adapter maps duplicate instance responses to the existing receipt
       throw error;
     },
     get(id) {
+      fetchedId = id;
       return { status: async () => ({ status: 'running' }), terminate: async () => {} };
     },
   };
@@ -254,8 +328,11 @@ test('Workflow adapter maps duplicate instance responses to the existing receipt
   const secondAdapter = new WorkflowExecutionEngineAdapter({ binding, receipts: new InMemoryEngineReceiptStore() });
   const second = await secondAdapter.startExecution(input);
   assert.equal(creates, 2);
-  assert.equal(first.engineExecutionId, `${input.executionId}:${input.generation}`);
+  assert.equal(first.engineExecutionId, `${input.executionId}-${input.generation}`);
+  assert.match(first.engineExecutionId, /^[A-Za-z0-9_-]+$/);
+  assert.equal(fetchedId, first.engineExecutionId);
   assert.equal(second.status, 'running');
+  await assert.rejects(() => adapter.startExecution({ ...input, executionId: 'invalid:id' }), /Workflow instance ID/);
 });
 
 test('compile-only aliases register without an engine and reject execution', async () => {

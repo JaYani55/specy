@@ -173,3 +173,16 @@ test('CI-44: PluraDash baseline narrowed to the strictest route requirement', as
   assert.match(index, /anyRole: \['support', 'super-admin'\]/);
   assert.doesNotMatch(index, /anyRole: \['user', 'staff', 'admin', 'support', 'super-admin'\]/);
 });
+
+test('registration acceptance idempotency uses real membership columns and complete link metadata', async () => {
+  // Cross-file wiring contract: PostgREST lookups must not select the
+  // nonexistent tenant_users.id column or silently ignore lookup failures.
+  const route = await readFileAt('api/routes/tenantRegistration.ts');
+  assert.match(route, /\.select\(LINK_METADATA_COLUMNS\)/);
+  assert.match(route, /scopedError/);
+  assert.match(route, /existingSubError/);
+  assert.match(route, /state\.reason !== 'exhausted'/);
+  assert.doesNotMatch(route, /from\('tenant_users'\)\s*\.select\('id, tenant_id, sub_tenant_id, tenant_roles, status'\)/);
+  const validMembershipSelects = [...route.matchAll(/from\('tenant_users'\)\s*\.select\('tenant_id, sub_tenant_id, tenant_roles, status'\)/g)];
+  assert.ok(validMembershipSelects.length >= 2);
+});

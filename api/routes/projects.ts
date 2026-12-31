@@ -333,10 +333,15 @@ projects.post('/projects/:projectId/deploy', async (c) => {
     const { project, capabilities } = await authorizeCoreProject(c.env, auth, c.req.param('projectId'), 'deploy', true);
     const input = await body(c);
     const requestedKey = assertSafeText(String(input.deployTargetKey ?? input.publicTargetKey ?? input.targetKey ?? ''), 'deployTargetKey', 128);
+    if (input.schemaKeys !== undefined && (!Array.isArray(input.schemaKeys) || input.schemaKeys.some((key: unknown) => typeof key !== 'string'))) {
+      throw new BindingValidationError('schemaKeys muss ein String-Array sein.', 422, 'invalid_schema_reference');
+    }
     const managed = await compileManagedDeployment(c.env, auth, project, capabilities, {
       requestedKey,
       manifest: input.manifest,
       idempotencyKey: typeof input.idempotencyKey === 'string' ? input.idempotencyKey : undefined,
+      requestOrigin: new URL(c.req.url).origin,
+      schemaKeys: input.schemaKeys as string[] | undefined,
     });
     if (managed) return managed;
     const compiled = await compileProjectBindingsForTargetKey(

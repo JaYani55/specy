@@ -1,6 +1,6 @@
 # @specy/edge-runtime
 
-Customer-worker primitives for native Specy D1 and R2 bindings. Version `0.3.0`.
+Customer-worker primitives for native Specy D1 and R2 bindings. Version `0.4.0`.
 
 ## D1
 
@@ -11,13 +11,15 @@ export const createBinding = (env: SpecyBindingEnv) =>
   createSpecyD1Binding(env.APP_DB, {
     expectedTenantId: '<workspace-uuid>',
     expectedProjectId: '<core-project-uuid>',
+    expectedIssuer: 'https://<supabase-project>.supabase.co/auth/v1',
     jwksUrl: 'https://<supabase-project>.supabase.co/auth/v1/.well-known/jwks.json',
     specyApiOrigin: 'https://<specy-worker-origin>',
   });
 ```
 
-- `authenticate(request)` requires an RS256 Bearer JWT with `kid`, a valid
-  signature, acceptable time window, `token_audiences` containing
+- `authenticate(request)` requires an ES256 Bearer JWT with `kid`, a valid
+  EC P-256 signature, an exact `iss` match for `expectedIssuer`, acceptable
+  time window, `token_audiences` containing
   `specy-customer-app`, standard `aud` containing `authenticated`, and `tenant_id`
   exactly matching `expectedTenantId`.
 - `_specy_project_config` must contain matching `expected_tenant_id` and
@@ -44,6 +46,7 @@ export const createBinding = (env: SpecyBindingEnv) =>
   createSpecyR2Binding(env.PROJECT_FILES, {
     expectedTenantId: '<workspace-uuid>',
     expectedProjectId: '<core-project-uuid>',
+    expectedIssuer: 'https://<supabase-project>.supabase.co/auth/v1',
     jwksUrl: 'https://<supabase-project>.supabase.co/auth/v1/.well-known/jwks.json',
     // Optional least-privilege grants; defaults are read/list only.
     allowedOperations: ['read', 'list'],

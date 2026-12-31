@@ -245,11 +245,11 @@ test('compiler emits the central runtime index and deterministic package depende
   const compile = provider.compileArtifacts;
   provider.compileArtifacts = async (resolved) => ({
     ...await compile(resolved),
-    packageJsonPatch: { dependencies: { '@specy/edge-runtime': '0.3.0' } },
+    packageJsonPatch: { dependencies: { '@specy/edge-runtime': '0.4.0' } },
   });
   const compiled = await compileProjectBindings(systemContext, 'tenant-1', 'project-1', target, manifest, { deps: deps(provider) });
   assert.ok(compiled.generatedFiles['.specy/generated/runtime.ts'].includes('export { createBinding as APP_DB }'));
-  assert.ok(compiled.generatedFiles['package.json'].includes('"@specy/edge-runtime": "0.3.0"'));
+  assert.ok(compiled.generatedFiles['package.json'].includes('"@specy/edge-runtime": "0.4.0"'));
   assert.equal(compiled.receipt.packageBaselineHash.length, 64);
 });
 

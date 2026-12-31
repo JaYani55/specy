@@ -395,6 +395,8 @@ Core validates alias ownership and collisions, provider namespaces, baseline ver
 
 The engine RPC is `DeploymentExecutionEngine` with `startExecution`, `getExecution`, `cancelExecution`, and `reconcileExecution`. Core dispatches through that contract and never imports a provider engine class or calls DO/Workflow internals. DO, Workflow, and HTTP engines are composable alternatives. Compile-only aliases omit `executionEngine` and fail execution with `deploy_execute_unsupported`.
 
+**Artifact boundary:** engine interoperability does not make every artifact format interchangeable. Current compile/upload/CLI behavior is Worker-specific. Additional paths must advertise a versioned artifact/build profile and independently control configuration, credentials, lifecycle, and trust topology. See [`../architecture/deploy-runtime.md`](../architecture/deploy-runtime.md).
+
 Current BIPS Durable Object intents support only `name` and `class_name`; they do not provide complete cross-Worker export/migration wiring. `workflows` is a new intent kind and requires the schema/generator/provisioner/ledger/teardown extensions before use. Generated files, including `api/plugin-workflows.ts`, are gitignored and must never be edited manually. Execution-engine bindings are BIPS control-plane infrastructure, not `public.project_bindings` resources.
 
 Provider uninstall/teardown is blocked while executions are active. Alias removal follows confirmed draining, and deployment audit history remains restrict-delete. Same-Worker generated exports retain the documented same-isolate risk; Trustless v2 requires a separate engine Worker, scoped resource access, and signed execution grants.

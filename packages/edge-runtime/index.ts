@@ -12,6 +12,7 @@ export interface D1DatabaseLike {
 
 export interface SpecyAuthOptions {
   expectedTenantId: string;
+  expectedIssuer: string;
   jwksUrl: string;
   jwksCacheTtlMs?: number;
   fetchFn?: typeof fetch;
@@ -131,18 +132,19 @@ function audienceClaim(claims: Record<string, unknown>): string[] {
   return [...custom, ...(typeof standard === 'string' ? [standard] : stringArrayClaim(claims, 'aud'))];
 }
 
-/** Shared RS256/JWKS/audience/tenant authentication for D1 and R2 adapters. */
+/** Shared ES256/JWKS/issuer/audience/tenant authentication for D1 and R2 adapters. */
 export class SpecyAuthenticator {
   protected readonly options: SpecyAuthOptions;
   private readonly fetchFn: typeof fetch;
   private readonly now: () => number;
 
   constructor(options: SpecyAuthOptions) {
-    if (!options.expectedTenantId || !options.jwksUrl) {
-      throw new SpecyDataError('expectedTenantId and jwksUrl are required.', 'invalid_runtime_config');
+    const expectedIssuer = options.expectedIssuer?.trim().replace(/\/+$/, '');
+    if (!options.expectedTenantId || !expectedIssuer || !options.jwksUrl) {
+      throw new SpecyDataError('expectedTenantId, expectedIssuer and jwksUrl are required.', 'invalid_runtime_config');
     }
-    this.options = options;
-    this.fetchFn = options.fetchFn ?? fetch;
+    this.options = { ...options, expectedIssuer };
+    this.fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
     this.now = options.now ?? Date.now;
   }
 
@@ -161,12 +163,13 @@ export class SpecyAuthenticator {
   private async verificationKey(kid: string, refresh = false): Promise<CryptoKey> {
     if (refresh) JWKS_CACHE.delete(this.options.jwksUrl);
     const keys = await this.jwks();
-    const jwk = keys.find((key) => key.kid === kid && (key.kty === 'RSA' || key.kty === undefined));
+    const jwk = keys.find((key) => key.kid === kid && key.kty === 'EC' && key.crv === 'P-256'
+      && (key.alg === undefined || key.alg === 'ES256') && (key.use === undefined || key.use === 'sig'));
     if (!jwk) throw new SpecyAuthError('JWT signing key was not found.', 'jwks_key_not_found');
     return crypto.subtle.importKey(
       'jwk',
       jwk as JsonWebKey,
-      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' },
       false,
       ['verify'],
     );
@@ -181,27 +184,34 @@ export class SpecyAuthenticator {
     const [headerPart, payloadPart, signaturePart] = parts;
     const header = base64UrlJson(headerPart);
     const claims = base64UrlJson(payloadPart);
-    if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
-      throw new SpecyAuthError('Only RS256 JWTs with a key id are accepted.', 'invalid_jwt_algorithm');
+    if (header.alg !== 'ES256' || typeof header.kid !== 'string' || !header.kid) {
+      throw new SpecyAuthError('Only ES256 JWTs with a key id are accepted.', 'invalid_jwt_algorithm');
     }
 
-    let key = await this.verificationKey(header.kid);
-    let valid = await crypto.subtle.verify(
-      'RSASSA-PKCS1-v1_5',
-      key,
-      base64UrlDecode(signaturePart),
-      new TextEncoder().encode(`${headerPart}.${payloadPart}`),
-    );
-    if (!valid) {
+    const signature = base64UrlDecode(signaturePart);
+    if (signature.byteLength !== 64) throw new SpecyAuthError('JWT signature is invalid.', 'invalid_signature');
+    const data = new TextEncoder().encode(`${headerPart}.${payloadPart}`);
+    let refreshed = false;
+    let key: CryptoKey;
+    try {
+      key = await this.verificationKey(header.kid);
+    } catch (error) {
+      if (!(error instanceof SpecyAuthError) || error.code !== 'jwks_key_not_found') throw error;
+      refreshed = true;
       key = await this.verificationKey(header.kid, true);
-      valid = await crypto.subtle.verify(
-        'RSASSA-PKCS1-v1_5',
-        key,
-        base64UrlDecode(signaturePart),
-        new TextEncoder().encode(`${headerPart}.${payloadPart}`),
-      );
+    }
+    let valid = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, signature, data);
+    if (!valid && !refreshed) {
+      refreshed = true;
+      key = await this.verificationKey(header.kid, true);
+      valid = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, signature, data);
     }
     if (!valid) throw new SpecyAuthError('JWT signature is invalid.', 'invalid_signature');
+
+    const issuer = stringClaim(claims, 'iss');
+    if (!issuer || issuer !== this.options.expectedIssuer) {
+      throw new SpecyAuthError('JWT issuer does not match this binding.', 'issuer_mismatch', 403);
+    }
 
     const nowSeconds = Math.floor(this.now() / 1000);
     const exp = typeof claims.exp === 'number' ? claims.exp : null;
@@ -644,7 +654,7 @@ export interface HttpSpecyR2CatalogOptions {
 
 /** HTTP catalog adapter for customer workers; object bytes never pass through Core. */
 export function createHttpSpecyR2Catalog(options: HttpSpecyR2CatalogOptions): SpecyR2Catalog {
-  const fetchFn = options.fetchFn ?? fetch;
+  const fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
   const origin = options.apiOrigin.replace(/\/$/, '');
   const call = async (request: Request, path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
     const authorization = request.headers.get('Authorization');

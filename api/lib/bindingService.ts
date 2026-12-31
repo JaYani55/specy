@@ -557,6 +557,8 @@ export async function reconcileProjectDeployTarget(
   return getDeployTargetRow(ctx.env, targetId as string);
 }
 
+import { defaultBindingsManifest } from './bindingsManifest.ts';
+
 export async function reconcileManifestIntents(
   ctx: BindingServiceContext,
   tenantId: string,
@@ -565,7 +567,6 @@ export async function reconcileManifestIntents(
 ): Promise<ManifestDrift> {
   await assertDeployActor(ctx, tenantId);
   const project = requireActiveProject(await resolveCoreProject(ctx.env, tenantId, projectKey));
-  const manifest = parseBindingsManifest(manifestInput);
   const registry: BindingProviderRegistry = await collectBindingProviders();
   if (registry.errors.length > 0) throw new BindingValidationError(registry.errors.join('; '), 409, 'provider_registry_invalid');
   const admin = await createSupabaseAdminClient(ctx.env);
@@ -573,6 +574,7 @@ export async function reconcileManifestIntents(
     .eq('tenant_id', tenantId).eq('project_id', project.id).limit(1000);
   if (error) throw new BindingValidationError(safeErrorMessage(error, 'Manifest-Abgleich fehlgeschlagen.'), 500, 'manifest_reconcile_failed');
   const rows = (data ?? []).map(asBindingRow);
+  const manifest = manifestInput === undefined ? defaultBindingsManifest(rows) : parseBindingsManifest(manifestInput);
   const byHandle = new Map(rows.map((row) => [row.handle, row]));
   const drift: ManifestDrift = {
     missingHandles: [],

@@ -165,6 +165,7 @@ test('deploy resolution and artifacts contain native configuration but never the
   assert.equal(resolved.config.cfDatabaseId, 'db-1');
   assert.equal(resolved.config.expectedTenantId, 'tenant-1');
   assert.equal(resolved.config.expectedProjectId, 'project-1');
+  assert.equal(resolved.config.expectedIssuer, 'https://supabase.test/auth/v1');
   assert.equal(resolved.config.jwksUrl, 'https://supabase.test/auth/v1/.well-known/jwks.json');
   assert.equal(JSON.stringify(resolved).includes('cf-token'), false);
 
@@ -172,11 +173,12 @@ test('deploy resolution and artifacts contain native configuration but never the
     target: {}, baseline: {}, baselineHash: '', packageBaseline: {}, packageBaselineHash: '', compilerOwnedPaths: [],
   });
   assert.equal(artifacts.wranglerPatch.d1_databases[0].database_id, 'db-1');
-  assert.equal(artifacts.packageJsonPatch.dependencies['@specy/edge-runtime'], '0.3.0');
+  assert.equal(artifacts.packageJsonPatch.dependencies['@specy/edge-runtime'], '0.4.0');
   const adapter = artifacts.generatedFiles['.specy/generated/bindings/APP_DB.ts'];
   assert.match(adapter, /createBinding/);
   assert.match(adapter, /env\.APP_DB/);
   assert.match(adapter, /@specy\/edge-runtime/);
   assert.match(adapter, /expectedProjectId/);
+  assert.match(adapter, /expectedIssuer/);
   assert.equal(adapter.includes('cf-token'), false);
 });

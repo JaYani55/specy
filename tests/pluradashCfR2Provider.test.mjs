@@ -141,6 +141,7 @@ test('R2 deploy artifacts are deterministic, least-privilege and secret-free', a
   }, bindingRow);
   assert.equal(resolved.projectId, 'project-1');
   assert.equal(resolved.config.expectedProjectId, 'project-1');
+  assert.equal(resolved.config.expectedIssuer, 'https://supabase.test/auth/v1');
   assert.deepEqual(resolved.config.allowedOperations, ['list', 'read']);
   assert.deepEqual(resolved.config.allowedPrefixes, ['tenants/tenant-1/projects/project-1/']);
 
@@ -149,10 +150,11 @@ test('R2 deploy artifacts are deterministic, least-privilege and secret-free', a
   const second = await cfR2BindingProvider.compileArtifacts({ ...resolved, resolvedAt: '2027-01-01T00:00:00.000Z' }, targetContext);
   assert.deepEqual(first, second);
   assert.equal(first.wranglerPatch.r2_buckets[0].bucket_name, 'assets-prod');
-  assert.equal(first.packageJsonPatch.dependencies['@specy/edge-runtime'], '0.3.0');
+  assert.equal(first.packageJsonPatch.dependencies['@specy/edge-runtime'], '0.4.0');
   const adapter = first.generatedFiles['.specy/generated/bindings/PROJECT_FILES.ts'];
   assert.match(adapter, /createSpecyR2Binding/);
   assert.match(adapter, /expectedProjectId/);
+  assert.match(adapter, /expectedIssuer/);
   assert.match(adapter, /allowedOperations/);
   assert.match(adapter, /const catalog = undefined/);
   assert.equal(JSON.stringify(first).includes('r2-token'), false);

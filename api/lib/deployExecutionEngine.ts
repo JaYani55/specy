@@ -372,8 +372,34 @@ export class DeployExecutionDispatcher {
     const decision = await this.options.policy.authorizeExecution(execution);
     if (decision === 'deny') throw new DeployExecutionError(403, 'execution_denied', 'Deployment execution was denied by target policy.');
     if (decision === 'reconcile') return this.reconcile(executionId);
-    this.assertCurrent(execution);
+    return this.start(execution, false);
+  }
 
+  async reconcile(executionId: string): Promise<EngineReceipt> {
+    const execution = await this.requireExecution(executionId);
+    this.assertCurrent(execution, true);
+    if (!execution.providerVersionId && !execution.providerOperationId) {
+      const decision = await this.options.policy.authorizeExecution(execution);
+      if (decision === 'deny') throw new DeployExecutionError(403, 'execution_denied', 'Deployment execution was denied by target policy.');
+      // There is no provider outcome to read back yet. Starting is idempotent
+      // through the engine receipt/Workflow instance ID and repairs a failed
+      // dispatch without creating a parallel deployment path.
+      return this.start(execution, true);
+    }
+    const alias = this.options.aliases.resolve(execution.publicTargetKey);
+    const registration = alias.executionEngine;
+    if (!registration) throw new DeployExecutionError(409, 'deploy_execute_unsupported', 'This target is compile-only.');
+    const engine = this.options.engines.get(registration.binding);
+    if (!engine || !registration.capabilities.reconcile) {
+      throw new DeployExecutionError(409, 'engine_incompatible', 'The registered engine cannot reconcile this execution.');
+    }
+    const receipt = await engine.reconcileExecution({ executionId, generation: execution.generation });
+    await this.options.receipts.saveEngineReceipt(receipt, executionId, execution.generation);
+    return receipt;
+  }
+
+  private async start(execution: DeployExecutionRecord, allowReconciliation: boolean): Promise<EngineReceipt> {
+    this.assertCurrent(execution, allowReconciliation);
     const alias = this.options.aliases.resolve(execution.publicTargetKey);
     if (alias.targetBaselineHash !== execution.targetBaselineHash) {
       throw new DeployExecutionError(409, 'target_drift', 'The deploy-target baseline changed after compilation.');
@@ -388,7 +414,7 @@ export class DeployExecutionDispatcher {
       throw new DeployExecutionError(409, 'engine_unavailable', 'The registered execution engine is unavailable.');
     }
 
-    const receiptKey = `${execution.executionId}:${execution.generation}`;
+    const receiptKey = `${execution.executionId}-${execution.generation}`;
     const existing = await this.options.receipts.getEngineReceipt(execution.executionId, execution.generation);
     if (existing) return existing;
     const receipt = await engine.startExecution(this.toStart(execution));
@@ -397,21 +423,6 @@ export class DeployExecutionDispatcher {
     }
     await this.options.receipts.saveEngineReceipt(receipt, execution.executionId, execution.generation);
     return { ...receipt, engineExecutionId: receipt.engineExecutionId || receiptKey };
-  }
-
-  async reconcile(executionId: string): Promise<EngineReceipt> {
-    const execution = await this.requireExecution(executionId);
-    this.assertCurrent(execution);
-    const alias = this.options.aliases.resolve(execution.publicTargetKey);
-    const registration = alias.executionEngine;
-    if (!registration) throw new DeployExecutionError(409, 'deploy_execute_unsupported', 'This target is compile-only.');
-    const engine = this.options.engines.get(registration.binding);
-    if (!engine || !registration.capabilities.reconcile) {
-      throw new DeployExecutionError(409, 'engine_incompatible', 'The registered engine cannot reconcile this execution.');
-    }
-    const receipt = await engine.reconcileExecution({ executionId, generation: execution.generation });
-    await this.options.receipts.saveEngineReceipt(receipt, executionId, execution.generation);
-    return receipt;
   }
 
   async cancel(executionId: string, reason: string): Promise<EngineReceipt> {
@@ -434,8 +445,8 @@ export class DeployExecutionDispatcher {
     return execution;
   }
 
-  private assertCurrent(execution: DeployExecutionRecord): void {
-    if (execution.status !== 'deploying') {
+  private assertCurrent(execution: DeployExecutionRecord, allowReconciliation = false): void {
+    if (execution.status !== 'deploying' && !(allowReconciliation && execution.status === 'reconciliation_required')) {
       throw new DeployExecutionError(409, 'invalid_execution_state', `Execution cannot run from status ${execution.status}.`);
     }
     if (this.now().toISOString() >= execution.requestValidUntil) {
@@ -463,7 +474,7 @@ export class DeployCheckpointService {
     if (checkpoint.executionId !== execution.executionId || checkpoint.generation !== execution.generation) {
       return { accepted: false, safeReason: 'stale_generation' };
     }
-    if (execution.status !== 'deploying') return { accepted: false, safeReason: 'invalid_execution_state' };
+    if (!['deploying', 'reconciliation_required'].includes(execution.status)) return { accepted: false, safeReason: 'invalid_execution_state' };
     if (!SAFE_STEP_RE.test(checkpoint.stepKey) || !Number.isInteger(checkpoint.stepAttempt) || checkpoint.stepAttempt < 1) {
       throw new DeployExecutionError(422, 'invalid_checkpoint', 'Invalid checkpoint step or attempt.');
     }
@@ -479,7 +490,7 @@ export class DeployCheckpointService {
     if (confirmation.executionId !== execution.executionId || confirmation.generation !== execution.generation) {
       return { accepted: false, safeReason: 'stale_generation' };
     }
-    if (execution.status !== 'deploying') return { accepted: false, safeReason: 'invalid_execution_state' };
+    if (!['deploying', 'reconciliation_required'].includes(execution.status)) return { accepted: false, safeReason: 'invalid_execution_state' };
     assertSafeText(confirmation.providerVersionId, 'Provider version ID', 160);
     assertSafeText(confirmation.providerOperationId, 'Provider operation ID', 160);
     assertHash(confirmation.runtimePolicyHash, 'runtime policy hash');
@@ -502,6 +513,14 @@ export interface WorkflowBindingLike {
   get(id: string): WorkflowInstanceLike;
 }
 
+function workflowInstanceId(input: { executionId: string; generation: number }): string {
+  const id = `${input.executionId}-${input.generation}`;
+  if (id.length > 100 || id.startsWith('-') || !/^[A-Za-z0-9_-]+$/.test(id)) {
+    throw new DeployExecutionError(422, 'invalid_workflow_instance_id', 'The Workflow instance ID is invalid.');
+  }
+  return id;
+}
+
 /** Adapts a provider Workflow binding to the generic engine RPC without importing its class. */
 export class WorkflowExecutionEngineAdapter implements DeploymentExecutionEngine {
   readonly contractVersion = 1;
@@ -520,7 +539,7 @@ export class WorkflowExecutionEngineAdapter implements DeploymentExecutionEngine
   }
 
   async startExecution(input: ExecutionStart): Promise<EngineReceipt> {
-    const id = `${input.executionId}:${input.generation}`;
+    const id = workflowInstanceId(input);
     const existing = await this.receipts.getEngineReceipt(input.executionId, input.generation);
     if (existing) return existing;
     try {
@@ -539,7 +558,7 @@ export class WorkflowExecutionEngineAdapter implements DeploymentExecutionEngine
   }
 
   async getExecution(input: { executionId: string; generation: number }): Promise<EngineReceipt> {
-    const id = `${input.executionId}:${input.generation}`;
+    const id = workflowInstanceId(input);
     const instance = this.binding.get(id);
     const current = await instance.status();
     const receipt: EngineReceipt = {
@@ -554,7 +573,7 @@ export class WorkflowExecutionEngineAdapter implements DeploymentExecutionEngine
 
   async cancelExecution(input: { executionId: string; generation: number; reason: string }): Promise<EngineReceipt> {
     assertSafeText(input.reason, 'Cancellation reason', 500);
-    const id = `${input.executionId}:${input.generation}`;
+    const id = workflowInstanceId(input);
     await this.binding.get(id).terminate();
     const receipt: EngineReceipt = { engineExecutionId: id, status: 'failed', safeReason: input.reason };
     await this.receipts.saveEngineReceipt(receipt, input.executionId, input.generation);

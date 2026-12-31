@@ -11,11 +11,14 @@ import {
 } from './deployExecutionEngine.ts';
 import { canonicalJson, sha256Hex, BindingValidationError } from './bindingValidation.ts';
 import type { ProviderCallContext } from './bindingHooks.ts';
+import { buildProjectRuntimeConfig, PROJECT_RUNTIME_CONFIG_PATH } from './projectRuntimeConfig.ts';
 
 export interface ManagedCompileInput {
   requestedKey: string;
   manifest?: unknown;
   idempotencyKey?: string;
+  requestOrigin?: string;
+  schemaKeys?: string[];
 }
 
 function systemContext(env: Env, providerKey: string): ProviderCallContext {
@@ -95,13 +98,19 @@ export async function compileManagedDeployment(
   });
   if (decision.decision === 'deny') throw new DeployExecutionError(403, 'submission_denied', decision.safeReason);
 
+  const runtimeConfig = await buildProjectRuntimeConfig(env, auth, project.id, {
+    requestOrigin: input.requestOrigin,
+    schemaKeys: input.schemaKeys,
+  });
   const compiled = await compileProjectBindingsForTargetKey(
-    { env, actor: { kind: 'user', auth } },
+    { env: { ...env, PUBLIC_WORKER_URL: runtimeConfig.apiUrl }, actor: { kind: 'user', auth } },
     project.tenant_id,
     project.id,
     alias.providerKey,
     undefined,
   );
+  compiled.generatedFiles[PROJECT_RUNTIME_CONFIG_PATH] = `${JSON.stringify(runtimeConfig, null, 2)}\n`;
+  compiled.compilerOwnedPaths = [...new Set([...compiled.compilerOwnedPaths, PROJECT_RUNTIME_CONFIG_PATH])];
   const manifest = {
     version: 1,
     projectId: project.id,
@@ -137,6 +146,7 @@ export async function compileManagedDeployment(
     tenantId: project.tenant_id,
     projectId: project.id,
     projectKey: project.legacy_key ?? project.id,
+    runtimeConfig,
     manifestHash: await sha256Hex(manifestCanonical),
     scopeHash: await hashValue(compiled.receipt.baselineHash, compiled.receipt.bindings),
     targetBaselineHash: target.targetBaselineHash,
@@ -172,6 +182,7 @@ export async function compileManagedDeployment(
     generatedFileContents: compiled.generatedFiles,
     packageJson: compiled.packageJson,
     ciEnvVars: compiled.ciEnvVars,
+    runtimeConfig,
     wranglerConfig: compiled.wranglerConfig,
     compilerOwnedPaths: compiled.compilerOwnedPaths,
     target: {

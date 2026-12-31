@@ -66,11 +66,12 @@ function assertArchivePath(path: string): string {
 function assertForbiddenPath(path: string): void {
   const normalized = path.toLowerCase();
   const forbidden = [
-    /(^|\/)wrangler\.[^/]+$/, /(^|\/)\.env($|\.)/, /(^|\/)\.dev\.vars$/, /(^|\/)\.git(\/|$)/,
-    /(^|\/)node_modules(\/|$)/, /(^|\/)\.specy\/cli(\/|$)/, /(^|\/)\.github\/workflows(\/|$)/,
+    /(^|\/)\.env($|\.)/, /(^|\/)\.dev\.vars$/, /(^|\/)\.git(\/|$)/, /(^|\/)\.(wrangler|astro)(\/|$)/,
+    /(^|\/)node_modules(\/|$)/, /(^|\/)\.specy\/(cli|legacy)(\/|$)/, /(^|\/)\.github\/workflows(\/|$)/,
     /(^|\/)(id_rsa|id_dsa|id_ecdsa|id_ed25519|.*\.pem)$/, /(^|\/)credential(s)?(\/|$)/,
   ];
-  if (forbidden.some((pattern) => pattern.test(normalized))) {
+  const forbiddenWrangler = normalized !== 'wrangler.jsonc' && /(^|\/)wrangler\.[^/]+$/.test(normalized);
+  if (forbiddenWrangler || forbidden.some((pattern) => pattern.test(normalized))) {
     throw new DeployExecutionError(422, 'forbidden_archive_file', `Forbidden archive file: ${path}.`);
   }
 }
@@ -369,10 +370,13 @@ export function createBundleManifest(files: ArchiveFile[], workerEntryPath: stri
 }): Record<string, unknown> {
   const modulePath = assertArchivePath(workerEntryPath);
   if (!files.some((file) => file.path === modulePath)) throw new DeployExecutionError(422, 'main_module_missing', 'Worker entry module is missing from bundle.zip.');
-  const modules = files.filter((file) => !file.path.startsWith('assets/')).map((file) => ({
-    path: file.path,
-    contentType: file.contentType ?? contentTypeForPath(file.path),
-  }));
+  const modules = files.filter((file) => !file.path.startsWith('assets/')).map((file) => {
+    const contentType = file.contentType ?? contentTypeForPath(file.path);
+    return {
+      path: file.path,
+      contentType: contentType === 'application/javascript' ? 'application/javascript+module' : contentType,
+    };
+  });
   const assets = files.filter((file) => file.path.startsWith('assets/')).map((file) => ({
     path: `/${file.path.slice('assets/'.length)}`,
     contentType: file.contentType ?? contentTypeForPath(file.path),

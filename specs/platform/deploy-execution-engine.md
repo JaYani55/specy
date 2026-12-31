@@ -1,6 +1,6 @@
 # Composable Deploy-Execution Engine
 
-**Status:** implemented in development as a vertical slice on 2026-12-29. Core, PluraDash, BIPS, HTTP routes, queue dispatch, and the CLI satellite are wired and covered by mocked/contract tests. Live Postgres/Supabase role validation, Cloudflare staging, production rollout, and external package publication remain gated.
+**Status:** implemented and exercised in development. Core, PluraDash, BIPS, HTTP routes, queue dispatch, and the CLI satellite are wired and covered by contract tests and real development deployment/readback. Production rollout, external package publication, additional artifact/build profiles, and restricted operational rollout remain gated.
 
 Implementation plan: [`../plans/deploy-target-bindings-implementation.md`](../plans/deploy-target-bindings-implementation.md) · Change record: [`../changes/2026-12-29-deploy-target-implementation.md`](../changes/2026-12-29-deploy-target-implementation.md)
 
@@ -74,7 +74,7 @@ interface DeploymentExecutionEngine {
 
 `ExecutionStart` contains execution/generation, public alias, opaque bundle reference, receipt and target-baseline hashes, idempotency key, and request deadline. It contains no raw JWT, tenant secret, cloud credential, or runtime binding payload.
 
-Every external response produces a screened checkpoint with execution/generation, step key/attempt, status, optional provider version/operation IDs, runtime-policy hash, evidence reference, confirmation level, and safe reason. Core validates generation, step ordering, and idempotency before persistence.
+Every external response produces a screened checkpoint with execution/generation, step key/attempt, status, optional provider version/operation IDs, runtime-policy hash, evidence reference, confirmation level, and safe reason. Core validates generation, step ordering, and idempotency before persistence. Identical retries are no-ops; conflicting evidence receives a fresh attempt instead of being silently discarded.
 
 Final confirmation requires a matching readback checkpoint and `readback-verified` or `live-verified`. An engine receipt alone never confirms an execution.
 
@@ -88,7 +88,7 @@ PluraDash registers:
 - provider class `PluraconDeploymentWorkflow`;
 - engine contract `specy.deploy-execution-engine/v1`.
 
-The Workflow instance ID is `executionId:generation`, started only after approval. Duplicate starts return the existing receipt; stale generations no-op.
+The Workflow instance ID is `executionId-generation`, started only after approval and validated for Cloudflare's allowed characters and length. Duplicate starts return the existing receipt; stale generations no-op.
 
 Sensitive intermediates never become step results. Asset upload, version creation, and deployment creation share a mutation callback so asset JWTs and raw bindings remain local. Readback and confirmation share another callback so only a safe engine receipt is returned.
 
@@ -101,7 +101,7 @@ Ordered checkpoints are mandatory:
 5. Active readback with runtime-policy hash and confirmation level.
 6. Core confirmation and `last_confirmed_deployed_at` in one Postgres transaction.
 
-Retries are limited to safe pre-mutation work and readback. Ambiguous mutations enter `reconciliation_required`; they are never blindly repeated. Workflow state is disposable coordination state, not audit history.
+Retries reuse a deployment annotated with the same execution ID and then repeat active readback. Promotions may reuse the parent version but require a distinct deployment because provider operation IDs are unique per execution. Ambiguous mutations enter `reconciliation_required`; no-ID recovery is policy-checked, while executions with provider IDs use provider readback. Workflow state is disposable coordination state, not audit history.
 
 ## 7. HTTP and queue wiring
 
@@ -120,7 +120,7 @@ Generic routes are mounted in `api/routes/deployExecutions.ts` and `api/routes/p
 
 Execution creation accepts exactly one of `bundleId`, `promoteFromExecutionId`, or `rollbackToExecutionId`. `targetKey` is valid only for promotion. Core derives bundle, receipt, target, and provider-version references server-side.
 
-`api/index.ts` routes `--core--deploy-executions` messages to `handleDeployExecutionBatch()` with per-message ack/retry. `drainDeployExecutionOutbox()` republishes pending rows on the scheduled sweep. Outbox rows use `pending`, `published`, `processing`, `completed`, and `failed` states with a five-minute `lease_expires_at`: publishing starts a lease, dispatch renews it as `processing`, and expired published/processing rows become eligible for recovery. Duplicate starts remain idempotent by `executionId:generation`, so recovery does not create a second logical execution. Final confirmation marks the row `completed`; cancellation marks active rows `failed`. The legacy edge-sync queue and its immediate `batch.ackAll()` behavior are unchanged and are not used for deployments.
+`api/index.ts` routes `--core--deploy-executions` messages to `handleDeployExecutionBatch()` with per-message ack/retry. Deploying commits call `drainDeployExecutionOutbox()` immediately, while the scheduled sweep republishes any remaining pending rows. Outbox rows use `pending`, `published`, `processing`, `completed`, and `failed` states with a five-minute `lease_expires_at`: publishing starts a lease, dispatch renews it as `processing`, and expired published/processing rows become eligible for recovery. Duplicate starts remain idempotent by `executionId-generation`, so recovery does not create a second logical execution. Final confirmation marks the row `completed`; cancellation marks active rows `failed`. The legacy edge-sync queue and its immediate `batch.ackAll()` behavior are unchanged and are not used for deployments.
 
 ## 8. Persistence
 
@@ -133,6 +133,19 @@ Migration `migrations/202612290001_trusted_worker_deploy.sql` is registered afte
 - `project_deploy_outbox`
 - `project_execution_checkpoints`
 - `project_engine_receipts`
+
+Follow-up migrations registered in the same ordered chain:
+
+| Migration | Current contract |
+|---|---|
+| `202612300004_aggregate_project_scope.sql` | Aggregate canonical pages inherit authorized schema project scope inside the aggregate write guard; shared schemas remain shared. |
+| `202612300005_deploy_execution_review_window.sql` | Align `requestValidUntil` with the execution DTO and NOT NULL review-window column. |
+| `202612300006_deploy_bundle_artifact_identity.sql` | Identify immutable artifacts by target, bundle, source, and receipt hashes. |
+| `202612300007_deploy_recovery_checkpoints.sql` | Allow generation-fenced recovery from `reconciliation_required` and resume `deploying` on recovery evidence. |
+| `202612300008_deploy_checkpoint_evidence_conflicts.sql` | Deduplicate identical checkpoint retries and preserve conflicting evidence with a fresh attempt. |
+| `202612300009_compilation_receipt_idempotency.sql` | Return identical deterministic receipts only after exact ownership/content comparison, serialized by an advisory lock per receipt hash. |
+
+Migrations 005–009 were applied and replayed successfully on development; no production migration was applied.
 
 The outbox includes `lease_expires_at` and the `touch_deploy_outbox_lease` RPC for crash recovery. It also expands `project_deploy_targets` with public alias, provider key, baseline hash, and `last_confirmed_deployed_at`.
 
@@ -174,12 +187,14 @@ OS-protected refresh-token storage uses macOS Keychain, Linux Secret Service, or
 
 ## 11. Verification and open gates
 
-Latest App-topology checkpoint: **986/986 Core**, **33/33 root UI**, **102/102 PluraDash**, and **26/26 CLI** tests passed, alongside frontend typecheck, production build, **7/7** bundle checks at the owner-approved 4,100,000-byte total ceiling, **1/1** Playwright performance test, clean tarball installation/help/version, and **32/32** changed-document links. Vite `/projects` and Wrangler `/` returned HTTP 200; Wrangler accepted the generated Workflow binding and queues.
+Current producer-pilot evidence: **1026/1026 Core**, **137/137 PluraDash**, **91/91 CLI**, **49/49 root UI**, and **16/16 Field Notes** tests passed, alongside frontend typecheck, production builds, exact-artifact review, real compilation, deployment/readback, public content APIs, D1 ledger/table checks, and two complete sub-tenant browser flows with ES256, OAuth callback/refresh/logout, comments, map ownership, and event registration/cancellation. Migrations 005–009 were applied and replayed successfully on development.
+
+The runtime-configuration and recovery contracts are documented in [`../agents/producer-runtime-configuration.md`](../agents/producer-runtime-configuration.md). The complete run, issue log, and remaining blockers are in [`../agents/fieldnotes-producer-pilot.md`](../agents/fieldnotes-producer-pilot.md).
 
 Still open:
 
-- Apply the Core migration twice on disposable Postgres, exercise RLS/RPC behavior, verify the live Supabase support-role lookup, and configure least-privilege Cloudflare tokens; no local `psql` was available.
-- Deploy the Workflow to staging and prove real asset/version/deployment/readback behavior, retry/reconciliation, routes, retention, and version skew.
-- Smoke-test real-TTY TUI rendering/keyboard cancellation and OS credential stores on macOS/Linux/Windows, and run an authenticated CLI flow against a disposable tenant.
-- Measure the remaining frontend headroom before adding the German approval queue; the total ceiling is now 4,100,000 bytes, while eager/lazy chunk ceilings are unchanged. No approval UI was added in this slice.
-- Complete production canary, legacy cutover rehearsal, and external npm publication. No package was published and no live Cloudflare mutation was performed.
+- Add guided baseline configuration with server-side hash sealing and prove restricted multi-user behavior.
+- Add versioned artifact/build profiles and prove a second deploy path with independent configuration, credentials, lifecycle, and trust topology.
+- Prove waitlist/full-event operations.
+- Complete canonical public npm publication and dependency-vulnerability triage; the development lockfile still uses a temporary loopback mirror.
+- Complete production canary, restricted rollout, real GitHub/R2 lifecycle gates, and clean installation on every supported OS.

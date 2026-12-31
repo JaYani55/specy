@@ -1,6 +1,7 @@
 # Core Projects, Content Scope & Resource Lifecycle
 
-**Status:** implemented in development on 2026-12-27; live migration and external rollout gates remain open  
+**Status:** implemented and exercised in development; production migration and external rollout gates remain open
+
 **Plan:** [`../plans/plans-archive/core-projects-resource-access.md`](../plans/plans-archive/core-projects-resource-access.md)
 
 ## 1. Purpose and boundaries
@@ -149,7 +150,7 @@ Assigned content mutations check the row’s project. Workspace-shared rows reta
 - Project-assigned Object creation accepts and enforces `projectId`; revalidation tests require `contentManage`; shared-spec mutations check every enabled project attachment.
 - ProjectDetail uses the Control Center DTO with legacy fallback and a lazy App-archive panel with explicit live-content opt-in. The Terser production build measures **3,976,420 bytes**, leaving **123,580 bytes** below the 4,100,000-byte owner ceiling; the operational total budget remains 4,096,000 bytes.
 
-**Rollout status:** Phases 1–4B are implemented in dev. Current regression: **1003/1003 Core**, **49/49 root UI**, **121/121 PluraDash**, and **67/67 CLI**, plus production build/bundle budgets, lint, Worker smoke, real Chromium archive download, and performance. No live migration or multi-tenant production proof has been applied. Phase 5 pilot, aggregate event/product sync, live default-mount/R2/GitHub quota and expiry verification, other-OS checks, and clean Node 22 installation remain open. `@specy/cli` remains **0.1.0 / protocol 1** with no version upgrade planned.
+**Rollout status:** Phases 1–4B and the reviewed aggregate workflow are implemented in dev. Current regression: **1026/1026 Core**, **49/49 root UI**, **137/137 PluraDash**, and **91/91 CLI**, plus production builds, exact-artifact review, and two complete Field Notes browser flows. Restricted multi-user production proof, waitlist/full-event operations, live default-mount/R2/GitHub quota and expiry verification, other-OS checks, canonical package distribution, and clean Node 22 installation on every supported OS remain open. `@specy/cli` remains **0.1.0 / protocol 1** with no version upgrade planned.
 
 ## 4. API and dashboard
 
@@ -251,7 +252,7 @@ converge. Reconcile reads only allowed entry IDs and prunes other rows in the
 verified target DB. Legacy unmapped DBs receive shared rows only.
 
 `expected_tenant_id` and `expected_project_id` are pinned in
-`_specy_project_config`. Edge-runtime `0.3.0` fails closed on a missing or
+`_specy_project_config`. Edge-runtime `0.4.0` fails closed on a missing or
 mismatched pin and applies shared-or-current-project predicates to content and
 grant queries. Legacy unmapped DBs receive shared rows only until their
 service-led mapping completes.
@@ -271,7 +272,7 @@ and versioned blob artifacts. Customer-repository `r2_buckets` are compiled and
 merged by binding handle, separately from the Specy Worker's Core-owned BIPS
 `r2_buckets` configuration.
 
-Edge-runtime `0.3.0` also provides a server-side R2 adapter with shared JWT/JWKS
+Edge-runtime `0.4.0` also provides a server-side R2 adapter with shared JWT/JWKS
 authentication, tenant/project pins, operation allowlists (`read`/`list` by
 default), relative-prefix allowlists and safe-key validation. Raw buckets and
 object bodies must never be exposed to browsers. Dedicated provider credentials,
@@ -293,7 +294,7 @@ Still required before production rollout:
   registration-pair moves, duplicate-pair rejection and delete dispositions;
 - run authenticated two-workspace/two-project D1 and GitHub flows;
 - run `hooks:sync` and `hooks:sync -- --check` with a Supabase PAT;
-- publish or mirror `@specy/edge-runtime@0.3.0`, then perform a clean external
+- publish or mirror `@specy/edge-runtime@0.4.0`, then perform a clean external
   install/build/deploy (the local workspace link is insufficient);
 - verify real R2 credentials, bucket ownership, allowed/denied operations and a
   deployed customer Worker;
@@ -335,7 +336,7 @@ remain open. D1–D7 are confirmed in
 - `GET /api/media/storage-usage` returns one workspace total and per-mount usage.
   The `storage.mount.resolve` API transform hook supplies safe provider labels;
   unhandled external mounts fail closed and never fall back to `MEDIA_BUCKET`.
-- Edge-Cloud object I/O stays in the customer worker. Edge-runtime `0.3.0`
+- Edge-Cloud object I/O stays in the customer worker. Edge-runtime `0.4.0`
   catalog callbacks reserve/finalize/release metadata through PluraDash; object
   bytes never pass through Core. Bucket deletion requires zero global live
   bindings **and** zero tracked objects.

@@ -50,7 +50,7 @@ async function authorizeProductById(
   const admin = await createSupabaseAdminClient(c.env);
   const { data, error } = await admin.from('mentorbooking_products')
     .select('product_page_id')
-    .eq('id', productId)
+    .eq('integration_id', productId)
     .eq('tenant_id', tenantId)
     .maybeSingle();
   if (error) throw new BindingValidationError(safeErrorMessage(error, 'Product could not be loaded.'), 500, 'product_access_failed');

@@ -1,11 +1,11 @@
-import { createSupabaseAdminClient, type Env } from './supabase';
+import { createSupabaseAdminClient, type Env } from './supabase.ts';
 import {
   buildRegistrationLink,
   normalizeRegistrationConfig,
   resolveRegistrationOrigin,
   validateRegistrationOriginOverride,
   type RegistrationConfigValues,
-} from './registration';
+} from './registration.ts';
 
 
 const MAIL_NAMESPACE = 'mail';
@@ -555,7 +555,7 @@ export async function getPublicWorkerUrl(env: Env, requestOrigin?: string): Prom
 // buildRegistrationLink, validateRegistrationOriginOverride) live in
 // api/lib/registration.ts.
 
-export type { RegistrationConfigValues } from './registration';
+export type { RegistrationConfigValues } from './registration.ts';
 
 export async function getRegistrationConfig(env: Env): Promise<RegistrationConfigValues> {
   const [enabled, requireEmailConfirmation, originOverride, confirmationSubject, confirmationMessageHtml] = await Promise.all([

@@ -163,6 +163,8 @@ origin:
 Reference implementation: `verifyAuthSession()` in [api/lib/auth.ts](../../api/lib/auth.ts)
 uses `supabase.auth.getClaims(token)`, which performs local asymmetric verification.
 
+**Algorithm scope:** Core accepts the asymmetric algorithms advertised by the identity provider. The separate customer-package contract `@specy/edge-runtime` **0.4.0** is intentionally **ES256-only** and additionally requires exact `expectedIssuer` matching; do not generalize that package restriction to Core or vice versa.
+
 > **Known v1 limitation:** resource-indicator/`aud` enforcement is deferred (see
 > [`../auth/oauth-mcp-authentication.md`](../auth/oauth-mcp-authentication.md) §3). v1
 > accepts any valid Supabase-issued token. If your service requires audience scoping,

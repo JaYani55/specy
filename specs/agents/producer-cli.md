@@ -1,15 +1,18 @@
 # Producer CLI (`@specy/cli`)
 
-**Status:** Phases 1–4B implemented in development as `@specy/cli` **0.1.0 / protocol 1**. The package includes profiles, scoped credentials, verified navigation, unified Clack/JSON configuration, project bindings/templates, native PluraDash App archive validation, and resumable content sync alongside the existing producer flow. Its **67-test suite**, real ConPTY parity, independent two-project templates, App archive adversaries, and package dry-run pass. The custom snapshot route/table/format was removed; Console and CLI use the default Connection mount and existing App → Project sync logic with no new migration or parallel storage implementation. No version upgrade is planned; Phase 5 pilot and live rollout remain gated.
+**Status:** implemented and exercised in development as `@specy/cli` **0.1.0 / protocol 1**. The package includes profiles, scoped credentials, verified navigation, unified Clack/JSON configuration, project bindings/templates, native PluraDash App archive validation, resumable content sync, multi-module producer upload, deterministic recompilation, and Specy-generated runtime configuration. Its **91-test suite**, real ConPTY parity, independent two-project templates, App archive adversaries, repeated-compile checks, and package dry-run pass. The custom snapshot route/table/format was removed; Console and CLI use the default Connection mount and existing App → Project sync logic with no parallel storage implementation. No version upgrade is planned.
 
 - Satellite: `plugins/specy-cli/` (separate `.git`, gitignored workspace convention)
 - Package: `@specy/cli` 0.1.0, Node.js 22, MIT (separate work)
 - Upstream repository URL: **owner-supplied; not present in this workspace**
 - Core contract: [`../platform/deploy-execution-engine.md`](../platform/deploy-execution-engine.md)
 - Package guide: `plugins/specy-cli/README.md`
-- Change records: `plugins/specy-cli/specs/changes/2026-12-29-cli-initial-package.md`, `plugins/specy-cli/specs/changes/2026-12-30-cli-phase2-profiles-navigation.md`, `plugins/specy-cli/specs/changes/2026-12-30-cli-phase3-4-bindings-repository-sync.md`, and `plugins/specy-cli/specs/changes/2026-12-30-cli-app-native-repository-sync.md`
+- Change records: `plugins/specy-cli/specs/changes/2026-12-29-cli-initial-package.md`, `plugins/specy-cli/specs/changes/2026-12-30-cli-phase2-profiles-navigation.md`, `plugins/specy-cli/specs/changes/2026-12-30-cli-phase3-4-bindings-repository-sync.md`, `plugins/specy-cli/specs/changes/2026-12-30-cli-app-native-repository-sync.md`, and `plugins/specy-cli/specs/changes/2026-12-30-cli-producer-multimodule-upload.md`, plus `plugins/specy-cli/specs/changes/2026-12-31-es256-compile-fixtures.md`
 - Related plan: [Project Control Center](../plans/repository-control-center-cli.md) — shared Core spine for Console/CLI, project grants, environment-separated repository sync, bindings/templates, and multi-user workflows
-- Implementation progress: **Phases 1–4B implemented in dev** — Core access/Control Center plus CLI profiles, bindings/templates, native App archive validation, and repository sync. The default Connection mount and existing App → Project sync/archive logic are wired without a new migration or parallel storage resolver. Phase 5 pilot, aggregate workflow, live migration/multi-tenant proof, other-OS checks, and clean Node 22 installation remain open. The package stays at 0.1.0.
+- **Complete option guide:** [`AGENT-DEV-README.md`](AGENT-DEV-README.md) — installation, every command/option, repository design, producer deployment, registration links, troubleshooting, and security boundaries; also shipped in the npm tarball
+- Producer architecture: [`producer-runtime-configuration.md`](producer-runtime-configuration.md)
+- Pilot run and remaining blockers: [`fieldnotes-producer-pilot.md`](fieldnotes-producer-pilot.md)
+- Implementation progress: **Phases 1–4B and the initial producer pilot are implemented in dev** — Core access/Control Center, CLI profiles, bindings/templates, native App archive validation, repository sync, multi-module upload, and receipt-hashed runtime configuration. Real compilation, deployment/readback, public content APIs, D1 verification, OAuth discovery, and authenticated community flows have been exercised with Edge Runtime 0.4.0 (ES256-only). The package stays at 0.1.0.
 
 ## 1. Boundary
 
@@ -64,10 +67,15 @@ CI uses `SPECY_TOKEN`. PAT exchange calls `POST /api/tokens/session` with option
 | `project list` | `GET /api/projects?status=active&limit=50&offset=N`; paginates active projects in the current workspace through the authorized project service. |
 | `project use` / `project configure` | Validates and saves the selected project in the repository-local ignored profile. Interactive selection supports search/pagination/cancel; explicit `--project` validates without a prompt. |
 | `project current` | Prints the locally saved profile/workspace/project selection without an API request. |
+| `init` / `doctor` | Bootstraps stable tracked design and ignored runtime state, then checks manifest, mappings, schemas, bindings, target, and repository health. |
+| `apps list/catalog/register/assign` | Lists workspace Apps and the admin catalog, registers GitHub repositories, and assigns Apps to bindings with optimistic concurrency. |
+| `content list/move` | Lists assigned/available inventory and moves content between projects with dependency and concurrency contracts. |
 | `access show/grant/revoke` | Reads effective Core capabilities and administers grants through Control Center routes. Mutations require interactive review or explicit non-interactive `--yes`. |
-| `bindings list/available/configure/verify` | Uses project-scoped Core and PluraDash Edge-DB/R2 routes. Configuration writes only the gitignored local resource mapping after confirmation. |
+| `sub-tenants list/create/members` | Lists and creates sub-workspaces and lists their members through tenant-admin routes. |
+| `registration-links list/create/revoke` | Creates, lists, and revokes invitation links with fixed or per-registration scope, roles, expiry/use limits, member level, and optional accept-origin. Bearer URLs are redacted unless `--show-url` is explicit and otherwise remain in gitignored mode-0600 state. |
+| `bindings list/available/configure/verify/sync` | Uses project-scoped Core and PluraDash Edge-DB/R2 routes. Configuration writes only the gitignored local resource mapping after confirmation; `sync` queues a complete Edge-DB synchronization. |
 | `templates list/show/apply` | Validates reusable JSON requirements and explicit binding maps, materializes independent target projects, and never copies instance IDs or credentials. |
-| `repo status/diff/pull/push/import-legacy` | Uses the project-assigned PluraDash App and default Connection mount through `GET /apps` and existing `/sync/pull`, `/sync/status`, `/sync/changes`, `/sync/files`, `/sync/archive`, `/sync/save`, and `/sync/push`. Native manifest/blob-hash extraction, three-way base state, reviewed rebase, deterministic staging sessions, 500-file/10 MiB save batches, strict App commits, and resumable per-item reports are implemented. Legacy originals and root deploy artifacts remain untouched. |
+| `repo status/diff/pull/push/import-legacy` | Uses the project-assigned PluraDash App and default Connection mount through `GET /apps` and existing `/sync/pull`, `/sync/status`, `/sync/changes`, `/sync/files`, `/sync/archive`, `/sync/save`, and `/sync/push`. Native manifest/blob-hash extraction, three-way base state, reviewed rebase, deterministic staging sessions, 500-file/10 MiB save batches, strict App commits, and resumable per-item reports are implemented. `--include-collections`, `--include-objects`, and `--include-aggregates` independently opt into ordinary pages, Objects, and the reviewed product/event aggregate workflow. Legacy originals and root deploy artifacts remain untouched. |
 | `schemas list/pull/diff/create/update/push` | Synchronizes project schemas, attached specs, and frontend metadata with integer `expected_revision` and shared-spec authorization. |
 | `collections list/pull/create/update/push` | Ordinary pages only with explicit `--include-collections` and integer `expected_version`; aggregate pages remain on their reviewed aggregate workflow. |
 | `objects list/pull/create/update/push` | Project-assigned Objects with explicit `--include-objects`, `projectId` creation authorization, and integer `expected_version`. |
@@ -75,9 +83,9 @@ CI uses `SPECY_TOKEN`. PAT exchange calls `POST /api/tokens/session` with option
 | `deploy-targets list` | `GET /api/projects/:projectId/deploy-targets/available`; prints public aliases, readiness, requirements, engine kind/RPC version, and upload limits. |
 | `deploy-targets configure` | `PUT /api/projects/:projectId/deploy-targets/:publicTargetKey` with JSON config, automatic current baseline, and idempotency key. `--default` applies provider schema defaults and marks the target as default; interactive configuration can select an unconfigured target. |
 | `deploy-targets check` | Validates local Node 22, CLI protocol, engine contract/capabilities, readiness, and upload limits. Never authorizes deployment. |
-| `compile` | `POST /api/projects/:projectId/deploy`; writes only validated compiler-owned files and canonical read-only `specy.bindings.json`. |
+| `compile` | `POST /api/projects/:projectId/deploy` with stable schema keys read from the tracked project manifest. Core resolves authorized API slugs and writes validated compiler-owned files, canonical read-only `specy.bindings.json`, and receipt-hashed `.specy/generated/runtime-config.json`. |
 | `build` | Verifies exact drift only for compile-managed Specy packages (`@specy/edge-runtime` in protocol 1 or explicitly named packages). Customer semver/file ranges remain valid through satisfying lockfile versions. Runs `npm ci --ignore-scripts` and fixed `npm run build` with an allowlisted child environment; `--update-lockfile` is explicit and cannot rewrite `package.json`. |
-| `upload-bundle` | Creates bounded `bundle.zip` and `review-source.zip` plus build attestation. Manifest is only at review-source root. |
+| `upload-bundle` | Creates bounded `bundle.zip` and `review-source.zip` plus build attestation. `--modules <dir>` separates Worker modules from `--assets <dir>`; module paths are attested. Manifest is only at review-source root. |
 | `request-deploy` | Sends `{ bundleId, idempotencyKey }`; normally returns `awaiting_approval`. A super-admin approves through `POST /api/deploy-executions/:executionId/approve`; the CLI cannot approve and the German dashboard UI is not yet implemented. |
 | `promote` | Sends `{ promoteFromExecutionId, targetKey?, idempotencyKey }`; destination compatibility is checked, Core derives everything else. |
 | `rollback` | Sends `{ rollbackToExecutionId, idempotencyKey }`; same public target and current binding revisions are required or a fresh compile is requested. |
@@ -87,6 +95,14 @@ CI uses `SPECY_TOKEN`. PAT exchange calls `POST /api/tokens/session` with option
 | `deploy` | Runs discovery/check → compile → build → upload → request → watch. |
 
 Exactly one operation selector is accepted per execution-creation request. `targetKey` is valid only for promotion. Promotion/rollback start at attempt 1 with a parent and fresh authorization/approval.
+
+### Runtime configuration and module uploads
+
+`compile` reads stable schema keys only from tracked project files. Core authorizes and resolves those keys into `.specy/generated/runtime-config.json`, then pins the artifact into Receipt v3 and `buildArtifactHashes`. The CLI does not supply API UUIDs, tokens, signed media URLs, or Cloudflare `plain_text` bindings. Missing, pending, or ambiguous mappings fail compilation.
+
+`upload-bundle --modules dist/server --assets dist/client` keeps Astro server chunks as Worker modules and static files as assets. Review archives exclude local `.wrangler`, `.astro`, `.specy/cli`, and `.specy/legacy` state. Repeated compilation handles read-only generated files on Windows and returns byte-identical receipts idempotently after exact ownership/content comparison.
+
+Full contract: [`producer-runtime-configuration.md`](producer-runtime-configuration.md).
 
 ### Interactive TUI and saved selection
 
@@ -100,12 +116,13 @@ The CLI uses the existing PluraDash App contract rather than the removed generic
 
 ## 6. Verification
 
-- CLI `npm run typecheck` and `npm test` — **67/67 passed**, including independent two-project templates, native App manifest/blob-hash tamper/traversal/symlink/bounds/secret checks, 500-file/10 MiB batching, local 9 MiB acceptance, three-way sync, stale heads/writes, commit-failure base preservation, ambiguous/truncated mapping denial, opt-in content, legacy import, and secret handling.
-- Core — **1003/1003 tests**, **49/49 root UI tests**, and **121/121 PluraDash tests** passed; frontend typecheck and production build passed. Touched API files have no filtered diagnostics; the full API typecheck retains 64 known unrelated diagnostics.
-- Real Windows DPAPI scoped round-trips and an isolated real-ConPTY Clack-versus-JSON test passed. A real Chromium ProjectDetail smoke test downloaded the stub App archive after explicit opt-in with **0 browser errors**.
-- Worker smoke — removed custom snapshot route returns JSON **404** and unauthenticated `GET /api/plugin/pluradash/apps` returns **401**.
-- `npm run test:perf` — **1/1 passed** against the Terser production build. Bundle budgets pass at **3,976,420 bytes**, leaving **123,580 bytes** below the 4,100,000-byte owner ceiling; the operational total budget remains 4,096,000 bytes.
-- `npm run pack:dry` — **103 files**, **116.9 kB packed / 585.2 kB unpacked**. The package remains **0.1.0**; no version upgrade is planned. Clean Node 22 installation on every supported OS remains open.
-- ESLint — **0 errors**, with the same 11 pre-existing warnings.
+- CLI `npm run typecheck` and `npm test` — **91/91 passed**, including independent two-project templates, App archive adversaries, repeated compilation, stable-schema compile requests, multi-module upload, archive exclusions, real Windows DPAPI, and real ConPTY parity.
+- Core — **1026/1026 tests**, **49/49 root UI tests**, and **137/137 PluraDash tests** passed before and after the production build. Frontend typecheck and production build passed. The full API typecheck retains 64 known unrelated diagnostics, with none in touched files.
+- Field Notes — **16/16 tests** passed; Astro check reports zero errors and two test-only hints. Clean Node 22 producer builds succeeded.
+- Real compilation generated the runtime artifact and corrected D1 API origin. Exact-artifact review verified matching hashes, 43 Worker modules, 15 assets, complete imports, and required compatibility flags.
+- Latest reviewed deployment completed with active-readback confirmation. Blog/event pages and community read APIs return 200; two sub-tenant accounts completed OAuth, comments, map ownership, event registration/cancellation, refresh, replay rejection, and logout.
+- D1 contains the expected migration ledger and all six fieldnotes-owned tables with the manifest checksum. Unauthenticated mutations return 401/403.
+- `npm run pack:dry` — **139 files**, **163.1 kB packed / 835.2 kB unpacked**. The package remains **0.1.0 / protocol 1**.
+- ESLint — **0 errors**, with 11 pre-existing warnings. Documentation links and `git diff --check` pass.
 
-Open gates: live authenticated disposable-tenant flow and Core migration/RPC proof, live default-mount R2/Cloudflare quota/catalog/expiry and real GitHub archive/commit verification, restricted A/B/C multi-user proof, the reviewed aggregate event/product sync workflow, macOS/Linux credential-store and real-TTY checks, clean Node 22 installation on all supported OSs, and the full `fieldnotes-dev` build/deploy pilot.
+Open gates: guided baseline configuration with server-side hash sealing, versioned artifact/build profiles for additional deploy paths, canonical public npm distribution and dependency-vulnerability triage, waitlist/full-event operations, restricted multi-user rollout, real GitHub/R2 lifecycle gates, and clean installation on every supported OS. See [`fieldnotes-producer-pilot.md`](fieldnotes-producer-pilot.md).

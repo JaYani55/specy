@@ -36,7 +36,7 @@ import {
   type DeployExecutionStore,
   type DeployTargetConfigRecord,
 } from '../lib/deployExecutionStore.ts';
-import { createDeployExecutionDispatcher } from '../lib/deployExecutionDispatcher.ts';
+import { createDeployExecutionDispatcher, drainDeployExecutionOutbox } from '../lib/deployExecutionDispatcher.ts';
 import {
   createBundleManifest,
   hashArchiveFile,
@@ -66,6 +66,15 @@ function systemContext(env: Env, providerKey: string): ProviderCallContext {
     signal: new AbortController().signal,
     actor: { kind: 'system', providerKey, reason: 'deploy execution HTTP route' },
   };
+}
+
+async function drainCommittedOutbox(env: Env): Promise<void> {
+  try {
+    await drainDeployExecutionOutbox(env);
+  } catch (error) {
+    // The committed row remains pending for the scheduled recovery sweep.
+    console.error('[deploy-outbox] immediate drain failed:', error instanceof Error ? error.message : String(error));
+  }
 }
 
 function compactJson(value: unknown): unknown {
@@ -113,9 +122,10 @@ async function authorizeRead(c: DeployContext, projectId: string) {
   if (auth instanceof Response) return auth;
   const project = await getCoreProject(c.env, projectId);
   if (hasRootConsoleSession(auth) && auth.roles.includes('super-admin')) {
-    // Verify the existing audited tenant scope without requiring deploy capability.
-    await getProjectCapabilities(c.env, auth, project.tenant_id);
-    return { auth, project, capabilities: undefined };
+    // Verify the existing audited tenant scope without requiring deploy capability,
+    // but preserve the evaluated capabilities for target-specific readiness checks.
+    const capabilities = await getProjectCapabilities(c.env, auth, project.tenant_id, project.id);
+    return { auth, project, capabilities };
   }
   const authorized = await authorizeCoreProject(c.env, auth, projectId, 'read');
   return { auth: authorized.auth, project: authorized.project, capabilities: authorized.capabilities };
@@ -676,6 +686,7 @@ deployExecutions.post('/projects/:projectId/deploy-executions', async (c) => {
     const store = new SupabaseDeployExecutionStore(c.env);
     const operation = await resolveOperation(c, store, authorized.project, input, authorized.auth.userId ?? '');
     const execution = await insertOperation(c, store, authorized.project, authorized.auth, authorized.capabilities, operation, String(input.idempotencyKey ?? ''));
+    if (execution.status === 'deploying') await drainCommittedOutbox(c.env);
     return safeExecution(execution);
   }, 202);
 });
@@ -725,6 +736,7 @@ deployExecutions.post('/projects/:projectId/deploy-executions/:executionId/retry
     const store = new SupabaseDeployExecutionStore(c.env);
     const operation = await resolveRetry(store, c.req.param('executionId'), authorized.project.id);
     const execution = await insertOperation(c, store, authorized.project, authorized.auth, authorized.capabilities, operation, String(input.idempotencyKey ?? ''));
+    if (execution.status === 'deploying') await drainCommittedOutbox(c.env);
     return safeExecution(execution);
   }, 202);
 });
@@ -784,7 +796,9 @@ deployExecutions.post('/deploy-executions/:executionId/approve', async (c) => {
       reviewedBundleHash: evidence.reviewedBundleHash,
       reviewedReceiptHash: evidence.reviewedReceiptHash,
     };
-    return safeExecution(await store.approveExecution(execution.executionId, execution.generation, approval));
+    const approved = await store.approveExecution(execution.executionId, execution.generation, approval);
+    await drainCommittedOutbox(c.env);
+    return safeExecution(approved);
   }, 202);
 });
 

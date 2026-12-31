@@ -1,6 +1,6 @@
 # Deploy-Target Bindings — Trusted Standard Workers Implementation Plan
 
-> **Status:** implementation started 2026-12-29 — **composable Core/PluraDash/BIPS/CLI vertical slice wired and contract-tested; `@specy/cli` 0.1.0 is packed and install-smoke-tested**. Live Postgres/RPC and Supabase support-role validation, Cloudflare staging, approval UI headroom, production canary, and external publication remain gated; the plan is not marked complete.
+> **Historical design snapshot — superseded status and identifiers.** This document preserves the original deploy-target design. Current architecture: [`../architecture/deploy-runtime.md`](../architecture/deploy-runtime.md). Current execution contract: [`../platform/deploy-execution-engine.md`](../platform/deploy-execution-engine.md). Current status and open gates: [`specy-runtime-specy-cli.md`](specy-runtime-specy-cli.md). References below to `executionId:generation`, Edge Runtime 0.3.x, a missing CLI checkout, and pending live staging are historical; current Workflow IDs use `executionId-generation`, Edge Runtime is 0.4.0, the CLI satellite exists, and development deployment/readback plus authenticated Field Notes acceptance have passed.
 > **Trust model:** for **`pluracon-workers`**, trusted producer-built v1 uses an authorized root-workspace producer with the verified Supabase OAuth JWT **`user_roles` claim containing `support`** and hash-bound super-admin review of the exact source/archive, compiled bundle, and receipt. Approval and background execution recheck the existing Supabase `public.user_roles` assignment; no separate commercial account-status integration exists or is required.
 > **Goal:** provide a lean, auditable path from Core-issued compile glue and Receipt v3 through a producer-built bundle, target-defined server-side authorization/approval, and direct Standard Cloudflare Workers deployment through **`pluracon-workers`** with active-deployment readback.
 > **Scope boundary:** no build containers, hosted npm mirror, separate deployer Worker, signed execution grants, plugin-scoped DB broker, GitHub CI, WfP, or PluraPi coupling in the `pluracon-workers` v1 path. Same-isolate deployment is an explicitly accepted risk for this target, not a trustless isolation boundary.
@@ -26,7 +26,7 @@
 - [n8n integration package convention](../agents/n8n-integration.md) — template for the CLI's separate-repository boundary
 - CLI companion: planned Core contract `specs/agents/producer-cli.md` and gitignored satellite repository `plugins/specy-cli/` with its own `.git`, following the n8n package convention. No CLI checkout is present in this workspace; its upstream URL must be supplied by the owner rather than invented.
 
-## 2. Verified current state and corrections — 2026-12-29
+## 2. Historical state and corrections — 2026-12-29
 
 Except for the unwired Phase-0 adapter recorded in §13, the tables, routes, claim guard, managed target registration, durable runner, and live deployer below are proposals, not existing behavior.
 

@@ -413,6 +413,24 @@ export const MIGRATION_ORDER_CORE = [
   // as the dashboard caller; drain RPCs remain service-role-only. Keep above
   // the catalogue repair tail and preserve the latest function bodies.
   '202612300003_outbox_trigger_rls_fix.sql',
+  // Aggregate canonical pages inherit their already-authorized schema project
+  // only inside the aggregate write guard; shared schemas remain shared.
+  '202612300004_aggregate_project_scope.sql',
+  // Align create_deploy_execution JSON keys with DeployExecutionRecord so
+  // requestValidUntil populates the NOT NULL authorization_valid_until column.
+  '202612300005_deploy_execution_review_window.sql',
+  // Identify immutable producer attestations by bundle + source + receipt, so
+  // source-only review fixes and new receipts can be resubmitted safely.
+  '202612300006_deploy_bundle_artifact_identity.sql',
+  // Permit generation-fenced checkpoint/confirmation recovery from
+  // reconciliation_required and resume deploying on recovery evidence.
+  '202612300007_deploy_recovery_checkpoints.sql',
+  // Preserve conflicting recovery evidence with a new step attempt instead of
+  // silently dropping it when Workflow restarts reuse attempt numbers.
+  '202612300008_deploy_checkpoint_evidence_conflicts.sql',
+  // Return byte-identical deterministic compilation receipts idempotently;
+  // conflicting content or ownership still fails closed.
+  '202612300009_compilation_receipt_idempotency.sql',
   // Repair: re-asserts the canonical catalogue product-aggregate RPC
   // definitions (unified 'event' eligibility). The runner only re-applies
   // checksum-drifted migrations, so a database that recorded the unification

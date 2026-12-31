@@ -558,7 +558,7 @@ Before shipping any surface that touches stored objects, verify:
 
 ---
 
-## 9. Edge-Cloud mounts and shared quota (0.3.0)
+## 9. Edge-Cloud mounts and shared quota (0.4.0)
 
 Edge-Cloud buckets use the same `public.tenant_storage_allocations` and
 `public.tenant_storage_objects` as the Specy default bucket. There is no separate
@@ -575,7 +575,7 @@ both enforced in PostgreSQL, including concurrent reservations.
 - `GET /api/media/storage-usage` returns one workspace total and per-mount usage.
   `storage.mount.resolve` enriches safe labels. Unhandled external mounts fail
   closed and never read or delete through `MEDIA_BUCKET`.
-- Customer workers perform Edge-Cloud object I/O. Edge-runtime `0.3.0` catalog
+- Customer workers perform Edge-Cloud object I/O. Edge-runtime `0.4.0` catalog
   callbacks forward only reservation metadata and the customer Authorization
   header; object bytes never pass through Core.
 - Bucket deletion requires zero global live bindings and zero tracked objects.

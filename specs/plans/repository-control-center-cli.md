@@ -1,7 +1,7 @@
 # Project Control Center — Specy Console and `@specy/cli`
 
-> **Status:** Phases 1–4B are implemented in dev. The custom snapshot route/table/format was removed; Console and CLI now use the existing PluraDash App → Project sync/archive workflow and the default Connection mount. Aggregate event/product sync and the Phase 5 live infrastructure/multi-user pilot remain open. `@specy/cli` stays **0.1.0 / protocol 1**; no version upgrade is planned.
-> **Related:** [Deploy-Target Bindings](./deploy-target-bindings-implementation.md), [Producer CLI](../agents/producer-cli.md), [Core Projects](../platform/core-projects.md).
+> **Historical design snapshot — superseded baseline and phase labels.** This plan is retained for its original Control Center design. Current command/option reference: [`../agents/AGENT-DEV-README.md`](../agents/AGENT-DEV-README.md). Current producer contract: [`../agents/producer-cli.md`](../agents/producer-cli.md). Current status and open gates: [`specy-runtime-specy-cli.md`](specy-runtime-specy-cli.md). Its 67-test baseline, manually maintained Field Notes configuration, and pending aggregate/pilot labels are not current; aggregate sync and authenticated Field Notes acceptance have since been implemented and verified.
+> **Related:** [Deploy runtime](../architecture/deploy-runtime.md), [Producer CLI](../agents/producer-cli.md), [Core Projects](../platform/core-projects.md).
 
 ## 1. Purpose and shared spine
 
@@ -29,7 +29,7 @@ The existing trusted-producer deployment flow remains separate from repository s
 
 ---
 
-## 2. Verified current state and gaps
+## 2. Historical baseline and gaps (superseded)
 
 - `@specy/cli` 0.1.0 includes profiles, scoped credentials, verified navigation, unified Clack/JSON configuration, project bindings/templates, native App archive validation, and resumable content sync. Its suite passes **67/67 tests**, including real ConPTY parity, independent two-project templates, App manifest/blob-hash adversaries, 500-file/10 MiB batching, stale-head denial, and commit-failure compensation. These prove the dev integration, not live Supabase/R2/GitHub behavior. No version upgrade is planned.
 - The external `fieldnotes-dev` demo has manually maintained `.specy/config.json`, schema/spec snapshots, and revalidation notes. It has no CLI-generated `.specy/cli/` state or root `specy.bindings.json`. Its installed CLI tarball is older than the current source, and its package files already contain uncommitted local-tarball changes that must be preserved.

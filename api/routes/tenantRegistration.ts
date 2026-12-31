@@ -833,14 +833,17 @@ tenantRegistration.post('/tenant-registration/accept', async (c) => {
   const admin = await createSupabaseAdminClient(c.env);
   const { data: link } = await admin
     .from('tenant_registration_links')
-    .select('id, tenant_id, sub_tenant_id, label, status, tenant_roles, max_registrations, registration_count, expires_at')
+    .select(LINK_METADATA_COLUMNS)
     .eq('token_hash', tokenHash)
     .maybeSingle();
   if (!link) return c.json({ error: 'Registrierungs-Link nicht gefunden.' }, 404);
 
   const linkRow = link as unknown as LinkRow;
   const state = classifyLinkState(linkRow);
-  if (!state.active) {
+  // Exhaustion blocks new consumption, not an existing member's idempotent
+  // scope switch. Revoked/expired links stay closed; new acceptances still
+  // fail closed in consume_tenant_registration_link.
+  if (!state.active && state.reason !== 'exhausted') {
     return c.json({ error: 'Der Registrierungs-Link ist nicht mehr gültig.' }, 410);
   }
 
@@ -999,13 +1002,17 @@ tenantRegistration.post('/tenant-registration/accept', async (c) => {
       // Exact-scope duplicate check.
       let query = admin
         .from('tenant_users')
-        .select('id, tenant_id, sub_tenant_id, tenant_roles, status')
+        .select('tenant_id, sub_tenant_id, tenant_roles, status')
         .eq('tenant_id', linkRow.tenant_id)
         .eq('user_id', auth.userId!);
       query = fixedSubTenantId
         ? query.eq('sub_tenant_id', fixedSubTenantId)
         : query.is('sub_tenant_id', null);
-      const { data: scopedRows } = await query;
+      const { data: scopedRows, error: scopedError } = await query;
+      if (scopedError) {
+        console.error('[tenant-registration] scoped membership check failed:', scopedError.message);
+        return c.json({ error: 'Die Mitgliedschaft konnte nicht geprüft werden.' }, 500);
+      }
       const scopedMembership = (scopedRows ?? []).find((row) => row.status === 'active') ?? null;
 
       if (scopedMembership) {
@@ -1037,14 +1044,17 @@ tenantRegistration.post('/tenant-registration/accept', async (c) => {
       // duplicate user_bound sub-workspace (creation-time snapshot, 1:1
       // bound — unmergeable); switch the pair to the existing scope
       // idempotently instead (Chunk 1.7 §2.2 note 6a).
-      const { data: existingSubMemberships } = await admin
+      const { data: existingSubMemberships, error: existingSubError } = await admin
         .from('tenant_users')
-        .select('id, tenant_id, sub_tenant_id, tenant_roles, status')
+        .select('tenant_id, sub_tenant_id, tenant_roles, status')
         .eq('tenant_id', linkRow.tenant_id)
         .eq('user_id', auth.userId!)
-        .eq('status', 'active')
-        .not('sub_tenant_id', 'is', null);
-      const existingSub = (existingSubMemberships ?? []).at(0) ?? null;
+        .eq('status', 'active');
+      if (existingSubError) {
+        console.error('[tenant-registration] sub-workspace membership check failed:', existingSubError.message);
+        return c.json({ error: 'Die Mitgliedschaft konnte nicht geprüft werden.' }, 500);
+      }
+      const existingSub = (existingSubMemberships ?? []).find((row) => row.sub_tenant_id !== null) ?? null;
 
       if (existingSub) {
         const userClient = await createSupabaseClient(c.env, auth.token);

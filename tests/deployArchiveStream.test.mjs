@@ -92,11 +92,53 @@ test('forbidden files and missing final boundaries are rejected', async () => {
   })), /final boundary/);
 });
 
+test('only the root scrubbed Wrangler JSONC baseline is allowed', async () => {
+  const parsed = await parseMultipartArchives(multipart({
+    bundle: bundleZip(),
+    reviewSource: zipSync({ 'wrangler.jsonc': strToU8('{"name":"field-notes"}') }),
+  }));
+  assert.equal(parsed.reviewSource.some((file) => file.path === 'wrangler.jsonc'), true);
+  await assert.rejects(() => parseMultipartArchives(multipart({
+    bundle: bundleZip(),
+    reviewSource: zipSync({ 'dist/server/wrangler.json': strToU8('{}') }),
+  })), /Forbidden archive file/);
+  await assert.rejects(() => parseMultipartArchives(multipart({
+    bundle: bundleZip(),
+    reviewSource: zipSync({ 'config/wrangler.jsonc': strToU8('{}') }),
+  })), /Forbidden archive file/);
+  await assert.rejects(() => parseMultipartArchives(multipart({
+    bundle: bundleZip(),
+    reviewSource: zipSync({ '.specy/legacy/config.json': strToU8('{}') }),
+  })), /Forbidden archive file/);
+  await assert.rejects(() => parseMultipartArchives(multipart({
+    bundle: bundleZip(),
+    reviewSource: zipSync({ '.wrangler/cache/wrangler-account.json': strToU8('{}') }),
+  })), /Forbidden archive file/);
+  await assert.rejects(() => parseMultipartArchives(multipart({
+    bundle: bundleZip(),
+    reviewSource: zipSync({ '.astro/types.d.ts': strToU8('{}') }),
+  })), /Forbidden archive file/);
+});
+
 test('large files and compression bombs are rejected before persistence', async () => {
   await assert.rejects(() => parseMultipartArchives(multipart({
     bundle: zipSync({ 'large.bin': new Uint8Array(9 * 1024 * 1024) }),
     reviewSource: reviewZip(),
   })), /8 MiB|compression-ratio|uncompressed/);
+});
+
+test('bundle manifest separates multi-module Workers from client assets', () => {
+  const manifest = createBundleManifest([
+    { path: 'dist/server/entry.mjs', data: strToU8('import "./chunks/dep.mjs";') },
+    { path: 'dist/server/chunks/dep.mjs', data: strToU8('export const dep = true;') },
+    { path: 'assets/index.html', data: strToU8('<h1>Ok</h1>') },
+    { path: 'assets/_astro/app.js', data: strToU8('console.log("ok");') },
+  ], 'dist/server/entry.mjs', { compatibilityDate: '2026-12-29', compatibilityFlags: ['nodejs_compat'] });
+  assert.equal(manifest.mainModule, 'dist/server/entry.mjs');
+  assert.deepEqual(manifest.modules.map((module) => module.path), ['dist/server/entry.mjs', 'dist/server/chunks/dep.mjs']);
+  assert.deepEqual(manifest.modules.map((module) => module.contentType), ['application/javascript+module', 'application/javascript+module']);
+  assert.deepEqual(manifest.assets.map((asset) => asset.path), ['/index.html', '/_astro/app.js']);
+  assert.deepEqual(manifest.assets.map((asset) => asset.contentType), ['text/html', 'application/javascript']);
 });
 
 test('bundle manifest maps worker modules and public asset paths', () => {
