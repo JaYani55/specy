@@ -216,6 +216,13 @@ export class InMemoryDeployExecutionStore implements DeployExecutionStore {
     return [...this.executions.values()].filter((value) => value.projectId === projectId).map((value) => ({ ...value }));
   }
 
+  async listAwaitingApprovalExecutions(): Promise<Array<DeployExecutionRecord & { projectLabel: string | null }>> {
+    return [...this.executions.values()]
+      .filter((value) => value.status === 'awaiting_approval')
+      .sort((left, right) => String(right.createdAt ?? '').localeCompare(String(left.createdAt ?? '')))
+      .map((value) => ({ ...value, projectLabel: null }));
+  }
+
   async insertReceipt(receipt: CompilationReceiptRecord): Promise<CompilationReceiptRecord> {
     const byId = this.compilationReceipts.get(receipt.id);
     const duplicate = byId ?? [...this.compilationReceipts.values()].find((value) => value.receiptHash === receipt.receiptHash);
@@ -438,6 +445,35 @@ export class SupabaseDeployExecutionStore implements DeployExecutionStore {
     const { data, error } = await admin.from('project_deploy_executions').select('*').eq('project_id', projectId).order('created_at', { ascending: false });
     if (error) throw new DeployExecutionError(500, 'execution_list_failed', error.message);
     return (data ?? []).map(mapExecutionRow);
+  }
+
+  /**
+   * Cross-project review queue for the super-admin approval surface:
+   * every execution currently in `awaiting_approval`, newest first, with a
+   * safe project label join (generic control plane — no provider logic).
+   */
+  async listAwaitingApprovalExecutions(): Promise<Array<DeployExecutionRecord & { projectLabel: string | null }>> {
+    const admin = await this.admin();
+    const { data, error } = await admin
+      .from('project_deploy_executions')
+      .select('*')
+      .eq('status', 'awaiting_approval')
+      .order('created_at', { ascending: false });
+    if (error) throw new DeployExecutionError(500, 'execution_list_failed', error.message);
+    const rows = (data ?? []).map(mapExecutionRow);
+    const projectIds = [...new Set(rows.map((row) => row.projectId))];
+    const labels = new Map<string, string>();
+    if (projectIds.length > 0) {
+      const { data: projects, error: projectsError } = await admin
+        .schema('public').from('projects')
+        .select('id, name')
+        .in('id', projectIds);
+      if (projectsError) throw new DeployExecutionError(500, 'execution_list_failed', projectsError.message);
+      for (const project of (projects ?? []) as Array<{ id: string; name: string }>) {
+        labels.set(project.id, project.name);
+      }
+    }
+    return rows.map((row) => ({ ...row, projectLabel: labels.get(row.projectId) ?? null }));
   }
 
   async insertReceipt(receipt: CompilationReceiptRecord): Promise<CompilationReceiptRecord> {

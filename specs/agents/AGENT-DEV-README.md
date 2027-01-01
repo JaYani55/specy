@@ -506,7 +506,7 @@ The automated proof covered two distinct sub-tenants, callback replay rejection,
 - Versioned artifact/build profiles are required before calling arbitrary deploy paths interchangeable. The CLI must negotiate them explicitly and fail closed on unknown profiles.
 - Every path needs independent configuration, credentials, disable/drain/upgrade controls, and trust review. The current same-isolate risk acceptance is specific to `pluracon-workers` v1 and is not inherited by other providers.
 - Untrusted producers require a separate isolation design: separate engine Worker, scoped resource brokering, and replay-protected grants. A hook or Workflow alone is not isolation.
-- Open work includes guided baseline configuration, the German dashboard approval UI, canonical npm distribution and vulnerability triage, waitlist/full-event operations, restricted multi-user and real GitHub/R2 gates, clean installation on every supported OS, and production canary.
+- Open work includes guided baseline configuration, approval-screen coverage for additional deploy paths (the pluracon-workers screen at `/admin/deploy-approvals` is implemented), canonical npm distribution and vulnerability triage, waitlist/full-event operations, restricted multi-user and real GitHub/R2 gates, clean installation on every supported OS, and production canary.
 
 ## 15. Verification commands
 

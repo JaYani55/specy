@@ -742,6 +742,33 @@ deployExecutions.post('/projects/:projectId/deploy-executions/:executionId/retry
 });
 
 // ─── Reviewer surface ───────────────────────────────────────────────────────
+/**
+ * GET /deploy-executions/awaiting-approval — cross-project review queue for
+ * the super-admin approval surface. Generic control plane only: status,
+ * hashes and safe project labels; artifact inspection and the approve/reject
+ * decision stay on the per-execution reviewer routes below. Optional
+ * `targetKey` filter lets a deploy-path approval screen narrow the queue to
+ * its own path without adding provider branches to Core.
+ */
+deployExecutions.get('/deploy-executions/awaiting-approval', async (c) => {
+  const auth = await authorizeReviewer(c);
+  if (auth instanceof Response) return auth;
+  return respond(c, async () => {
+    const store = new SupabaseDeployExecutionStore(c.env);
+    const targetKey = c.req.query('targetKey');
+    const executions = await store.listAwaitingApprovalExecutions();
+    return {
+      executions: executions
+        .filter((execution) => !targetKey || execution.publicTargetKey === targetKey)
+        .map((execution) => ({
+          ...safeExecution(execution),
+          projectId: execution.projectId,
+          projectLabel: execution.projectLabel,
+        })),
+    };
+  });
+});
+
 deployExecutions.get('/deploy-executions/:executionId/review/:artifactKind', async (c) => {
   const auth = await authorizeReviewer(c);
   if (auth instanceof Response) return auth;
