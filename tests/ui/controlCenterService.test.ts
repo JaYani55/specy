@@ -51,7 +51,8 @@ describe('createProjectRepositoryArchive', () => {
         return { repo: { id: 42, fullName: 'acme/alpha', url: app().github_repo_url }, headCommitSha: 'a'.repeat(40), fileCount: 7, totalBytes: 2048 };
       }
       if (path.startsWith('/api/plugin/pluradash/sync/status?')) {
-        return { repo: { id: 42, fullName: 'acme/alpha', url: app().github_repo_url }, baseCommitSha: 'a'.repeat(40), devHeadSha: 'a'.repeat(40), stagingSessionId: 'default', stagingExpiresAt: '2027-01-01T00:00:00.000Z' };
+        // Far-future fixed expiry: the real system clock must never expire this fixture.
+        return { repo: { id: 42, fullName: 'acme/alpha', url: app().github_repo_url }, baseCommitSha: 'a'.repeat(40), devHeadSha: 'a'.repeat(40), stagingSessionId: 'default', stagingExpiresAt: '2100-01-01T00:00:00.000Z' };
       }
       if (path.startsWith('/api/plugin/pluradash/sync/archive?')) return { blob: new Blob(['zip']), filename: 'alpha-dev.zip' };
       throw new Error(`Unexpected request ${path}`);

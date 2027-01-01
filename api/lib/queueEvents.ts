@@ -45,7 +45,13 @@ export type EdgeSyncMessage =
   | { type: 'edge.sync.policy'; tenantId: string; projectId?: string | null; scopeKey: string; roleName: string }
   | { type: 'edge.sync.schema'; tenantId: string; projectId?: string | null; schemaId: string }
   | { type: 'edge.sync.sub_tenant_purge'; tenantId: string; projectId?: string | null; subTenantId: string; contentMode: 'reassign' | 'delete' }
-  | { type: 'edge.sync.reconcile'; tenantId: string; projectId?: string | null; reason: 'initial' | 'manual' | 'scheduled' };
+  | { type: 'edge.sync.reconcile'; tenantId: string; projectId?: string | null; reason: 'initial' | 'manual' | 'scheduled' }
+  /**
+   * Registration-link lifecycle for the Edge-DB verification layer. Opaque
+   * to Core: Core only knows link/user identifiers; the consumer (plugin)
+   * resolves the link's Edge-DB binding and writes the verification rows.
+   */
+  | { type: 'edge.sync.registration'; tenantId: string; linkId: string; event: 'accepted' | 'revoked'; userId?: string | null; subTenantId?: string | null };
 
 /**
  * Enqueue any message onto the core-owned edge-sync queue.

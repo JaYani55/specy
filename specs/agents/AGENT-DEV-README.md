@@ -185,7 +185,7 @@ Capabilities are evaluated by Core, not by the CLI. UI hiding is not an authoriz
 | `sub-tenants create --project <id> --name <name> [--yes]` | Creates a named sub-workspace through the tenant-admin route. |
 | `sub-tenants members --project <id> --sub-tenant <id> [--json]` | Lists members of one sub-workspace. |
 | `registration-links list [--project <id>] [--show-url] [--json]` | Lists links and remaining uses. URLs are redacted unless `--show-url` is explicit. |
-| `registration-links create --project <id> --label <label> [--sub-tenant <id>] [--role <name>[,<name>...]] [--max-registrations <n>] [--expires-at <iso>] [--member-level benutzer\|team] [--accept-origin <url>] [--show-url] [--yes]` | Creates an invitation and stores its bearer URL only in gitignored, mode-0600 CLI state. |
+| `registration-links create --project <id> --label <label> [--sub-tenant <id>] [--role <name>[,<name>...]] [--max-registrations <n>] [--expires-at <iso>] [--member-level benutzer\|team] [--edge-db <id>] [--accept-origin <url>] [--show-url] [--yes]` | Creates an invitation and stores its bearer URL only in gitignored, mode-0600 CLI state. `--edge-db` must name an ACTIVE Edge-DB from `GET /edge-db/available` (workspace check); the link is then explicitly connected — a unique verification tag is seeded into `_specy_registration_links` and acceptances land in `_specy_registrations` (see §5a). |
 | `registration-links revoke --project <id> --link <id> [--yes]` | Revokes a link immediately. |
 
 Registration-link semantics:
@@ -200,6 +200,17 @@ Registration-link semantics:
 - `--show-url` prints the bearer URL. Omit it for normal logs/CI. The URL is always written to `.specy/cli/registration-links/<link-id>.json`, which must remain ignored.
 
 **Existing-member confirmation:** a new account first lands in its bootstrapped personal workspace. After OAuth, it returns to the invitation and chooses **Join with your current account**. Core authorizes that scope switch before the runtime validates the refreshed token. An exhausted invitation still permits this idempotent confirmation, but never a new acceptance. Revoked and expired invitations remain closed.
+
+### 5a. Edge-DB registration verification
+
+A registration link explicitly connected to an Edge-DB gives the customer app a **provenance check inside its own D1**:
+
+1. Link creation with an Edge-DB selection seeds `_specy_registration_links { link_id, verification_tag }` (platform migration 0009; the tag is generated plugin-side and lives only in the binding registry and the Edge-DB).
+2. On acceptance Core emits the opaque `edge.sync.registration` queue message; the plugin writes `_specy_registrations { user_id, link_id, sub_tenant_id, verification_tag }` into exactly the bound Edge-DB — no tenant-wide fan-out.
+3. The app verifies a JWT bearer with the seeded join (`_specy_registrations JOIN _specy_registration_links ON link_id`); a row without a seeded link fails the join and proves nothing. A valid JWT alone proves workspace membership, **not** invitation provenance.
+4. Revocation removes the seeded link row (previously accepted users stay verifiable); re-binding replaces the tag, invalidating old acceptance rows for that link.
+
+Trust note: the check is a trusted-local signal at the same level as the D1 binding itself — rows are written by the platform via the D1 API, not signed artifacts. Platform tables are never mirrored or exposed through the content read path.
 
 ## 6. Bindings and templates
 
@@ -224,6 +235,21 @@ Providers include `pluradash.cf_d1` and `pluradash.cf_r2`. Configuration writes 
 | `templates apply --template <name> --project <id> --binding-map <file> [--include-collections] [--include-objects] [--include-aggregates] [--yes]` | Applies explicit resource mappings, materializes independent design, and pushes through the normal reviewed sync path. Conflicts or remote changes require pull/rebase first. |
 
 Templates contain requirements and reusable design only—never instance IDs, receipts, base revisions, tokens, or secrets. Every required handle and deploy target needs an explicit map entry. A map entry can name an existing `providerResourceId` or request `create: true` with provider-specific input. Each target project needs its own map and independent resources/revisions.
+
+## 6a. Edge-DB migration ledger
+
+Application-owned D1 migrations (`.specy/edge-db/`) must be **registered** with Specy before `compile`/`deploy`; the CLI fails closed with `edge_db_registration_required` or `edge_db_registration_drift` otherwise. Registration requires **manifest version 2**: every migration needs a checksummed down pair (`down.path`/`down.sha256`) so the migration is reversible. Down SQL may only contain owned-prefix destructive statements (`DROP TABLE IF EXISTS`, `DROP INDEX IF EXISTS`, `ALTER TABLE … DROP COLUMN`, `DELETE FROM`). The app-owned journal table is declared via `ledgerTable` (default `<ownedTablePrefix>schema_migrations`).
+
+| Command | Options and behavior |
+|---|---|
+| `edge-db lint [--project <id>]` | Validates the manifest locally (checksums, up/down pairs, safety rules). Prints `present: false` when the repository declares no app-owned migrations. |
+| `edge-db register --project <id> [--version <n>] [--yes]` | Registers the checksummed up/down pairs through `PUT /api/plugin/pluradash/edge-db/app-migrations`. The server records the registering session (user id, JWT subject, time); identical re-registration is a no-op. Non-reversible manifests are rejected. |
+| `edge-db ledger --project <id>` | Prints the merged migration ledger: platform journal read live from D1 (`_specy_migrations`), app journal, declarations with attribution, and drift/unregistered states. |
+| `edge-db apply --project <id> --version <n> [--yes]` | Applies the lowest pending registered version server-side. The CLI sends the file content; the server executes it only when its SHA-256 equals the registered checksum. |
+| `edge-db down-migrate --project <id> --version <n> [--yes]` | Reverses the **highest applied** version (LIFO). Prints the German data-loss warning naming the affected tables; non-interactive mode requires `--yes`. The server requires `confirmDataLoss: true`. |
+| `edge-db restore --project <id> --version <n> [--apply] [--yes]` | Re-registers a previously downmigrated migration from the tracked design (restored via `repo pull`; `.specy/edge-db/**` is part of the repository tarball). `--apply` also applies the lowest pending version. |
+
+The Edge-DB overview in the dashboard shows the same ledger ("Migrations-Journal") with registration/application attribution and a down-migrate button with an explicit data-loss confirmation; the dashboard never carries SQL — server-side reversal fetches the registered file from the App staging (R2).
 
 ## 7. Repository and content synchronization
 

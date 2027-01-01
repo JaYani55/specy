@@ -52,6 +52,7 @@ import {
   type FormRow,
 } from './forms';
 import { generateSubTenantSlug } from './subTenants';
+import { enqueueCoreQueueMessage } from '../lib/queueEvents';
 import {
   classifyLinkState,
   generateRegistrationToken,
@@ -414,6 +415,20 @@ tenantRegistration.delete('/registration-links/:id', async (c) => {
     .eq('id', linkId);
   if (error) return c.json({ error: 'Der Link konnte nicht widerrufen werden.' }, 500);
 
+  // Best-effort cleanup signal for the Edge-DB verification layer: the
+  // consumer removes the seeded link row so previously accepted users stay
+  // verifiable, but no future acceptance can verify against this link.
+  try {
+    await enqueueCoreQueueMessage(c.env, {
+      type: 'edge.sync.registration',
+      tenantId: linkRow.tenant_id,
+      linkId,
+      event: 'revoked',
+    });
+  } catch {
+    /* best-effort */
+  }
+
   return c.json({ success: true });
 });
 
@@ -626,7 +641,25 @@ async function runAcceptanceSteps(deps: {
   //    NULL under an admin client (Persona 2 has no session yet — the default
   //    tenant ordering resolves their scope at first login; best-effort).
 
-  // 5. Audit (best-effort — acceptance must not fail over the audit write).
+  // 5. Edge-DB registration verification (best-effort, opaque to Core):
+  //    plugins resolve the link's Edge-DB binding from this message and
+  //    write the verification row — links not connected to any Edge-DB are
+  //    ignored by the consumer.
+  try {
+    await enqueueCoreQueueMessage(deps.env, {
+      type: 'edge.sync.registration',
+      tenantId: link.tenant_id,
+      linkId: link.id,
+      event: 'accepted',
+      userId,
+      subTenantId: subTenantId,
+    });
+  } catch {
+    /* best-effort — queue unavailable means no verification row; the audit
+       trail above remains authoritative. */
+  }
+
+  // 5a. Audit (best-effort — acceptance must not fail over the audit write).
   try {
     await admin.from('tenant_registration_links_audit').insert({
       link_id: link.id,
