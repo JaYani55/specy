@@ -89,7 +89,7 @@ The PluraDash plugin (Edge-DB/R2 services, deploy target, approval screen) and `
 - `.env.example` adds `SUPABASE_ACCESS_TOKEN` (PAT-gated Postgres tests only).
 - Docs/tests: 144 specs files, 79 tests — no runtime impact.
 
-## 3. Pre-merge data checks (run against a prod backup BEFORE applying)
+## 3. Pre-merge data checks (executed 2027-01-01 on production — all clean)
 
 Executable SQL lives in the runbook checklist (Phase 1); rationale:
 
@@ -147,10 +147,12 @@ select * from pg_available_extensions where name = 'pg_net';
 select * from pg_extension where extname = 'pg_net';
 ```
 
-- [ ] 1a empty (or conflicts resolved)
-- [ ] 1b reviewed — list communicated to operators
-- [ ] 1c reviewed — operators informed which accounts must switch workspace once
-- [ ] 1d pg_net available/installed
+- [x] 1a empty (or conflicts resolved) — **executed 2027-01-01 on production: no rows** (no slug conflicts; R2 cutover safe)
+- [x] 1b reviewed — **executed 2027-01-01: no rows** (no orphan pages; R3 backfill is a no-op on production)
+- [x] 1c reviewed — **executed 2027-01-01: no rows** (every user has an active membership; nobody loses tenant claims under hook v2)
+- [x] 1d pg_net available/installed — **executed 2027-01-01: pg_net 0.19.5 installed** (outbox flush trigger ready)
+
+> Re-run 1a and 1b immediately before Phase 3 if any content is created between the check and the maintenance window (the checks reflect the data state at execution time).
 
 ### Phase 2 — Backup & rollback point
 

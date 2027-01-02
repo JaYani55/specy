@@ -19,6 +19,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "typecheck:api": "tsc --noEmit -p tsconfig.node.json",
     "typecheck:edge-runtime": "tsc --noEmit -p packages/edge-runtime/tsconfig.json",
+    "typecheck:flows": "tsc --noEmit -p packages/flows/tsconfig.json",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
     "test": "node --test tests/**/*.test.mjs",

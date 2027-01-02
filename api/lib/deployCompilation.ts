@@ -12,6 +12,8 @@ import {
 import { canonicalJson, sha256Hex, BindingValidationError } from './bindingValidation.ts';
 import type { ProviderCallContext } from './bindingHooks.ts';
 import { buildProjectRuntimeConfig, PROJECT_RUNTIME_CONFIG_PATH } from './projectRuntimeConfig.ts';
+import { compileFlows, FLOWS_REGISTRY_PATH, FLOWS_WORKFLOW_MODULE_PATH, FLOWS_TOPOLOGY_PATH, type FlowCompilerInput } from './flowCompiler.ts';
+import type { FlowDefinition } from '../../packages/flows/index.ts';
 
 export interface ManagedCompileInput {
   requestedKey: string;
@@ -19,6 +21,8 @@ export interface ManagedCompileInput {
   idempotencyKey?: string;
   requestOrigin?: string;
   schemaKeys?: string[];
+  /** Flow definitions from the producer repository (specy/flows/*.ts). */
+  flows?: FlowDefinition[];
 }
 
 function systemContext(env: Env, providerKey: string): ProviderCallContext {
@@ -102,6 +106,29 @@ export async function compileManagedDeployment(
     requestOrigin: input.requestOrigin,
     schemaKeys: input.schemaKeys,
   });
+
+  // ── Flow compilation (P1) ──────────────────────────────────────────────
+  // Flows are optional: when the producer repo declares flows, the compiler
+  // validates and compiles them into a Cloudflare Workflow module. The
+  // generated artifacts are merged into the existing compile output and
+  // their digests are included in Receipt v3.
+  let flowArtifacts: Awaited<ReturnType<typeof compileFlows>> | null = null;
+  if (input.flows && input.flows.length > 0) {
+    const flowInput: FlowCompilerInput = {
+      flows: input.flows,
+      projectId: project.id,
+      tenantId: project.tenant_id,
+      // Pass runtime config so the generated workflow module can create
+      // edge-runtime D1/R2 bindings with the correct tenant/project pins.
+      runtimeConfig: {
+        expectedIssuer: runtimeConfig.authIssuer,
+        jwksUrl: runtimeConfig.jwksUrl,
+        specyApiOrigin: runtimeConfig.apiUrl,
+      },
+    };
+    flowArtifacts = await compileFlows(flowInput);
+  }
+
   const compiled = await compileProjectBindingsForTargetKey(
     { env: { ...env, PUBLIC_WORKER_URL: runtimeConfig.apiUrl }, actor: { kind: 'user', auth } },
     project.tenant_id,
@@ -111,6 +138,29 @@ export async function compileManagedDeployment(
   );
   compiled.generatedFiles[PROJECT_RUNTIME_CONFIG_PATH] = `${JSON.stringify(runtimeConfig, null, 2)}\n`;
   compiled.compilerOwnedPaths = [...new Set([...compiled.compilerOwnedPaths, PROJECT_RUNTIME_CONFIG_PATH])];
+
+  // Merge flow artifacts into the compile output
+  let flowDigests: Record<string, string> = {};
+  let flowsCombinedDigest: string | null = null;
+  if (flowArtifacts) {
+    compiled.generatedFiles[FLOWS_REGISTRY_PATH] = flowArtifacts.registryJson;
+    compiled.generatedFiles[FLOWS_WORKFLOW_MODULE_PATH] = flowArtifacts.workflowModule;
+    compiled.generatedFiles[FLOWS_TOPOLOGY_PATH] = flowArtifacts.topologyJson;
+    compiled.compilerOwnedPaths = [...new Set([
+      ...compiled.compilerOwnedPaths,
+      ...flowArtifacts.compilerOwnedPaths,
+    ])];
+    // Merge the @specy/flows dependency into package.json
+    compiled.packageJson = {
+      ...compiled.packageJson,
+      dependencies: {
+        ...((compiled.packageJson.dependencies as Record<string, string>) ?? {}),
+        ...flowArtifacts.packageJsonPatch.dependencies,
+      },
+    };
+    flowDigests = flowArtifacts.digests;
+    flowsCombinedDigest = flowArtifacts.combinedDigest;
+  }
   const manifest = {
     version: 1,
     projectId: project.id,
@@ -120,6 +170,13 @@ export async function compileManagedDeployment(
       kind: binding.kind,
       providerKey: binding.providerKey,
     })),
+    ...(flowArtifacts ? {
+      flows: Object.keys(flowDigests).map((flowId) => ({
+        flowId,
+        definitionDigest: flowDigests[flowId],
+      })),
+      flowsCombinedDigest,
+    } : {}),
   };
   const manifestCanonical = canonicalJson(manifest);
   const buildArtifactHashes: Record<string, string> = {};
@@ -153,6 +210,12 @@ export async function compileManagedDeployment(
     packagePlanHash: await hashValue(compiled.receipt.packageBaselineHash, compiled.receipt),
     bindings,
     buildArtifactHashes,
+    ...(flowArtifacts ? {
+      flows: {
+        combinedDigest: flowsCombinedDigest,
+        definitions: Object.entries(flowDigests).map(([flowId, digest]) => ({ flowId, definitionDigest: digest })),
+      },
+    } : {}),
   };
   const receiptHash = await sha256Hex(canonicalJson(receiptJson));
   receiptJson.receiptHash = receiptHash;
@@ -185,6 +248,12 @@ export async function compileManagedDeployment(
     runtimeConfig,
     wranglerConfig: compiled.wranglerConfig,
     compilerOwnedPaths: compiled.compilerOwnedPaths,
+    ...(flowArtifacts ? {
+      flows: {
+        combinedDigest: flowsCombinedDigest,
+        definitions: Object.entries(flowDigests).map(([flowId, digest]) => ({ flowId, definitionDigest: digest })),
+      },
+    } : {}),
     target: {
       id: target.id,
       publicTargetKey: target.publicTargetKey,

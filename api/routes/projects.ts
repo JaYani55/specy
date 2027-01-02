@@ -15,6 +15,7 @@ import {
 } from '../lib/bindingService.ts';
 import { compileProjectBindingsForTargetKey } from '../lib/bindingCompiler.ts';
 import { compileManagedDeployment } from '../lib/deployCompilation.ts';
+import type { FlowDefinition } from '../../packages/flows/index.ts';
 import { authorizeCoreProject, authorizeProjectActor } from '../lib/projectAuthz.ts';
 import { isUuid } from '../lib/projectIdentity.ts';
 import {
@@ -336,12 +337,27 @@ projects.post('/projects/:projectId/deploy', async (c) => {
     if (input.schemaKeys !== undefined && (!Array.isArray(input.schemaKeys) || input.schemaKeys.some((key: unknown) => typeof key !== 'string'))) {
       throw new BindingValidationError('schemaKeys muss ein String-Array sein.', 422, 'invalid_schema_reference');
     }
+    // Validate flows input shape (detailed validation happens in compileFlows)
+    if (input.flows !== undefined) {
+      if (!Array.isArray(input.flows)) {
+        throw new BindingValidationError('flows muss ein Array sein.', 422, 'invalid_flows');
+      }
+      for (const flow of input.flows) {
+        if (!flow || typeof flow !== 'object' || Array.isArray(flow)) {
+          throw new BindingValidationError('Jeder Flow muss ein Objekt sein.', 422, 'invalid_flow_shape');
+        }
+        if (typeof (flow as Record<string, unknown>).id !== 'string') {
+          throw new BindingValidationError('Jeder Flow benötigt eine id (String).', 422, 'invalid_flow_shape');
+        }
+      }
+    }
     const managed = await compileManagedDeployment(c.env, auth, project, capabilities, {
       requestedKey,
       manifest: input.manifest,
       idempotencyKey: typeof input.idempotencyKey === 'string' ? input.idempotencyKey : undefined,
       requestOrigin: new URL(c.req.url).origin,
       schemaKeys: input.schemaKeys as string[] | undefined,
+      flows: input.flows as FlowDefinition[] | undefined,
     });
     if (managed) return managed;
     const compiled = await compileProjectBindingsForTargetKey(

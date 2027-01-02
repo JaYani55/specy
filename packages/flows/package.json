@@ -1,0 +1,14 @@
+{
+  "name": "@specy/flows",
+  "version": "0.1.0",
+  "description": "Specy Flows — customer-worker workflow definitions, confirmation primitives and step runtime for Cloudflare Workflows",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "files": [
+    "index.ts",
+    "README.md"
+  ],
+  "license": "EUPL-1.2"
+}
