@@ -491,7 +491,7 @@ export class SpecyFlowWorkflow extends WorkflowEntrypoint<SpecyFlowsEnv, FlowIns
 
     switch (stepDef.kind) {
       case 'specy.confirm':
-        return this.executeConfirmStep(step, stepName, stepDef, params, flow);
+        return this.executeConfirmStep(step, stepName, stepDef, params, flow, event.instanceId);
       case 'specy.flows.trigger':
         return this.executeTriggerStep(step, stepName, stepDef, params, event.instanceId);
       case 'specy.http':
@@ -592,6 +592,7 @@ ${hasRuntimeConfig ? `      case 'specy.objects.read':
     stepDef: FlowStepDefinition,
     params: FlowInstanceParams,
     flow: FlowDefinition,
+    cfInstanceId: string,
   ): Promise<void> {
     const config = stepDef.config as unknown as {
       title: string;
@@ -623,7 +624,11 @@ ${hasRuntimeConfig ? `      case 'specy.objects.read':
         },
         body: JSON.stringify({
           flowId: params.flowId,
-          instanceId: stepName,
+          // The actual Cloudflare Workflow instance ID (UUID) — required by the
+          // decision endpoint to send events via CF REST API.
+          instanceId: cfInstanceId,
+          // The step name is kept separately for display/correlation
+          stepName,
           stepId: stepDef.id,
           confirmationId,
           title: config.title,

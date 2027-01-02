@@ -347,6 +347,8 @@ Last updated: 2026-07-19. Items marked ✅ are done, ☐ are open, ◐ are parti
 - [x] **Fetch `this` binding fix** — ✅ Done (2026-07-19). Cloudflare Workers requires `fetch` to be called with global `this`. Fixed in CF client, flow compiler codegen, and `@specy/flows` package using `globalThis.fetch.bind(globalThis)`. The "Illegal invocation" error is resolved.
 - [x] **Topology data embedding** — ✅ Done (2026-07-19). Topologies embedded in compiled registry (`registry.topologies`). Flow module sends topology in confirmation registration. Self-registration stores topology from request. GET /definitions filters to active only by default (hides stale empty-topology definitions).
 - [x] **E2E verified with all fixes** — ✅ Done (2026-07-19). Trigger → prepare (HTTP) → register (with topology) → waitForEvent → REST API decision → finalize (HTTP) → `✅ Completed`.
+- [x] **Instance ID bug fix** — ✅ Done (2026-07-19). Confirmation registration was storing the step name (`order-fulfillment--await-release`) as `instance_id` instead of the CF instance UUID. Fixed: code generator now passes `event.instanceId` to `executeConfirmStep` and sends it as `instanceId` in the registration request. Old confirmations in the DB still have step names — new ones will have UUIDs.
+- [x] **Secrets Store token rotation** — ✅ Identified (2026-07-19). OAuth tokens from `wrangler login` change on re-auth. User created `specy-flows-production` API token. Binding uses `PLURADASH_WORKERS_TOKEN` — user needs to ensure this secret has the valid API token value (not the old OAuth token).
 
 ### 13.2 Data Population
 
