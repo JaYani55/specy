@@ -497,7 +497,8 @@ export function createSpecyPrimitives(ctx: SpecyFlowRuntimeContext) {
     },
     http: {
       async request(url: string, init?: RequestInit): Promise<unknown> {
-        const fetchFn = ctx.fetchFn ?? fetch;
+        // Wrap fetch to preserve global `this` binding (Cloudflare Workers requirement)
+        const fetchFn = ctx.fetchFn ?? globalThis.fetch.bind(globalThis);
         const response = await fetchFn(url, init);
         if (!response.ok) {
           throw new SpecyFlowError(

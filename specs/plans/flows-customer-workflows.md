@@ -344,6 +344,9 @@ Last updated: 2026-07-19. Items marked ✅ are done, ☐ are open, ◐ are parti
 - [x] **Deploy updated Core worker** — ✅ Deployed (2026-07-19) via `wrangler deploy`. Self-registration fallback live.
 - [x] **Configure `CF_ACCOUNT_ID` and `SS_PLURADASH_WORKERS_TOKEN`** — ✅ Done (2026-07-19). `CF_ACCOUNT_ID` was already in wrangler vars. OAuth token stored as `PLURADASH_WORKERS_TOKEN` secret via CF REST API (secret ID `366939e99913479394af37c769f73296`). Note: OAuth token is a dev stopgap — production should use a scoped API token with `Workers Scripts Write` permission.
 - [x] **CF REST API endpoint formats verified** — ✅ Done (2026-07-19). Found correct formats by inspecting wrangler source: events at `/instances/{id}/events/{eventType}` (event type in URL path, payload as body), terminate at `PATCH /instances/{id}/status` with `{action:'terminate'}`, create at `POST /instances` with `{instance_id, params}` (params as JSON string).
+- [x] **Fetch `this` binding fix** — ✅ Done (2026-07-19). Cloudflare Workers requires `fetch` to be called with global `this`. Fixed in CF client, flow compiler codegen, and `@specy/flows` package using `globalThis.fetch.bind(globalThis)`. The "Illegal invocation" error is resolved.
+- [x] **Topology data embedding** — ✅ Done (2026-07-19). Topologies embedded in compiled registry (`registry.topologies`). Flow module sends topology in confirmation registration. Self-registration stores topology from request. GET /definitions filters to active only by default (hides stale empty-topology definitions).
+- [x] **E2E verified with all fixes** — ✅ Done (2026-07-19). Trigger → prepare (HTTP) → register (with topology) → waitForEvent → REST API decision → finalize (HTTP) → `✅ Completed`.
 
 ### 13.2 Data Population
 

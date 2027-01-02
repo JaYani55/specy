@@ -354,13 +354,15 @@ import {
   type CompiledFlowRegistry,
   type FlowIdentity,
 } from '@specy/flows';
-${hasRuntimeConfig ? `import {
-  createSpecyD1Binding,
-  SpecyAuthenticator,
-  SpecyAuthError,
-  type SpecyD1Binding,
-  type SpecyIdentity,
-} from '@specy/edge-runtime';` : ''}
+${hasRuntimeConfig ? [
+  "import {",
+  "  createSpecyD1Binding,",
+  "  SpecyAuthenticator,",
+  "  SpecyAuthError,",
+  "  type SpecyD1Binding,",
+  "  type SpecyIdentity,",
+  "} from '@specy/edge-runtime';",
+].join('\n') : ''}
 
 const REGISTRY: CompiledFlowRegistry = ${registryJson};
 
@@ -496,7 +498,7 @@ export class SpecyFlowWorkflow extends WorkflowEntrypoint<SpecyFlowsEnv, FlowIns
         return step.do(stepName, async () => {
           const config = stepDef.config;
           const url = this.resolveTemplate(config.url as string, params);
-          const fetchFn = this.env.fetchFn ?? fetch;
+          const fetchFn = this.env.fetchFn ?? globalThis.fetch.bind(globalThis);
           const response = await fetchFn(url, {
             method: (config.method as string) ?? 'GET',
             headers: (config.headers as Record<string, string>) ?? {},
