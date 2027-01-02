@@ -40,6 +40,14 @@ export const MAX_FLOWS_PER_PROJECT = 25;
 /** Maximum waitForEvent timeout (profile cap). */
 export const MAX_CONFIRMATION_TIMEOUT_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
+/**
+ * Maximum onTimeout='extend' re-arm cycles per confirm step (profile cap).
+ * Each re-arm re-registers the confirmation and waits again for the configured
+ * per-wait timeout, so a confirm step with the 7-day cap can stay open for up
+ * to 7 days × (maxExtensions + 1) ≈ one year of continuous waiting.
+ */
+export const MAX_CONFIRMATION_EXTENSIONS = 52;
+
 /** Flow ID pattern: lowercase kebab-case, max 64 chars. */
 export const FLOW_ID_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
 
@@ -132,10 +140,22 @@ export interface FlowConfirmConfig {
   description?: string;
   /** Tenant roles allowed to confirm/deny. */
   roles: string[];
-  /** waitForEvent timeout (e.g. '72 hours'). Max 7 days. */
+  /** waitForEvent timeout (e.g. '72 hours'). Max 7 days per individual wait. */
   timeout: string;
-  /** Behavior when the timeout expires without a decision. */
-  onTimeout: 'fail' | 'deny';
+  /**
+   * Behavior when the timeout expires without a decision:
+   *  - 'fail'   — the step fails with a SpecyFlowTimeoutError.
+   *  - 'deny'   — the timeout is treated as a deny decision.
+   *  - 'extend' — the confirmation is re-registered (expires_at refreshed) and
+   *               the wait re-armed, up to `maxExtensions` times. Each individual
+   *               wait stays bounded by `timeout` (Cloudflare requires a finite
+   *               waitForEvent timeout); the re-arm loop makes the wait
+   *               effectively open-ended. When extensions are exhausted the
+   *               step fails with a SpecyFlowTimeoutError.
+   */
+  onTimeout: 'fail' | 'deny' | 'extend';
+  /** Required when onTimeout='extend': number of re-arm cycles (1..52). */
+  maxExtensions?: number;
 }
 
 export interface FlowDefinition {
@@ -302,11 +322,26 @@ export function validateFlowDefinition(flow: FlowDefinition): void {
           'confirmation_timeout_too_long',
         );
       }
-      if (config.onTimeout !== 'fail' && config.onTimeout !== 'deny') {
+      if (config.onTimeout !== 'fail' && config.onTimeout !== 'deny' && config.onTimeout !== 'extend') {
         throw new SpecyFlowValidationError(
-          `Confirm-Step '${step.id}' onTimeout muss 'fail' oder 'deny' sein.`,
+          `Confirm-Step '${step.id}' onTimeout muss 'fail', 'deny' oder 'extend' sein.`,
           'invalid_on_timeout',
         );
+      }
+      if (config.onTimeout === 'extend') {
+        const maxExtensions = config.maxExtensions;
+        if (typeof maxExtensions !== 'number' || !Number.isInteger(maxExtensions) || maxExtensions < 1) {
+          throw new SpecyFlowValidationError(
+            `Confirm-Step '${step.id}' benötigt ein ganzzahliges maxExtensions >= 1 bei onTimeout='extend'.`,
+            'invalid_max_extensions',
+          );
+        }
+        if (maxExtensions > MAX_CONFIRMATION_EXTENSIONS) {
+          throw new SpecyFlowValidationError(
+            `Confirm-Step '${step.id}' maxExtensions überschreitet ${MAX_CONFIRMATION_EXTENSIONS}.`,
+            'max_extensions_too_high',
+          );
+        }
       }
     }
 
@@ -422,6 +457,21 @@ export function confirm(config: FlowConfirmConfig): { kind: 'specy.confirm'; con
   const timeoutMs = parseWorkflowDuration(config.timeout);
   if (timeoutMs > MAX_CONFIRMATION_TIMEOUT_MS) {
     throw new SpecyFlowValidationError('confirm() Timeout überschreitet 7 Tage.', 'confirmation_timeout_too_long');
+  }
+  if (config.onTimeout === 'extend') {
+    const maxExtensions = config.maxExtensions;
+    if (typeof maxExtensions !== 'number' || !Number.isInteger(maxExtensions) || maxExtensions < 1) {
+      throw new SpecyFlowValidationError(
+        "confirm() benötigt ein ganzzahliges maxExtensions >= 1 bei onTimeout='extend'.",
+        'invalid_max_extensions',
+      );
+    }
+    if (maxExtensions > MAX_CONFIRMATION_EXTENSIONS) {
+      throw new SpecyFlowValidationError(
+        `confirm() maxExtensions überschreitet ${MAX_CONFIRMATION_EXTENSIONS}.`,
+        'max_extensions_too_high',
+      );
+    }
   }
   return { kind: 'specy.confirm', config };
 }

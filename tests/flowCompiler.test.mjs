@@ -261,6 +261,57 @@ describe('generateWorkflowModule', () => {
     assert.ok(artifacts.workflowModule.includes('executeConfirmStep'));
   });
 
+  test('compiles onTimeout extend confirm steps with a deterministic re-arm loop', async () => {
+    const extendFlow = {
+      ...validFlow,
+      steps: [
+        ...validFlow.steps,
+        {
+          id: 'await-extend',
+          kind: 'specy.confirm',
+          config: {
+            title: 'Bestellung freigeben?',
+            roles: ['support'],
+            timeout: '7 days',
+            onTimeout: 'extend',
+            maxExtensions: 4,
+          },
+        },
+      ],
+    };
+    const artifacts = await compileFlows({ ...baseInput, flows: [extendFlow, secondFlow] });
+    // Re-arm loop: register helper + unique, deterministic per-extension step names
+    assert.ok(artifacts.workflowModule.includes('registerConfirmation'));
+    assert.ok(artifacts.workflowModule.includes("--register${suffix}"));
+    assert.ok(artifacts.workflowModule.includes("--wait--ext-"));
+    assert.ok(artifacts.workflowModule.includes('--ext-${extension + 1}'));
+    // Exhausted extensions → SpecyFlowTimeoutError
+    assert.ok(artifacts.workflowModule.includes('Verlängerungen erschöpft'));
+  });
+
+  test('rejects onTimeout extend without maxExtensions', async () => {
+    const brokenFlow = {
+      ...validFlow,
+      steps: [
+        ...validFlow.steps,
+        {
+          id: 'await-extend',
+          kind: 'specy.confirm',
+          config: {
+            title: 'Bestellung freigeben?',
+            roles: ['support'],
+            timeout: '7 days',
+            onTimeout: 'extend',
+          },
+        },
+      ],
+    };
+    await assert.rejects(
+      () => compileFlows({ ...baseInput, flows: [brokenFlow, secondFlow] }),
+      (err) => err instanceof BindingValidationError && err.code === 'invalid_max_extensions',
+    );
+  });
+
   test('includes cross-flow trigger with deterministic child IDs (D3)', async () => {
     const flowA = {
       ...validFlow,

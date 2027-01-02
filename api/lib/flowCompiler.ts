@@ -599,66 +599,116 @@ ${hasRuntimeConfig ? `      case 'specy.objects.read':
       description?: string;
       roles: string[];
       timeout: string;
-      onTimeout: 'fail' | 'deny';
+      onTimeout: 'fail' | 'deny' | 'extend';
+      maxExtensions?: number;
     };
 
     // Register the pending confirmation with the PluraDash confirmation API.
     // The confirmationId is deterministic: <instanceId>--<stepId>
     const confirmationId = \`\${stepName}\`;
 
-    await step.do(\`\${stepName}--register\`, async () => {
-      const origin = (this.env as Record<string, unknown>).SPECY_CONFIRMATION_API_ORIGIN as string;
-      if (!origin) {
-        throw new SpecyFlowError(
-          'SPECY_CONFIRMATION_API_ORIGIN ist nicht konfiguriert.',
-          'confirmation_api_missing',
-          500,
-        );
-      }
-      const response = await fetch(\`\${origin}/api/plugin/pluradash/flows/confirmations\`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          // The customer-app JWT is forwarded from the instance params (set at trigger time)
-          'authorization': \`Bearer \${(params as Record<string, unknown>).__customerToken ?? ''}\`,
-        },
-        body: JSON.stringify({
-          flowId: params.flowId,
-          // The actual Cloudflare Workflow instance ID (UUID) — required by the
-          // decision endpoint to send events via CF REST API.
-          instanceId: cfInstanceId,
-          // The step name is kept separately for display/correlation
-          stepName,
-          stepId: stepDef.id,
-          confirmationId,
-          title: config.title,
-          description: config.description,
-          roles: config.roles,
-          timeout: config.timeout,
-          // Self-registration data: tenant/project/topology for when
-          // flow_definitions is not yet populated by the deploy hook
-          tenantId: REGISTRY.runtimeConfig?.tenantId,
-          projectId: REGISTRY.runtimeConfig?.projectId,
-          definitionDigest: params.definitionDigest,
-          topology: REGISTRY.topologies?.[params.flowId],
-          flowTitle: flow.title,
-          flowDescription: flow.description,
-          triggerKind: flow.trigger.kind,
-          triggerTopic: flow.trigger.topic,
-          stepCount: flow.steps.length,
-        }),
+    // (Re-)registers the pending confirmation with the PluraDash confirmation
+    // API. Each call gets a unique, deterministic step name (cache key) so
+    // extension re-arms actually re-execute. The API upserts on confirmation_id
+    // and refreshes expires_at, keeping the dashboard expiry in sync with the
+    // re-arm loop.
+    const registerConfirmation = async (suffix: string): Promise<void> => {
+      await step.do(\`\${stepName}--register\${suffix}\`, async () => {
+        const origin = (this.env as Record<string, unknown>).SPECY_CONFIRMATION_API_ORIGIN as string;
+        if (!origin) {
+          throw new SpecyFlowError(
+            'SPECY_CONFIRMATION_API_ORIGIN ist nicht konfiguriert.',
+            'confirmation_api_missing',
+            500,
+          );
+        }
+        const response = await fetch(\`\${origin}/api/plugin/pluradash/flows/confirmations\`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            // The customer-app JWT is forwarded from the instance params (set at trigger time)
+            'authorization': \`Bearer \${(params as Record<string, unknown>).__customerToken ?? ''}\`,
+          },
+          body: JSON.stringify({
+            flowId: params.flowId,
+            // The actual Cloudflare Workflow instance ID (UUID) — required by the
+            // decision endpoint to send events via CF REST API.
+            instanceId: cfInstanceId,
+            // The step name is kept separately for display/correlation
+            stepName,
+            stepId: stepDef.id,
+            confirmationId,
+            title: config.title,
+            description: config.description,
+            roles: config.roles,
+            timeout: config.timeout,
+            // Self-registration data: tenant/project/topology for when
+            // flow_definitions is not yet populated by the deploy hook
+            tenantId: REGISTRY.runtimeConfig?.tenantId,
+            projectId: REGISTRY.runtimeConfig?.projectId,
+            definitionDigest: params.definitionDigest,
+            topology: REGISTRY.topologies?.[params.flowId],
+            flowTitle: flow.title,
+            flowDescription: flow.description,
+            triggerKind: flow.trigger.kind,
+            triggerTopic: flow.trigger.topic,
+            stepCount: flow.steps.length,
+          }),
+        });
+        if (!response.ok) {
+          throw new SpecyFlowError(
+            \`Confirm-Registrierung fehlgeschlagen: HTTP \${response.status}\`,
+            'confirmation_registration_failed',
+            502,
+          );
+        }
+        return { registered: true, confirmationId };
       });
-      if (!response.ok) {
-        throw new SpecyFlowError(
-          \`Confirm-Registrierung fehlgeschlagen: HTTP \${response.status}\`,
-          'confirmation_registration_failed',
-          502,
-        );
-      }
-      return { registered: true, confirmationId };
-    });
+    };
+    await registerConfirmation('');
 
-    // Wait for the decision event. Timeout throws — wrap for explicit onTimeout handling.
+    // Wait for the decision event. Timeout throws — handled per onTimeout mode.
+    // onTimeout='extend' re-arms the wait: on timeout the confirmation row is
+    // re-registered (expires_at refreshed) and waitForEvent is called again
+    // with a unique event-step name. Each individual wait stays bounded by
+    // config.timeout (≤ 7 days profile cap); the loop makes the wait
+    // effectively open-ended. When extensions are exhausted the step fails.
+    if (config.onTimeout === 'extend') {
+      const maxExtensions = config.maxExtensions ?? 0;
+      for (let extension = 0; extension <= maxExtensions; extension++) {
+        try {
+          const event = await step.waitForEvent<FlowDecisionPayload>(
+            extension === 0 ? \`\${stepName}--wait\` : \`\${stepName}--wait--ext-\${extension}\`,
+            {
+              type: FLOW_DECISION_EVENT_TYPE,
+              timeout: config.timeout,
+            },
+          );
+
+          const payload = event.payload as FlowDecisionPayload;
+          if (payload.decision === 'deny') {
+            throw new SpecyFlowDeniedError(
+              \`Flow '\${params.flowId}' wurde bei Step '\${stepDef.id}' abgelehnt.\`,
+              payload,
+            );
+          }
+          // confirm → continue to next step
+          return;
+        } catch (err) {
+          if (err instanceof SpecyFlowDeniedError) throw err;
+          // Timeout — re-arm while extensions remain.
+          if (extension < maxExtensions) {
+            await registerConfirmation(\`--ext-\${extension + 1}\`);
+            continue;
+          }
+        }
+      }
+      throw new SpecyFlowTimeoutError(
+        \`Confirm-Step '\${stepDef.id}' Timeout nach \${config.timeout} (\${maxExtensions} Verlängerungen erschöpft).\`,
+      );
+    }
+
+    // onTimeout='fail' | 'deny' — single bounded wait.
     try {
       const event = await step.waitForEvent<FlowDecisionPayload>(
         \`\${stepName}--wait\`,

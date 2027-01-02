@@ -124,7 +124,8 @@ export const orderFulfillment = defineFlow({
       description: 'Vom Prüfrobot erstellter Entwurf.',
       roles: ['support'],        // tenant roles allowed to decide
       timeout: '72 hours',       // waitForEvent timeout (throws on expiry)
-      onTimeout: 'fail',         // 'fail' | 'deny' — explicit timeout branch
+      onTimeout: 'fail',         // 'fail' | 'deny' | 'extend' — explicit timeout branch
+      // maxExtensions: 4,       // with 'extend': re-arm cycles (1..52)
     })),                        // → { decision: 'confirm' | 'deny', userId, decidedAt, confirmationId }
   ],
 });
@@ -152,7 +153,8 @@ This is the feature's human-in-the-loop core.
 
 1. A `confirm` step registers the pending decision with the PluraDash confirmation API (`POST /api/plugin/pluradash/flows/confirmations`) — the request carries the project-pinned customer JWT; the plugin verifies the ES256 token against the project JWKS (verification pattern already exists in the plugin's edge services) and records `{ flow_id, instance_id, step_id, tenant_id, project_id, title, description, roles, expires_at }` in `pluradash.flow_confirmations`.
 2. The step then calls `step.waitForEvent('await-decision-<stepId>', { type: 'specy-flow-decision', timeout })`. The event type uses only letters, digits, and hyphens — colons and dots are rejected by Cloudflare (`workflow.invalid_event_type`). All confirmation steps in all flows share this single event type; the instance ID + step name provide the correlation, and the decision payload carries the `confirmationId` for idempotent matching.
-3. On deny (or timeout): the compiled flow branches to the flow-defined deny path / fails the step per flow config. On confirm: the flow continues. **Timeout behavior is explicit in the flow definition** — `waitForEvent` throws on timeout, so the compiled confirm step wraps the call and branches according to the flow's `onTimeout: 'fail' | 'deny'` setting (default: `fail`).
+3. On deny (or timeout): the compiled flow branches to the flow-defined deny path / fails the step per flow config. On confirm: the flow continues. **Timeout behavior is explicit in the flow definition** — `waitForEvent` throws on timeout, so the compiled confirm step wraps the call and branches according to the flow's `onTimeout` setting (default: `fail`; `'deny'` treats the timeout as a deny; `'extend'` re-arms the wait — see below).
+   - **`onTimeout: 'extend'` (re-arm loop, implemented 2027-01-02):** CF has no indefinite `waitForEvent`, but `waitForEvent` may be called multiple times with control flow (official docs). On timeout the compiled step re-registers the confirmation with a unique, deterministic step name (`<step>--register--ext-N`) — the API upserts on `confirmation_id` and refreshes `expires_at`, keeping the dashboard expiry in sync — and then re-arms `waitForEvent` under a new event step name (`<step>--wait--ext-N`). Each individual wait stays bounded by `timeout` (≤ 7 days profile cap, CF requirement); `maxExtensions` (required, 1–52) bounds the loop, after which the step fails with `SpecyFlowTimeoutError`. Validated in the flows package, the compiler, and the CLI (`invalid_max_extensions` / `max_extensions_too_high`).
 4. Terminal states (decided/timeout/cancelled) are reconciled into the table by the plugin; expired rows are reaped.
 
 ### 6.2 Decision path (Specy dashboard)

@@ -8,6 +8,7 @@ import {
   MAX_STEPS_PER_FLOW,
   MAX_FLOWS_PER_PROJECT,
   MAX_CONFIRMATION_TIMEOUT_MS,
+  MAX_CONFIRMATION_EXTENSIONS,
   SpecyFlowError,
   SpecyFlowValidationError,
   SpecyFlowTimeoutError,
@@ -234,6 +235,53 @@ describe('validateFlowDefinition', () => {
     );
   });
 
+  test('accepts onTimeout extend with valid maxExtensions', () => {
+    assert.doesNotThrow(() => validateFlowDefinition({
+      ...validFlow,
+      steps: [
+        { id: 'confirm-1', kind: 'specy.confirm', config: { title: 'T', roles: ['support'], timeout: '7 days', onTimeout: 'extend', maxExtensions: 4 } },
+      ],
+    }));
+  });
+
+  test('rejects onTimeout extend without maxExtensions', () => {
+    assert.throws(
+      () => validateFlowDefinition({
+        ...validFlow,
+        steps: [
+          { id: 'confirm-1', kind: 'specy.confirm', config: { title: 'T', roles: ['support'], timeout: '7 days', onTimeout: 'extend' } },
+        ],
+      }),
+      (err) => err instanceof SpecyFlowValidationError && err.code === 'invalid_max_extensions',
+    );
+  });
+
+  test('rejects onTimeout extend with non-integer or < 1 maxExtensions', () => {
+    for (const maxExtensions of [0, -1, 2.5, '4', null]) {
+      assert.throws(
+        () => validateFlowDefinition({
+          ...validFlow,
+          steps: [
+            { id: 'confirm-1', kind: 'specy.confirm', config: { title: 'T', roles: ['support'], timeout: '7 days', onTimeout: 'extend', maxExtensions } },
+          ],
+        }),
+        (err) => err instanceof SpecyFlowValidationError && err.code === 'invalid_max_extensions',
+      );
+    }
+  });
+
+  test('rejects onTimeout extend with maxExtensions over cap', () => {
+    assert.throws(
+      () => validateFlowDefinition({
+        ...validFlow,
+        steps: [
+          { id: 'confirm-1', kind: 'specy.confirm', config: { title: 'T', roles: ['support'], timeout: '7 days', onTimeout: 'extend', maxExtensions: MAX_CONFIRMATION_EXTENSIONS + 1 } },
+        ],
+      }),
+      (err) => err instanceof SpecyFlowValidationError && err.code === 'max_extensions_too_high',
+    );
+  });
+
   test('rejects self-triggering flow', () => {
     assert.throws(
       () => validateFlowDefinition({
@@ -345,6 +393,27 @@ describe('defineFlow / step / confirm', () => {
 
   test('confirm() rejects timeout over 7 days', () => {
     assert.throws(() => confirm({ title: 'T', roles: ['support'], timeout: '30 days', onTimeout: 'fail' }));
+  });
+
+  test('confirm() accepts onTimeout extend with maxExtensions', () => {
+    const c = confirm({ title: 'T', roles: ['support'], timeout: '7 days', onTimeout: 'extend', maxExtensions: 52 });
+    assert.equal(c.config.onTimeout, 'extend');
+    assert.equal(c.config.maxExtensions, 52);
+  });
+
+  test('confirm() rejects extend without or with invalid maxExtensions', () => {
+    assert.throws(
+      () => confirm({ title: 'T', roles: ['support'], timeout: '7 days', onTimeout: 'extend' }),
+      (err) => err instanceof SpecyFlowValidationError && err.code === 'invalid_max_extensions',
+    );
+    assert.throws(
+      () => confirm({ title: 'T', roles: ['support'], timeout: '7 days', onTimeout: 'extend', maxExtensions: 0 }),
+      (err) => err instanceof SpecyFlowValidationError && err.code === 'invalid_max_extensions',
+    );
+    assert.throws(
+      () => confirm({ title: 'T', roles: ['support'], timeout: '7 days', onTimeout: 'extend', maxExtensions: 53 }),
+      (err) => err instanceof SpecyFlowValidationError && err.code === 'max_extensions_too_high',
+    );
   });
 });
 
