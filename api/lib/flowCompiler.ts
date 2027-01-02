@@ -489,7 +489,7 @@ export class SpecyFlowWorkflow extends WorkflowEntrypoint<SpecyFlowsEnv, FlowIns
 
     switch (stepDef.kind) {
       case 'specy.confirm':
-        return this.executeConfirmStep(step, stepName, stepDef, params);
+        return this.executeConfirmStep(step, stepName, stepDef, params, flow);
       case 'specy.flows.trigger':
         return this.executeTriggerStep(step, stepName, stepDef, params, event.instanceId);
       case 'specy.http':
@@ -589,6 +589,7 @@ ${hasRuntimeConfig ? `      case 'specy.objects.read':
     stepName: string,
     stepDef: FlowStepDefinition,
     params: FlowInstanceParams,
+    flow: FlowDefinition,
   ): Promise<void> {
     const config = stepDef.config as unknown as {
       title: string;
@@ -627,6 +628,17 @@ ${hasRuntimeConfig ? `      case 'specy.objects.read':
           description: config.description,
           roles: config.roles,
           timeout: config.timeout,
+          // Self-registration data: tenant/project/topology for when
+          // flow_definitions is not yet populated by the deploy hook
+          tenantId: REGISTRY.runtimeConfig?.tenantId,
+          projectId: REGISTRY.runtimeConfig?.projectId,
+          definitionDigest: params.definitionDigest,
+          topology: REGISTRY.topologies?.[params.flowId],
+          flowTitle: flow.title,
+          flowDescription: flow.description,
+          triggerKind: flow.trigger.kind,
+          triggerTopic: flow.trigger.topic,
+          stepCount: flow.steps.length,
         }),
       });
       if (!response.ok) {
@@ -749,7 +761,10 @@ export async function compileFlows(input: FlowCompilerInput): Promise<CompiledFl
   }
   const combinedDigest = await computeCombinedDigest(digests);
 
-  // Build the registry with embedded runtime config for edge-runtime bindings
+  // Generate topology first (needed for registry embedding)
+  const topology = buildFlowTopology(input.flows);
+
+  // Build the registry with embedded runtime config + topologies
   const registry: CompiledFlowRegistry = {
     version: 1,
     flows: Object.fromEntries(input.flows.map((f) => [f.id, f])),
@@ -763,12 +778,21 @@ export async function compileFlows(input: FlowCompilerInput): Promise<CompiledFl
         specyApiOrigin: input.runtimeConfig.specyApiOrigin,
       },
     } : {}),
+    // Embed topologies so the flow runtime can self-register complete definitions
+    topologies: Object.fromEntries(
+      Object.entries(topology.flows).map(([flowId, t]) => [
+        flowId,
+        {
+          nodes: t.nodes as unknown as Array<Record<string, unknown>>,
+          edges: t.edges as unknown as Array<Record<string, unknown>>,
+        },
+      ]),
+    ),
   };
 
   // Generate artifacts
   const workflowModule = generateWorkflowModule(registry);
   const registryJson = `${JSON.stringify(registry, null, 2)}\n`;
-  const topology = buildFlowTopology(input.flows);
   const topologyJson = `${JSON.stringify(topology, null, 2)}\n`;
 
   return {

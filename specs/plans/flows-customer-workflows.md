@@ -1,6 +1,6 @@
 # Flows — customer-defined Cloudflare Workflows (PluraDash feature)
 
-**Status:** P0–P5 implemented (2026-07-19) — live CF spike (10/10), `@specy/flows` package, Core compiler + deploy wiring, CLI flows commands, PluraDash confirmation system + UI + topology. 1116 core + 99 CLI + 183 plugin tests passing. Remaining: flow module build integration, flow definition registration, P6 hardening, E2E deploy. Change records: [`../changes/2026-07-19-flows-foundation-p1.md`](../changes/2026-07-19-flows-foundation-p1.md), [`../changes/2026-07-19-flows-p0-spike-results.md`](../changes/2026-07-19-flows-p0-spike-results.md), [`../changes/2026-07-19-flows-p2-p5-implementation.md`](../changes/2026-07-19-flows-p2-p5-implementation.md)
+**Status:** P0–P5 implemented (2026-07-19) — live CF spike (10/10), `@specy/flows` package, Core compiler + deploy wiring + D1 adapter fix, CLI flows commands + help system, PluraDash confirmation system + UI + topology. 1126 core + 99 CLI + 183 plugin tests passing. **See §13 for the open items checklist.** Change records: [`../changes/2026-07-19-flows-foundation-p1.md`](../changes/2026-07-19-flows-foundation-p1.md), [`../changes/2026-07-19-flows-p0-spike-results.md`](../changes/2026-07-19-flows-p0-spike-results.md), [`../changes/2026-07-19-flows-p2-p5-implementation.md`](../changes/2026-07-19-flows-p2-p5-implementation.md), [`../changes/2026-07-19-flows-d1-adapter-fix.md`](../changes/2026-07-19-flows-d1-adapter-fix.md)
 **Feature owner:** PluraDash plugin (`plugins/pluradash/`, separate repository, MIT-licensed separate work)
 **Core role:** hook provider + generic compile surface only (EUPL core, see §2)
 **Deploy path:** `pluracon-workers` (provider key `pluradash.pluracon_workers`)
@@ -254,12 +254,12 @@ Cloudflare persists step results durably, keyed by **deterministic step name** (
 | Phase | Scope | Gate |
 |---|---|---|
 | **P0 — Spike** | ~~Design decisions D1–D5 resolved~~ **Done:** 10/10 live CF tests passed. **Critical finding:** event-type charset enforced at `sendEvent` time, not `waitForEvent` time. REST API path (wrangler send-event) confirmed working. See [`../changes/2026-07-19-flows-p0-spike-results.md`](../changes/2026-07-19-flows-p0-spike-results.md) | ✅ Completed 2026-07-19 |
-| **P1 — Core compile** | ~~Flow source ingestion/validation, `@specy/flows` package, `SpecyFlowWorkflow` codegen, topology manifest~~ **Done (foundation):** `packages/flows/` + `api/lib/flowCompiler.ts` + 77 tests. **Remaining:** wire `compileFlows` into `compileManagedDeployment`, CLI `flows list/validate` commands, Receipt v3 coverage | Core typecheck/tests green (1107/1107); flow-compiler unit tests passing |
-| **P2 — pluracon profile v2** | Provider runtime-binding resolution for the workflows binding, version upload with workflow module, profile version bump + CLI negotiation, readback coverage for workflow definitions | PluraDash contract tests (ordered checkpoints, receipt hash coverage); real dev deployment of a Field Notes demo flow |
-| **P3 — Confirmation loop** | `pluradash.flow_confirmations` migration (+downmigration), plugin confirmation routes, live role re-check, CF REST event send, expiry reaper | Plugin route tests (auth matrix: missing role, revoked role, expired window, wrong tenant); end-to-end confirm + deny + timeout round-trip in dev |
-| **P4 — 'Workflows' UI** | Sidebar item (`group: 'main'`, `parentKey: 'pluradash-flows'`) + Workflows page (pending confirmations, German UI, role-gated actions) | Plugin UI tests (vitest) incl. role gating and error states; no technical/meta text in UI |
-| **P5 — Flows UI** | Horizontal topology page from `flow_definitions`, run instances, live status relay (sanitized event stream), inspector history | Plugin UI tests; bundle-budget ratchet for the new lazy chunk |
-| **P6 — Hardening** | Quotas (runs/day per project), concurrency caps, retention/reaper jobs, state records (`deployment_state` claims component), telemetry | `npm run state:recheck` coverage; plugin + core test suites; docs: plugin spec + `specs/changes/` record |
+| **P1 — Core compile** | ✅ **Done:** `packages/flows/` + `api/lib/flowCompiler.ts` + deploy wiring + D1 adapter fix + CLI commands + build integration. 1126 core + 99 CLI tests passing. | ✅ Completed 2026-07-19 |
+| **P2 — pluracon profile v2** | ◐ **Partially done:** Workflow binding injection in `pluraconWorkersWorkflow.ts`. **Open:** profile version bump, CLI negotiation, readback coverage for workflow definitions. See §13.1. | Provider binding code written; needs deployment + testing |
+| **P3 — Confirmation loop** | ◐ **Partially done:** Migration written (needs re-apply after RLS fix), API routes written, CF REST client written + tested. **Open:** migration application, API deployment, expiry reaper, E2E round-trip. See §13.1–13.3. | Code complete; blocked on deployment |
+| **P4 — Flows UI** | ✅ **Done:** Sidebar item + Flows page (confirmations tab, German UI, role-gated actions). Auth headers fixed. Naming corrected to "Flows". | ✅ Completed 2026-07-19 |
+| **P5 — Flows UI topology** | ◐ **Partially done:** `FlowTopologyView` component with horizontal layout. **Open:** data population (flow_definitions table is empty — see §13.2), live status relay. | Component complete; blocked on data population |
+| **P6 — Hardening** | ☐ **Not started.** See §13.5 for the full list. | — |
 
 **Documentation duties (mandatory on implementation):** change record in `specs/changes/` (core-repo touches), plugin change records in the PluraDash repo, plugin contract docs under the matching topical folder, and — if any new core hook target emerges — the structured annotation + `plugin-hooks.md` §2 entry + `npm run hooks:sync` before build.
 
@@ -329,3 +329,57 @@ Evidence:
 - `deploy-runtime.md` §6 is explicit: the current compile/upload/CLI path is Worker-specific; WfP namespaces are listed as a future customer-runtime option, not a current one. `appKind: 'container'` is topology metadata only.
 - The CF docs research did not surface confirmation that Workflow bindings function inside dispatch-namespace user Workers; the dynamic-dispatch model routes HTTP requests, which is a different mechanism from Workflow bindings. This must be verified independently before any WfP deploy path is attempted — it is not a Flows-specific problem.
 - The pluracon provider spec already states: "this target currently deploys Cloudflare Workers isolates only."
+
+---
+
+## 13. Open Items Checklist
+
+Last updated: 2026-07-19. Items marked ✅ are done, ☐ are open, ◐ are partially done.
+
+### 13.1 Infrastructure & Deployment
+
+- [x] **Apply migration `050_flow_confirmations.sql`** — ✅ Applied (2026-07-19). RLS policies use `public.is_tenant_member()`.
+- [x] **Deploy updated Core worker** — ✅ Deployed (2026-07-19).
+- [x] **Deploy updated fieldnotes-dev worker** — ✅ Deployed (2026-07-19) via `wrangler deploy` with flows binding.
+- [x] **Deploy updated Core worker** — ✅ Deployed (2026-07-19) via `wrangler deploy`. Self-registration fallback live.
+- [x] **Configure `CF_ACCOUNT_ID` and `SS_PLURADASH_WORKERS_TOKEN`** — ✅ Done (2026-07-19). `CF_ACCOUNT_ID` was already in wrangler vars. OAuth token stored as `PLURADASH_WORKERS_TOKEN` secret via CF REST API (secret ID `366939e99913479394af37c769f73296`). Note: OAuth token is a dev stopgap — production should use a scoped API token with `Workers Scripts Write` permission.
+- [x] **CF REST API endpoint formats verified** — ✅ Done (2026-07-19). Found correct formats by inspecting wrangler source: events at `/instances/{id}/events/{eventType}` (event type in URL path, payload as body), terminate at `PATCH /instances/{id}/status` with `{action:'terminate'}`, create at `POST /instances` with `{instance_id, params}` (params as JSON string).
+
+### 13.2 Data Population
+
+- [x] **Deploy confirmation hook** — ✅ Done (2026-07-19). `registerFlowDefinitions()` in `pluraconWorkersWorkflow.ts` writes flow definitions + topology to `pluradash.flow_definitions` after Core confirmation. Marks previous digests as `stale` (D2). Best-effort (non-fatal on error).
+- [x] **Instance tracking** — ✅ Done (2026-07-19). `POST /flows/trigger` endpoint creates the CF instance and records it in `flow_instances`. `POST /flows/instances/sync` syncs statuses from CF. FlowsPage has "Flow starten" button + "Status aktualisieren" sync button.
+- [ ] **Confirmation expiry reaper** — A scheduled job to mark expired `pending` confirmations as `expired`. Can also be handled lazily on read (check `expires_at` when listing).
+
+### 13.3 E2E Verification
+
+- [x] **Full confirm round-trip** — ✅ Verified (2026-07-19). Deploy → trigger → prepare step (HTTP) → confirm registration (self-registration fallback) → waitForEvent (22s) → send-event via REST → finalize step (HTTP) → `✅ Completed`.
+- [x] **Deny path** — ✅ Verified (2026-07-19). Deny event → `SpecyFlowDeniedError` → instance `❌ Errored`.
+- [ ] **D1 adapter E2E** — Implemented and unit-tested, not yet verified against real D1 with a real ES256 JWT. Need to trigger with `__customerToken` and verify `specy.objects.read` returns data.
+- [ ] **Timeout path** — P0 spike confirmed `waitForEvent` timeout throws `WorkflowTimeoutError`. Full `onTimeout: 'fail'|'deny'` branch testing remains.
+- [x] **Version skew in production** — ✅ Verified (2026-07-19). Stale digest → `Definition-Digest-Mismatch` (fail closed). Correct digest → instance runs.
+
+### 13.4 CLI & Developer Experience
+
+- [x] **`specy flows help`** — Comprehensive authoring guide for agent reproducibility. ✅ Done.
+- [x] **`specy flows list` / `validate`** — Local flow discovery and validation. ✅ Done.
+- [x] **Build integration** — `compileFlowModule` compiles the flow module TS → JS via esbuild during `specy build`. ✅ Done.
+- [ ] **Local dev package installation** — Document the proper way to install `@specy/flows` and `@specy/edge-runtime` for local CLI usage (compiled JS in node_modules, not TS source). Currently requires manual esbuild + copy steps.
+- [ ] **CLI tests for flows commands** — Add test coverage for `flows list`, `flows validate`, `flows help` in the CLI test suite.
+
+### 13.5 P6 — Hardening (not started)
+
+- [ ] **Quotas** — Runs/day per project, concurrent instances per flow
+- [ ] **Concurrency caps** — Per-workflow concurrency limits in the artifact profile
+- [ ] **Cross-flow triggering UI** — Visualize parent/child instance links in the Flows UI
+- [ ] **State records** — `deployment_state` entries for flow-related components
+- [ ] **Scheduled/cron triggers** — CF `schedules` support in the artifact profile
+- [ ] **R2 step primitives** — `specy.files.read` / `specy.files.write` via edge-runtime R2 binding
+
+### 13.6 Documentation
+
+- [x] **Plan document** — This document with D1–D5 resolved decisions. ✅ Done.
+- [x] **Change records** — P0 spike, P1 foundation, P2–P5 implementation, D1 adapter fix. ✅ Done.
+- [ ] **Plugin spec** — `plugins/pluradash/specs/flows.md` documenting the plugin-side API contracts, migration schema, and UI components.
+- [ ] **Agent guide** — Update `specs/agents/AGENT-DEV-README.md` with flows authoring instructions.
+- [ ] **Naming consistency** — Audit all docs for "Flows" vs "Workflows" naming. Frontend uses "Flows"; some docs still say "Workflows page".

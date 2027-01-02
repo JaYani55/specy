@@ -183,6 +183,15 @@ export interface CompiledFlowRegistry {
     jwksUrl: string;
     specyApiOrigin?: string;
   };
+  /**
+   * Topology data for each flow (nodes + edges for UI visualization).
+   * Embedded at compile time so the flow runtime can self-register
+   * complete flow definitions including topology.
+   */
+  topologies?: Record<string, {
+    nodes: Array<Record<string, unknown>>;
+    edges: Array<Record<string, unknown>>;
+  }>;
 }
 
 /**
